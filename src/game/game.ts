@@ -207,6 +207,7 @@ export class Game {
 
     const near = this.player.interactTarget();
     for (const p of this.pickups.parts) p.highlighted = near?.kind === 'part' && near.pickup === p;
+    for (const w of this.wrecks.list) w.highlighted = near?.kind === 'wreck' && near.wreck === w;
     this.hud.update(this.player, near);
 
     this.renderer.render(this.scene, this.camera.camera);
