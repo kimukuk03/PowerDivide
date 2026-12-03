@@ -45,6 +45,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #15171a; col
 .slot { display: flex; gap: 8px; align-items: flex-start; padding: 4px 0; }
 .slot + .slot { border-top: 1px solid var(--line); }
 .slot.busy { color: var(--battery); }
+.slot.held [id$="-name"] { color: #e8d6a8; }
+.slot.guarding [id$="-name"] { color: #50ffd0; }
 .key { display: inline-block; min-width: 44px; text-align: center; background: rgba(255,255,255,0.1);
   border-radius: 3px; padding: 1px 4px; font-size: 10px; margin-top: 2px; white-space: nowrap; }
 .slot-body { flex: 1; min-width: 0; }
@@ -78,6 +80,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #15171a; col
 .cmp { font-size: 11px; margin-left: 12px; margin-top: 2px; }
 .worse { color: #ff8a6a; }
 .better { color: var(--good); }
+.eject-tag { color: #ffb060; font-size: 11px; border: 1px solid rgba(255,176,96,0.5); border-radius: 3px; padding: 0 4px; }
 .menu-foot { color: var(--dim); font-size: 11px; margin-top: 6px; text-align: right; }
 
 #toasts { position: absolute; right: 12px; top: 12px; display: flex; flex-direction: column; align-items: flex-end; gap: 4px;
@@ -89,12 +92,15 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #15171a; col
 .toast.steel { border-color: #c0c8d0; }
 .toast.fade { opacity: 0; }
 
-#controls { position: absolute; right: 12px; bottom: 30px; line-height: 1.45; padding: 6px 10px; }
+#controls { position: absolute; right: 12px; bottom: 44px; line-height: 1.45; padding: 6px 10px; }
 .ctl-title { font-weight: bold; margin-bottom: 2px; }
 .ctl-grid { display: grid; grid-template-columns: auto auto; gap: 0 10px; }
 .ctl-grid span:nth-child(odd) { color: var(--battery); white-space: nowrap; }
 .ctl-grid span.dim { color: var(--dim); }
-#fps { position: absolute; right: 12px; bottom: 10px; white-space: nowrap; }
+#fps { position: absolute; right: 12px; bottom: 24px; white-space: nowrap; }
+/* Phase 4 build label (src/version.ts), always visible under the fps line */
+#version-tag { position: absolute; right: 12px; bottom: 7px; white-space: nowrap; font-size: 10px; color: #6f7a82;
+  letter-spacing: 0.3px; text-shadow: 0 0 3px #000; }
 #vignette { position: absolute; inset: 0; opacity: 0;
   background: radial-gradient(ellipse at center, transparent 55%, rgba(255, 40, 20, 0.55) 100%); }
 #vignette.hit { animation: hurt 0.35s ease-out; }
@@ -111,6 +117,32 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #15171a; col
 .npcl-state.st-flee { color: #ffe070; }
 .npcl-state.st-salvage, .npcl-state.st-graft { color: #9fffc0; }
 .npcl-state.st-dormant { color: #7f8a92; }
+.npcl-state.st-stalk { color: #d8b0ff; }
+.npcl-state.st-regroup { color: #a8c8ff; }
+/* Phase 4 archetype tag: "무리" in pack colour (--pack), "수집" for scavengers */
+.npcl-tag { font-size: 9px; padding: 0 3px; margin-right: 3px; border-radius: 2px; border: 1px solid; }
+.npcl-tag.pack { color: var(--pack, #ff9a40); border-color: var(--pack, #ff9a40); background: rgba(0,0,0,0.45); }
+.npcl-tag.pack.approaching { background: var(--pack, #ff9a40); color: #120c06; text-shadow: none; font-weight: bold; }
+.npcl-tag.scav { color: #c8c0a0; border-color: rgba(200,192,160,0.6); background: rgba(0,0,0,0.45); }
+
+/* Phase 4 approach warning: edge chevrons (positioned by transform each frame) + banner */
+.npc-edge { position: absolute; left: 0; top: 0; width: 0; height: 0; will-change: transform; }
+.npc-edge-chev { position: absolute; left: -14px; top: -10px; width: 28px; height: 20px; transform: rotate(var(--rot, 0deg));
+  filter: drop-shadow(0 0 3px #000) drop-shadow(0 0 4px var(--pack, #ff9a40)); animation: edgePulse 0.9s ease-in-out infinite; }
+.npc-edge-chev i { position: absolute; top: 4px; width: 12px; height: 12px; border-top: 3px solid var(--pack, #ff9a40);
+  border-right: 3px solid var(--pack, #ff9a40); transform: rotate(45deg); }
+.npc-edge-chev i:nth-child(1) { left: 0; opacity: 0.5; }
+.npc-edge-chev i:nth-child(2) { left: 8px; }
+.npc-edge-dist { position: absolute; left: 0; top: -26px; transform: translateX(-50%); font-size: 10px; color: var(--pack, #ff9a40);
+  text-shadow: 0 0 3px #000, 0 0 2px #000; white-space: nowrap; }
+@keyframes edgePulse { 50% { opacity: 0.45; } }
+.npc-banner { position: absolute; top: 44px; left: 50%; transform: translateX(-50%); padding: 4px 14px; border-radius: 4px;
+  background: rgba(20, 12, 6, 0.82); border: 1px solid var(--pack, #ff9a40); color: var(--pack, #ff9a40);
+  font-family: var(--font-text); font-weight: bold; font-size: 14px; letter-spacing: 1px; white-space: nowrap;
+  text-shadow: 0 0 6px #000; box-shadow: 0 0 10px rgba(0,0,0,0.6); }
+.npc-banner.show { animation: bannerIn 3.2s ease-out forwards; }
+@keyframes bannerIn { 0% { opacity: 0; transform: translate(-50%, -6px); } 8% { opacity: 1; transform: translate(-50%, 0); }
+  80% { opacity: 1; } 100% { opacity: 0; } }
 .npcl-mark { color: var(--danger); font-weight: bold; margin-right: 2px; }
 .npcl-bar { width: 40px; height: 3px; background: rgba(0,0,0,0.55); border-radius: 1px; overflow: hidden; }
 .npcl-bar > div { height: 100%; width: 0; }
@@ -125,6 +157,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #15171a; col
   max-height: 96vh; overflow: auto; text-align: center; }
 .card h1 { margin: 0 0 6px; letter-spacing: 6px; color: var(--battery); font-family: var(--font-ui); }
 .card .tag { color: var(--dim); margin-top: 0; }
+.card .version { margin: -2px 0 8px; font-size: 11px; color: #7f8a92; letter-spacing: 0.5px; }
 .card p { line-height: 1.7; }
 .card p.intro { font-family: var(--font-text); font-size: 14px; }
 .controls-grid { display: grid; grid-template-columns: auto 1fr; gap: 3px 16px; text-align: left; margin: 14px auto; width: fit-content; }
@@ -133,3 +166,8 @@ button { pointer-events: auto; background: var(--battery); color: #062028; borde
   padding: 10px 26px; font: bold 14px inherit; font-family: inherit; cursor: pointer; margin-top: 8px; }
 button:hover { filter: brightness(1.15); }
 #gameover h1 { color: var(--danger); }
+@media (max-height: 760px) {
+  .card { padding: 16px 28px; }
+  .card p { line-height: 1.55; margin: 8px 0; }
+  .controls-grid { margin: 8px auto; gap: 1px 16px; }
+}
