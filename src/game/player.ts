@@ -609,6 +609,7 @@ export class Player implements WeaponOwner, Combatant {
       this.action = null;
       if (!this.game.pickups.takePart(act.pickup, this)) { g.hud.toast(t('toast.partGone'), 'warn'); return; }
       this.stopArm(act.slot);
+      if (this.held[act.slot]) this.dropHeld(act.slot, false); // never lose the plate already in that hand
       this.held[act.slot] = act.partId;
       this.rig.setHeld(act.slot, act.partId);
       this.arms[act.slot] = newArmRuntime(0.1);
