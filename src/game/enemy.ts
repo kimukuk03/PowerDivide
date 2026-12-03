@@ -717,6 +717,14 @@ export class Enemy implements Combatant {
       this.packMove('stalk', 0.5);
       return;
     }
+    // retreating but something not much stronger is right on top of me: fight it off
+    if (o.state === 'flee') {
+      const la = this.recentAttacker();
+      if (la && dist2d(la.pos, this.pos) < 2.5 && la.combatPower() < this.combatPower() * 1.5) {
+        this.engage(la);
+        return;
+      }
+    }
     this.target = null;
     this.packMove(o.state, o.speedMul);
   }

@@ -291,7 +291,7 @@ export class Pack {
       }
       case 'loot': {
         o.approaching = nearPlayer(g.wreck.pos);
-        if (g.contester && (g.mode === 'fight' || (g.mode === 'split' && s.guard))) {
+        if (g.contester && (g.mode === 'fight' || (g.mode === 'split' && s.guard)) && e.battery01() >= P.raid.grabOnly01) {
           o.kind = 'attack';
           o.target = g.contester;
           o.approaching ||= g.contester.isPlayer;
@@ -397,9 +397,16 @@ export class Pack {
     if (r.isPlayer) return p;
     for (const o of this.game.robots()) {
       if (o === r || o.isPlayer || o.faction !== r.faction || this.isMember(o)) continue;
-      if (dist2d(o.pos, r.pos) <= P.allyRadius) p += o.combatPower();
+      // sleeping allies don't join in
+      if (dist2d(o.pos, r.pos) <= P.allyRadius && (o as Partial<Enemy>).state !== 'dormant') p += o.combatPower();
     }
     return p;
+  }
+
+  /** `r`'s own strength in pack terms (no allies). */
+  private soloThreat(r: Combatant): number {
+    const P = NPC.pack;
+    return r.combatPower() * (r.isPlayer ? P.playerPowerMul : 1) * (this.isBusy(r) ? P.busyMul : 1);
   }
 
   private isBusy(r: Combatant) {
@@ -426,7 +433,19 @@ export class Pack {
   /** Why the pack last went back to roaming (debug / tests). */
   lastRoamWhy = '';
 
+  /** The raid's wreck: after a side fight / side loot the pack goes back for it. */
+  private prize: Wreck | null = null;
+  private prizeUntil = 0;
+
   private roam(why = '') {
+    const pz = this.prize;
+    this.prize = null;
+    if (pz && !pz.disposed && pz.hasLoot() && this.t < this.prizeUntil && !(this.goal.kind === 'loot' && this.goal.wreck === pz) &&
+      this.goal.kind !== 'regroup' && this.goal.kind !== 'retreat') {
+      this.lastRoamWhy = `${why} > back to the prize`;
+      this.loot(pz);
+      return;
+    }
     this.lastRoamWhy = why;
     this.setGoal({ kind: 'roam' });
     this.pauseT = 0;
@@ -451,8 +470,10 @@ export class Pack {
     if (dir.lengthSq() < 1e-4) dir.set(1, 0, 0);
     dir.normalize();
     const rally = new THREE.Vector3(this.centre.x + dir.x * R.dist, 0, this.centre.z + dir.z * R.dist);
-    rally.lerp(this.home, 0.4);
+    // fall back toward home, unless home lies past the threat
+    if ((this.home.x - this.centre.x) * dir.x + (this.home.z - this.centre.z) * dir.z > 0) rally.lerp(this.home, 0.5);
     if (avoid) this.avoid.set(avoid.uid, this.t + R.avoidTime);
+    this.prize = null;
     this.setGoal({ kind: 'retreat', from: from.clone(), rally, until: this.t + R.time });
     this.nextHuntT = this.t + NPC.pack.huntCooldown;
     this.stats.retreats++;
@@ -492,13 +513,27 @@ export class Pack {
       this.hitBy = null;
       const busyWithIt = (g.kind === 'hunt' && g.target === hb) || (g.kind === 'loot' && g.contester === hb && g.mode !== 'wait');
       if (hb.alive && !busyWithIt && g.kind !== 'retreat' && this.hostile(hb)) {
-        const threat = this.threatOf(hb);
+        // a lone attacker the pack outguns is answered even if its friends are around (the hunt re-checks them)
+        const threat = Math.min(this.threatOf(hb), this.soloThreat(hb) * P.engageRatio);
         if (this.power >= threat * P.defendRatio && dist2d(hb.pos, this.home) <= P.chaseMaxFromHome) this.hunt(hb, 'defend');
         else this.retreat(hb.pos, hb, 'hit-by-stronger');
         return;
       }
     }
     this.hitBy = null;
+
+    // a much stronger awake robot (not the one we're after) right next to the pack: get out
+    if (g.kind === 'hunt' || g.kind === 'loot' || g.kind === 'investigate' || g.kind === 'roam') {
+      const focus = this.fightTarget;
+      for (const r of this.game.robots()) {
+        if (r === focus || r.isPlayer || !this.hostile(r) || (r as Partial<Enemy>).state === 'dormant') continue;
+        if (dist2d(r.pos, this.centre) > P.dangerRadius) continue;
+        if (this.soloThreat(r) * P.retreatRatio > this.power) {
+          this.retreat(r.pos, r, 'danger-nearby');
+          return;
+        }
+      }
+    }
 
     switch (g.kind) {
       case 'hunt': {
@@ -648,6 +683,8 @@ export class Pack {
       this.nextRaidT = this.t + rand(R.cooldown[0], R.cooldown[1]);
       const yaw = Math.atan2(this.centre.x - n.pos.x, this.centre.z - n.pos.z);
       this.setGoal({ kind: 'investigate', point: n.pos.clone(), since: this.t, watch: 0, yaw });
+      this.prize = this.game.wrecks.nearest(n.pos, R.wreckRadius, (x) => x.hasLoot());
+      this.prizeUntil = this.t + R.stalkTimeout + R.lootTimeout;
       this.stats.raids++;
       const p = this.game.player;
       if (p.alive && dist2d(n.pos, p.pos) < NPC.pack.alertDist) {
@@ -689,11 +726,16 @@ export class Pack {
     }
     const quiet = now - this.lastCombatNear(g.point, 10) >= R.quietTime;
     if (g.watch < R.minWatch) return;
+    const w = this.game.wrecks.nearest(g.point, R.wreckRadius, (x) => x.hasLoot());
+    if (w && this.prize !== w) {
+      // remembered: a side fight (steal / defend) doesn't make the pack forget the raid's wreck
+      this.prize = w;
+      this.prizeUntil = this.t + R.stalkTimeout + R.lootTimeout;
+    }
     if (strongest && !this.avoided(strongest) && this.power >= strongestThreat * P.engageRatio && (!quiet || strongest.hp01() < P.woundedHp01)) {
       this.hunt(strongest, 'steal');
       return;
     }
-    const w = this.game.wrecks.nearest(g.point, R.wreckRadius, (x) => x.hasLoot());
     // still fighting there: wait, unless whoever is at the wreck is bolted down grafting (easy mark)
     const busyMark = !!strongest && !!w && this.isBusy(strongest) && dist2d(strongest.pos, w.pos) <= R.contestRadius &&
       this.power >= strongestThreat * P.defendRatio;
@@ -738,6 +780,8 @@ export class Pack {
     if (this.power >= cThreat * R.splitRatio || (busy && this.power >= cThreat * P.defendRatio)) mode = 'split';
     else if (this.power >= cThreat * P.engageRatio) mode = 'fight';
     else mode = 'wait';
+    // nearly flat: no fighting over it, everyone just grabs what it can
+    if (this.avgBattery < R.grabOnly01 && mode !== 'wait') mode = 'loot';
     if (c !== g.contester || mode !== g.mode) {
       if (mode !== 'wait' && g.mode === 'wait') this.stats.contests++;
       g.contester = c;

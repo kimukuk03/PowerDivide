@@ -80,7 +80,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
   raider: {
     id: 'raider',
     name: 'Raider',
-    hp: 30,
+    hp: 40,
     radius: 0.5,
     scale: 0.92,
     speed: 3.8,
@@ -90,7 +90,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
     parts: { armL: 'basic_arm', armR: 'basic_arm' },
     battery: { max: 48, start: [0.65, 0.85] },
     attacks: [
-      { kind: 'melee', slot: 'armR', damage: 5, range: 1.7, arcDeg: 90, windup: 0.5, cooldown: 1.25, knockback: 2.5, lunge: 4.5 },
+      { kind: 'melee', slot: 'armR', damage: 6, range: 1.7, arcDeg: 90, windup: 0.5, cooldown: 1.25, knockback: 2.5, lunge: 4.5 },
     ],
     drops: { battery: 14, steel: 2, parts: [{ slot: 'armL', chance: 1 }, { slot: 'armR', chance: 1 }] },
   },

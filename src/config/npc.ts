@@ -143,7 +143,7 @@ export const NPC = {
     /** Pack decision tick (s) by the closest member's distance to the player (uses think.nearDist / farDist). */
     think: { near: 0.35, mid: 0.7, far: 1.4 },
     /** Roam points are picked within this radius of the pack home. */
-    roamRadius: 14,
+    roamRadius: 11,
     roamPause: [2, 5] as [number, number],
     roamSpeedMul: 0.38,
     /** After a roam leg the whole pack rests (dormant) with this chance / duration (far vs near the player). */
@@ -159,15 +159,17 @@ export const NPC = {
 
     // threat evaluation (sum of member combatPower vs target + its allies)
     /** Start a hunt / contest only if packPower >= threat x engageRatio. */
-    engageRatio: 1.15,
+    engageRatio: 1.4,
     /** Hit by someone: fight back if packPower >= threat x defendRatio, else retreat. */
-    defendRatio: 0.7,
+    defendRatio: 0.8,
     /** During a fight: retreat when packPower < threat x retreatRatio. */
     retreatRatio: 0.75,
     /** After losing a member mid-fight: continue only if packPower >= threat x continueRatio. */
     continueRatio: 1.3,
     /** Same-faction robots this close to a target count as its allies. */
-    allyRadius: 8,
+    allyRadius: 10,
+    /** An awake hostile this close to the pack centre whose own power x retreatRatio exceeds the pack: withdraw. */
+    dangerRadius: 9,
     /**
      * The player's combatPower uses theoretical arm DPS (rarely reached) on 100 durability; this scales
      * it into NPC terms. Busy installing a part: x busyMul.
@@ -194,7 +196,7 @@ export const NPC = {
       strikerDeg: 25,
       flankDeg: [60, 100] as [number, number],
       /** At most this many members close in at once, at least strikeGap s apart (staggered swings). */
-      maxStrikers: 2,
+      maxStrikers: 3,
       strikeGap: 0.45,
       /** A strike slot expires after this long even if the swing didn't happen. */
       strikeHold: 2.5,
@@ -226,6 +228,8 @@ export const NPC = {
       contestRadius: 5,
       /** packPower >= contester x splitRatio: some members fight it while the others loot. */
       splitRatio: 2,
+      /** Below this battery (pack average / member) nobody fights over the loot: grab and go. */
+      grabOnly01: 0.2,
     },
     /** Low average battery: go for a wreck holding battery within this radius of the pack centre. */
     lootRadius: 22,
