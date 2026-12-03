@@ -3,7 +3,6 @@ import { BALANCE } from '../config/balance';
 import { LEVEL } from '../config/level';
 import { CameraRig } from '../core/cameraRig';
 import { Input } from '../core/input';
-import type { AABB } from '../core/collision';
 import { separateCircles } from '../core/collision';
 import { disposeObject } from '../core/utils';
 import { Hud, previewText } from '../ui/hud';
@@ -13,6 +12,8 @@ import { buildLevel } from './level';
 import { Pickups } from './pickups';
 import { Player } from './player';
 import { Projectiles } from './projectiles';
+import { Terrain } from './terrain';
+import { Audio } from '../core/audio';
 
 type State = 'title' | 'playing' | 'gameover';
 
@@ -27,10 +28,14 @@ export class Game {
   readonly pickups: Pickups;
   /** Everything that belongs to one run; disposed on restart. */
   world = new THREE.Group();
-  obstacles: AABB[] = [];
+  terrain!: Terrain;
+  readonly audio = new Audio();
   enemies: Enemy[] = [];
   player!: Player;
   readonly aimPoint = new THREE.Vector3();
+
+  /** All terrain colliders of the current run (alias kept from Phase 1). */
+  get obstacles() { return this.terrain.boxes; }
   stats = { kills: 0, time: 0 };
 
   private state: State = 'title';
@@ -92,7 +97,8 @@ export class Game {
   private setupRun() {
     this.world = new THREE.Group();
     this.scene.add(this.world);
-    this.obstacles = buildLevel(this.world);
+    this.terrain = new Terrain(this);
+    buildLevel(this.world, this.terrain);
     this.stats = { kills: 0, time: 0 };
     this.player = new Player(this, LEVEL.playerStart.x, LEVEL.playerStart.z);
     this.enemies = LEVEL.enemies.map((e) => new Enemy(this, e.type, e.x, e.z));
@@ -124,6 +130,7 @@ export class Game {
       this.setupRun();
     }
     this.state = 'playing';
+    this.audio.unlock();
     this.input.clearHeld();
     this.input.endStep();
     this.showOverlay(null);

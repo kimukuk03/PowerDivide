@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { PartDef } from '../config/parts';
 import { mesh, stdMat } from '../core/utils';
+import { LEG_BUILDERS } from './legModels';
 
 /**
  * Primitive placeholder models for parts.
@@ -14,6 +15,25 @@ export interface PartModel {
   tip: THREE.Object3D;
   /** Emissive accent materials (glow parts). */
   glow: THREE.MeshStandardMaterial[];
+  /** Legs only: height of the hip / upper-body attachment above the ground. */
+  hipHeight?: number;
+  /** Per-frame procedural animation. Legs return an optional vertical body bob (m). */
+  animate?: (a: LegsAnim) => number | void;
+}
+
+/** Animation inputs for legs/chassis models (filled by the rig every frame). */
+export interface LegsAnim {
+  dt: number;
+  /** Horizontal speed (m/s). */
+  speed: number;
+  /** speed / chassis max speed, 0..1+ */
+  speed01: number;
+  /** Signed heading change rate (rad/s), useful for track/wheel differential effects. */
+  turnRate: number;
+  /** Height above ground while airborne (thruster boost), else 0. */
+  airborne: number;
+  /** True while the chassis special ability (dash/ram/boost/nitro) is active. */
+  abilityActive: boolean;
 }
 
 type Builder = (def: PartDef) => PartModel;
@@ -114,10 +134,23 @@ const BUILDERS: Record<string, Builder> = {
   },
 };
 
-export function buildPartModel(def: PartDef): PartModel {
-  const builder = BUILDERS[def.visual.model];
-  if (!builder) throw new Error(`No model builder for ${def.visual.model}`);
-  const model = builder(def);
+/** Generic placeholder for arm parts whose model hasn't been built yet. */
+function placeholderArm(def: PartDef): PartModel {
+  const g = new THREE.Group();
+  g.add(mesh(new THREE.BoxGeometry(0.25, 1.1, 0.25), stdMat(def.visual.color), 0, -0.55, 0));
+  const glow = stdMat(def.visual.accent, { emissive: def.visual.accent, emissiveIntensity: 1 });
+  g.add(mesh(new THREE.BoxGeometry(0.3, 0.2, 0.3), glow, 0, -1.1, 0));
+  const tip = new THREE.Object3D();
+  tip.position.set(0, -1.2, 0);
+  g.add(tip);
+  return { object: g, muzzle: tip, tip, glow: [glow] };
+}
+
+/** bodyColor: the owning robot's frame colour (used by legs so they match the torso). */
+export function buildPartModel(def: PartDef, bodyColor = 0x888888): PartModel {
+  const model = def.slotType === 'legs'
+    ? (LEG_BUILDERS[def.visual.model] ?? LEG_BUILDERS.legs_biped)(def, bodyColor)
+    : (BUILDERS[def.visual.model] ?? placeholderArm)(def);
   const s = def.visual.scale ?? 1;
   model.object.scale.setScalar(s);
   return model;

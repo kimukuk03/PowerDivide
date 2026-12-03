@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { pointInBoxes } from '../core/collision';
+import { boxAtPoint } from '../core/collision';
+import type { TerrainBox } from './terrain';
 import type { Game } from './game';
 
 export type Team = 'player' | 'enemy';
@@ -50,7 +51,9 @@ export class Projectiles {
       for (let k = 0; k < n && !dead; k++) {
         p.pos.add(step);
         p.travelled += step.length();
-        if (p.travelled > p.range || pointInBoxes(p.pos.x, p.pos.y, p.pos.z, g.obstacles)) {
+        const wall = boxAtPoint(p.pos.x, p.pos.y, p.pos.z, g.obstacles);
+        if (wall && p.team === 'player') g.terrain.damage(wall as TerrainBox, p.damage);
+        if (p.travelled > p.range || wall) {
           g.effects.sparks(p.pos, 4, p.team === 'player' ? 0x9ff0ff : 0xffa070, 4);
           dead = true;
           break;

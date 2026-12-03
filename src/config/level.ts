@@ -1,10 +1,18 @@
 // Test map layout: a small junkyard. Coordinates are metres on the XZ plane.
 // Screen "up" is world -Z (north). The player starts in the south.
 
+import type { TerrainKind } from './parts';
+
 export interface BoxDef {
   x: number; z: number; w: number; d: number; h: number;
   color?: number;
+  /** solid (default) | low | debris | gap — see core/collision.ts */
+  kind?: TerrainKind;
+  /** debris only */
+  hp?: number;
 }
+
+export interface RectDef { x: number; z: number; w: number; d: number }
 
 export interface ZoneDef {
   name: string; x: number; z: number; w: number; d: number; color: number;
@@ -54,6 +62,9 @@ export const LEVEL = {
     { x: -7, z: -27, w: 1.6, d: 1.6, h: 2.8 },
     { x: 7, z: -27, w: 1.6, d: 1.6, h: 2.8 },
   ] as BoxDef[],
+
+  /** Rough ground (cluttered scrap): wheels slow down a lot, tracks don't care. */
+  rough: [] as RectDef[],
 
   enemies: [
     // Scrap field: weak melee

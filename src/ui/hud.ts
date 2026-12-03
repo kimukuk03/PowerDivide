@@ -1,6 +1,7 @@
 import { BALANCE } from '../config/balance';
 import { PARTS, SLOT_LABEL, type SlotId } from '../config/parts';
 import { effectiveWeapon, loadoutUpkeep, type Loadout, type Menu, type Player } from '../game/player';
+// NOTE: Phase 2 HUD additions (legs row, laser/shield state) are integrated by the main agent.
 import { formatTime } from '../core/utils';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -88,7 +89,7 @@ export class Hud {
       const id = p.loadout[slot] ?? 'stub';
       const busy = p.action?.slot === slot;
       this.set(`${slot}-name`, PARTS[id].name + (busy ? (p.action!.kind === 'install' ? '  [INSTALLING]' : '  [REMOVING]') : ''));
-      this.set(`${slot}-stats`, `${w.kind === 'ranged' ? 'RANGED' : 'MELEE'} · DMG ${w.damage.toFixed(0)} · ${(1 / w.cooldown).toFixed(1)}/s · ${w.range}m · ${w.energy}E/hit · upkeep ${PARTS[id].upkeep.toFixed(2)}/s`);
+      this.set(`${slot}-stats`, `${w.kind !== 'melee' ? 'RANGED' : 'MELEE'} · DMG ${w.damage.toFixed(0)} · ${(1 / w.cooldown).toFixed(1)}/s · ${w.range}m · ${w.energy}E/hit · upkeep ${PARTS[id].upkeep.toFixed(2)}/s`);
       const a = p.arms[slot];
       const ready = busy ? 0 : 1 - Math.max(0, a.cooldown) / w.cooldown;
       $(`${slot}-cd`).style.width = `${Math.min(1, ready) * 100}%`;
@@ -138,7 +139,7 @@ function fmtDelta(n: number) {
 
 function armLine(lo: Loadout, slot: 'armL' | 'armR') {
   const w = effectiveWeapon(lo, slot);
-  return `${w.partName}: ${w.kind === 'ranged' ? 'ranged' : 'melee'} DMG ${w.damage.toFixed(0)}, ${(1 / w.cooldown).toFixed(1)}/s (DPS ${(w.damage / w.cooldown).toFixed(0)}), ${w.range}m, ${w.energy}E/hit`;
+  return `${w.partName}: ${w.kind !== 'melee' ? 'ranged' : 'melee'} DMG ${w.damage.toFixed(0)}, ${(1 / w.cooldown).toFixed(1)}/s (DPS ${(w.damage / w.cooldown).toFixed(0)}), ${w.range}m, ${w.energy}E/hit`;
 }
 
 function upkeepLine(p: Player, before: Loadout, after: Loadout) {
@@ -151,7 +152,7 @@ function upkeepLine(p: Player, before: Loadout, after: Loadout) {
 export function previewText(partId: string): string {
   const def = PARTS[partId];
   const w = def.weapon;
-  if (w) return `${w.kind === 'ranged' ? 'Ranged' : 'Melee'} · DMG ${w.damage} · ${(1 / w.cooldown).toFixed(1)}/s · upkeep +${def.upkeep.toFixed(2)}/s`;
+  if (w) return `${w.kind !== 'melee' ? 'Ranged' : 'Melee'} · DMG ${w.damage} · ${(1 / w.cooldown).toFixed(1)}/s · upkeep +${def.upkeep.toFixed(2)}/s`;
   return `${describeMods(partId)} · upkeep +${def.upkeep.toFixed(2)}/s`;
 }
 
@@ -167,11 +168,14 @@ function renderMenu(p: Player, menu: Menu): string {
       const cur = p.loadout[slot];
       const curName = cur ? PARTS[cur].name : slot === 'extra' ? '(empty)' : PARTS.stub.name;
       let body = '';
-      if (slot === 'extra') {
+      if (slot === 'legs') {
+        body = '';
+      } else if (slot === 'extra') {
         body = (['armL', 'armR'] as const).map((s) =>
           `<div class="cmp">${SLOT_LABEL[s]}: DPS ${dps(p.loadout, s)} → <span class="better">${dps(after, s)}</span></div>`).join('');
       } else {
-        body = `<div class="cmp dim">now: ${armLine(p.loadout, slot)}</div><div class="cmp">new: ${armLine(after, slot)}</div>`;
+        const s = slot as 'armL' | 'armR';
+        body = `<div class="cmp dim">now: ${armLine(p.loadout, s)}</div><div class="cmp">new: ${armLine(after, s)}</div>`;
       }
       const drop = cur && PARTS[cur].droppable ? ` <span class="dim">(${curName} will drop to the ground)</span>` : '';
       rows.push(`<div class="opt"><b>[${i + 1}] ${SLOT_LABEL[slot]}</b>: ${curName} → ${def.name}${drop}${body}${upkeepLine(p, p.loadout, after)}</div>`);

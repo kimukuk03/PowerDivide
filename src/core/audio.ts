@@ -1,0 +1,69 @@
+/**
+ * Tiny synthesized SFX (WebAudio, no asset files). The context is created lazily on the first
+ * user gesture (browsers block audio before that).
+ */
+export type SfxName = 'hit' | 'heavyHit' | 'shot' | 'block' | 'explosion' | 'laser' | 'boost' | 'crush' | 'install' | 'pickup';
+
+interface Voice { type: OscillatorType; f0: number; f1: number; dur: number; gain: number; noise?: boolean }
+
+const PRESETS: Record<SfxName, Voice[]> = {
+  hit: [{ type: 'square', f0: 220, f1: 90, dur: 0.07, gain: 0.12 }, { type: 'square', f0: 0, f1: 0, dur: 0.05, gain: 0.08, noise: true }],
+  heavyHit: [{ type: 'sawtooth', f0: 120, f1: 40, dur: 0.22, gain: 0.2 }, { type: 'square', f0: 0, f1: 0, dur: 0.15, gain: 0.15, noise: true }],
+  shot: [{ type: 'square', f0: 900, f1: 300, dur: 0.05, gain: 0.05 }],
+  block: [{ type: 'triangle', f0: 1400, f1: 1100, dur: 0.12, gain: 0.12 }, { type: 'square', f0: 700, f1: 650, dur: 0.08, gain: 0.05 }],
+  explosion: [{ type: 'sawtooth', f0: 90, f1: 30, dur: 0.35, gain: 0.18 }, { type: 'square', f0: 0, f1: 0, dur: 0.3, gain: 0.18, noise: true }],
+  laser: [{ type: 'sawtooth', f0: 520, f1: 560, dur: 0.06, gain: 0.025 }],
+  boost: [{ type: 'square', f0: 0, f1: 0, dur: 0.35, gain: 0.12, noise: true }, { type: 'sawtooth', f0: 160, f1: 320, dur: 0.3, gain: 0.06 }],
+  crush: [{ type: 'square', f0: 0, f1: 0, dur: 0.2, gain: 0.14, noise: true }, { type: 'square', f0: 140, f1: 60, dur: 0.15, gain: 0.08 }],
+  install: [{ type: 'sine', f0: 500, f1: 900, dur: 0.18, gain: 0.08 }],
+  pickup: [{ type: 'sine', f0: 700, f1: 1000, dur: 0.08, gain: 0.05 }],
+};
+
+export class Audio {
+  private ctx: AudioContext | null = null;
+  private noise: AudioBuffer | null = null;
+  private last = new Map<SfxName, number>();
+  muted = false;
+
+  /** Call from a user gesture (click / key) to unlock audio. */
+  unlock() {
+    if (this.ctx) { void this.ctx.resume(); return; }
+    try {
+      this.ctx = new AudioContext();
+      const len = this.ctx.sampleRate * 0.5;
+      this.noise = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const d = this.noise.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    } catch { this.ctx = null; }
+  }
+
+  /** Plays a preset. `minGap` throttles rapid repeats (seconds). */
+  play(name: SfxName, minGap = 0.03, volume = 1) {
+    const ctx = this.ctx;
+    if (!ctx || this.muted) return;
+    const now = ctx.currentTime;
+    if (now - (this.last.get(name) ?? -1) < minGap) return;
+    this.last.set(name, now);
+    for (const v of PRESETS[name]) {
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(v.gain * volume, now);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + v.dur);
+      g.connect(ctx.destination);
+      if (v.noise && this.noise) {
+        const src = ctx.createBufferSource();
+        src.buffer = this.noise;
+        src.connect(g);
+        src.start(now);
+        src.stop(now + v.dur);
+      } else {
+        const o = ctx.createOscillator();
+        o.type = v.type;
+        o.frequency.setValueAtTime(Math.max(1, v.f0), now);
+        o.frequency.exponentialRampToValueAtTime(Math.max(1, v.f1), now + v.dur);
+        o.connect(g);
+        o.start(now);
+        o.stop(now + v.dur);
+      }
+    }
+  }
+}

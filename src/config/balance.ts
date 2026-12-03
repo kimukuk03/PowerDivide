@@ -4,10 +4,8 @@ export const BALANCE = {
   battery: {
     max: 100,
     start: 65,
-    /** Frame (torso/head/legs/core) upkeep per second, before any parts. */
-    baseUpkeep: 0.4,
-    /** Extra drain per second while walking. */
-    moveDrain: 0.25,
+    /** Frame (torso/head/core) upkeep per second, before any parts (legs have their own upkeep). */
+    baseUpkeep: 0.3,
     /** Below this fraction the HUD shows a low-power warning. */
     lowWarning: 0.25,
   },
@@ -23,14 +21,7 @@ export const BALANCE = {
   },
   player: {
     radius: 0.55,
-    moveSpeed: 6.0,
-    accel: 45,
-    dashSpeed: 19,
-    dashTime: 0.17,
-    dashCooldown: 0.9,
-    dashCost: 2.0,
-    /** Invulnerability during the dash. */
-    dashIFrames: 0.17,
+    // Movement / dash stats now live on the legs parts (config/parts.ts).
     /** Short invulnerability after taking a hit (prevents multi-hit stacking). */
     hurtIFrames: 0.2,
     interactRadius: 2.2,

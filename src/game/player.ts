@@ -1,14 +1,21 @@
 import * as THREE from 'three';
 import { BALANCE } from '../config/balance';
-import { PARTS, SLOT_LABEL, slotsForType, type SlotId, type WeaponStats } from '../config/parts';
-import { RobotRig, armAngle } from '../robot/rig';
+import { PARTS, SLOT_LABEL, slotsForType, type LegsStats, type SlotId } from '../config/parts';
+import { RobotRig } from '../robot/rig';
 import { resolveCircle } from '../core/collision';
 import { angleDiff, clamp, damp, yawOf } from '../core/utils';
 import type { Input } from '../core/input';
 import type { PartPickup } from './pickups';
 import type { Game } from './game';
+import { createLocoState, groundBlocks, stepLocomotion, type LocoResult, type LocoState } from './locomotion';
+import {
+  WEAPON_BEHAVIORS, applyShield, effectiveWeapon, newArmRuntime, shieldMoveMul,
+  type ArmRuntime, type ArmSlot, type Loadout, type WeaponCtx, type WeaponOwner,
+} from './weapons';
 
-export type ArmSlot = 'armL' | 'armR';
+export type { ArmSlot, Loadout } from './weapons';
+export { effectiveWeapon } from './weapons';
+
 export type Action =
   | { kind: 'install'; slot: SlotId; pickup: PartPickup; t: number; total: number }
   | { kind: 'remove'; slot: SlotId; t: number; total: number };
@@ -16,28 +23,7 @@ export type Menu =
   | { kind: 'install'; pickup: PartPickup; options: SlotId[] }
   | { kind: 'remove'; options: SlotId[] };
 
-export type Loadout = Record<SlotId, string | null>;
-
-interface ArmState {
-  cooldown: number;
-  /** >= 0 while winding up. */
-  windup: number;
-  windupTotal: number;
-  sinceStrike: number;
-}
-
-/** Effective weapon stats for a slot given a loadout (applies extra-slot modifiers). */
-export function effectiveWeapon(loadout: Loadout, slot: ArmSlot): WeaponStats & { partName: string } {
-  const def = PARTS[loadout[slot] ?? 'stub'];
-  const w = def.weapon!;
-  const mods = loadout.extra ? PARTS[loadout.extra].modifiers : undefined;
-  return {
-    ...w,
-    partName: def.name,
-    damage: w.damage * (mods?.damageMul ?? 1),
-    cooldown: w.cooldown / (mods?.rateMul ?? 1),
-  };
-}
+export const ALL_SLOTS: SlotId[] = ['armL', 'armR', 'extra', 'legs'];
 
 export function loadoutUpkeep(loadout: Loadout): number {
   let u = BALANCE.battery.baseUpkeep;
@@ -45,33 +31,32 @@ export function loadoutUpkeep(loadout: Loadout): number {
   return u;
 }
 
+export function legsOf(loadout: Loadout): LegsStats {
+  return PARTS[loadout.legs ?? 'legs_biped'].legs!;
+}
+
 const ARM_BUTTON: Record<ArmSlot, number> = { armL: 0, armR: 2 };
 
-export class Player {
+export class Player implements WeaponOwner {
   readonly rig: RobotRig;
   readonly pos: THREE.Vector3;
   readonly radius = BALANCE.player.radius;
-  private vel = new THREE.Vector3();
   private knock = new THREE.Vector3();
   battery: number = BALANCE.battery.start;
   durability: number = BALANCE.durability.start;
   steel: number = BALANCE.steel.start;
-  loadout: Loadout = { armL: 'basic_arm', armR: 'basic_arm', extra: null };
-  arms: Record<ArmSlot, ArmState> = {
-    armL: { cooldown: 0, windup: -1, windupTotal: 0, sinceStrike: 9 },
-    armR: { cooldown: 0, windup: -1, windupTotal: 0, sinceStrike: 9 },
-  };
+  loadout: Loadout = { armL: 'basic_arm', armR: 'basic_arm', extra: null, legs: 'legs_biped' };
+  arms: Record<ArmSlot, ArmRuntime> = { armL: newArmRuntime(), armR: newArmRuntime() };
+  loco: LocoState;
+  lastLoco: LocoResult | null = null;
   action: Action | null = null;
   menu: Menu | null = null;
   alive = true;
   deathReason = '';
   /** Smoothed actual consumption (upkeep + movement + attacks), per second. */
   drainRate = 0;
+  aimYaw = Math.PI;
   private spentThisStep = 0;
-  private aimYaw = Math.PI;
-  private moveYaw = Math.PI;
-  private dashT = 0;
-  private dashCd = 0;
   private iFrames = 0;
   private repairCd = 0;
   private deadT = 0;
@@ -79,45 +64,56 @@ export class Player {
 
   constructor(private game: Game, x: number, z: number) {
     this.pos = new THREE.Vector3(x, 0, z);
+    this.loco = createLocoState(this.pos);
     this.rig = new RobotRig({ bodyColor: 0xc8cdd3, eyeColor: 0x60ffb0 });
-    for (const s of ['armL', 'armR', 'extra'] as SlotId[]) this.rig.setPart(s, this.loadout[s]);
+    for (const s of ALL_SLOTS) this.rig.setPart(s, this.loadout[s]);
     this.rig.root.position.copy(this.pos);
     game.world.add(this.rig.root);
   }
 
   get upkeep() { return loadoutUpkeep(this.loadout); }
   get isLocked() { return this.action !== null; }
+  get legs() { return legsOf(this.loadout); }
+  get airborne() { return this.loco.airborne; }
 
   hitTest(p: THREE.Vector3, r: number) {
     const dx = p.x - this.pos.x, dz = p.z - this.pos.z;
     const rr = this.radius + r;
-    return dx * dx + dz * dz < rr * rr && p.y >= 0 && p.y <= 2.4;
+    const lift = this.loco.airborne;
+    return dx * dx + dz * dz < rr * rr && p.y >= lift && p.y <= 2.4 + lift;
   }
 
   addBattery(n: number) {
     this.battery = Math.min(BALANCE.battery.max, this.battery + n);
     this.game.hud.toast(`+${Math.round(n)} battery`, 'battery');
+    this.game.audio.play('pickup', 0.08);
   }
 
   addSteel(n: number) {
     this.steel += n;
     this.game.hud.toast(`+${n} steel`, 'steel');
+    this.game.audio.play('pickup', 0.08);
   }
 
-  private spend(n: number) {
+  spend(n: number) {
     this.battery -= n;
     this.spentThisStep += n;
   }
 
+  /** @param dir direction the hit travels (attacker -> player). */
   takeDamage(amount: number, dir: THREE.Vector3, knockback: number) {
     if (!this.alive || this.iFrames > 0) return;
-    this.durability -= amount;
+    const through = applyShield(this.game, this, this.loadout, this.arms, dir, amount);
+    const blockedMost = through < amount * 0.5;
+    this.durability -= through;
     this.iFrames = BALANCE.player.hurtIFrames;
-    this.rig.flash = 1;
-    // Installing/removing robots are bolted down: no knockback, but still take full damage.
-    if (!this.action) this.knock.addScaledVector(dir, knockback);
-    this.game.camera.addShake(0.15 + amount * 0.012);
-    this.game.hud.hurt();
+    if (!blockedMost) this.rig.flash = 1;
+    // Installing/removing robots are bolted down: no knockback, but still take damage.
+    if (!this.action) this.knock.addScaledVector(dir, knockback * (blockedMost ? 0.4 : 1));
+    if (through > 0.5) {
+      this.game.camera.addShake(0.1 + through * 0.01);
+      this.game.hud.hurt();
+    }
   }
 
   update(dt: number, input: Input) {
@@ -125,8 +121,6 @@ export class Player {
       this.updateDead(dt);
       return;
     }
-    const P = BALANCE.player;
-    this.dashCd -= dt;
     this.iFrames -= dt;
     this.repairCd -= dt;
     this.spentThisStep = 0;
@@ -145,32 +139,36 @@ export class Player {
     );
     if (mv.lengthSq() > 0) mv.normalize();
     if (this.action) mv.set(0, 0, 0);
+    const legs = this.legs;
+    const loco = stepLocomotion(legs, this.loco, this.pos, {
+      move: mv,
+      ability: input.wasPressed('ShiftLeft') || input.wasPressed('ShiftRight'),
+      locked: !!this.action,
+      speedMul: shieldMoveMul(this.loadout, this.arms),
+      aimYaw: this.aimYaw,
+    }, {
+      terrain: this.game.terrain,
+      radius: this.radius,
+      effects: this.game.effects,
+      spend: (n) => this.spend(n),
+      onRam: (dir) => this.ramContact(dir),
+    }, dt);
+    this.lastLoco = loco;
+    if (loco.iFrames > 0) this.iFrames = Math.max(this.iFrames, loco.iFrames);
+    if (loco.abilityStarted) this.game.audio.play(legs.ability.kind === 'boost' ? 'boost' : 'shot');
 
-    if (input.wasPressed('ShiftLeft') || input.wasPressed('ShiftRight')) this.tryDash(mv);
-
-    if (this.dashT > 0) {
-      this.dashT -= dt;
-      if (Math.random() < 0.6) this.game.effects.sparks(this.pos.clone().setY(0.3), 1, 0x80e0ff, 2);
-    } else {
-      const target = mv.clone().multiplyScalar(P.moveSpeed);
-      const rate = P.accel / P.moveSpeed;
-      this.vel.x = damp(this.vel.x, target.x, rate, dt);
-      this.vel.z = damp(this.vel.z, target.z, rate, dt);
+    // knockback (separate from chassis velocity)
+    if (this.knock.lengthSq() > 1e-4) {
+      this.pos.addScaledVector(this.knock, dt);
+      this.knock.multiplyScalar(Math.exp(-9 * dt));
+      if (this.loco.airborne <= 0) resolveCircle(this.pos, this.radius, this.game.obstacles, groundBlocks(legs));
     }
-    this.pos.addScaledVector(this.vel, dt);
-    this.pos.addScaledVector(this.knock, dt);
-    this.knock.multiplyScalar(Math.exp(-9 * dt));
-    resolveCircle(this.pos, this.radius, this.game.obstacles);
 
-    const speed = Math.hypot(this.vel.x, this.vel.z);
-    const moving = mv.lengthSq() > 0;
-    if (moving) this.moveYaw = yawOf(mv.x, mv.z);
-    else if (speed < 0.5) this.moveYaw = this.aimYaw;
-    // Walking backwards: keep legs facing the aim and let them walk in reverse visually.
-    let legYaw = this.moveYaw;
-    if (moving && Math.abs(angleDiff(this.aimYaw, this.moveYaw)) > Math.PI * 0.6) legYaw = this.moveYaw + Math.PI;
+    // Walking backwards (biped): keep legs facing the aim and walk in reverse visually.
+    let legYaw = loco.heading;
+    if (legs.kind === 'biped' && loco.moving && Math.abs(angleDiff(this.aimYaw, legYaw)) > Math.PI * 0.6) legYaw += Math.PI;
 
-    // --- attacks ---
+    // --- arms ---
     for (const slot of ['armL', 'armR'] as ArmSlot[]) this.updateArm(slot, dt, input);
 
     // --- repair ---
@@ -178,7 +176,6 @@ export class Player {
 
     // --- battery drain (frame-rate independent: everything scaled by dt) ---
     this.spend(this.upkeep * dt);
-    if (moving) this.spend(BALANCE.battery.moveDrain * dt);
     this.drainRate = damp(this.drainRate, this.spentThisStep / dt, 1.2, dt);
 
     // --- install / remove progress ---
@@ -187,26 +184,34 @@ export class Player {
     // --- visuals ---
     this.rig.root.position.copy(this.pos);
     this.rig.crouch = damp(this.rig.crouch, this.action ? 1 : 0, 10, dt);
-    this.rig.update(dt, clamp(speed / P.moveSpeed, 0, 1), legYaw, this.aimYaw);
+    this.rig.update(dt, {
+      speed: loco.speed, speed01: clamp(loco.speed01, 0, 1.5), moveYaw: legYaw, aimYaw: this.aimYaw,
+      airborne: this.loco.airborne, ability: loco.abilityActive, instantLegs: loco.instantHeading,
+    });
     this.rig.setCoreLevel(this.battery / BALANCE.battery.max);
-    // blink while invulnerable after a dash
-    this.rig.root.visible = !(this.dashT > 0 && Math.floor(this.dashT * 40) % 2 === 0);
+    // blink during dash i-frames
+    this.rig.root.visible = !(legs.ability.kind === 'dash' && loco.abilityActive && Math.floor(this.loco.abilityT * 40) % 2 === 0);
 
     // --- death ---
     if (this.battery <= 0) this.die('POWER DEPLETED');
     else if (this.durability <= 0) this.die('FRAME DESTROYED');
   }
 
-  private tryDash(mv: THREE.Vector3) {
-    const P = BALANCE.player;
-    if (this.action || this.dashCd > 0) return;
-    const dir = mv.lengthSq() > 0 ? mv.clone() : new THREE.Vector3(Math.sin(this.aimYaw), 0, Math.cos(this.aimYaw));
-    this.vel.copy(dir).multiplyScalar(P.dashSpeed);
-    this.dashT = P.dashTime;
-    this.dashCd = P.dashCooldown;
-    this.iFrames = Math.max(this.iFrames, P.dashIFrames);
-    this.spend(P.dashCost);
-    this.game.effects.ringPulse(this.pos, 0x80e0ff, 1.5, 0.25);
+  /** Tracked ram: shove and lightly damage robots in front. */
+  private ramContact(dir: THREE.Vector3) {
+    for (const e of this.game.enemies) {
+      if (!e.alive) continue;
+      const dx = e.pos.x - this.pos.x, dz = e.pos.z - this.pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d > this.radius + e.radius + 0.4) continue;
+      if ((dx * dir.x + dz * dir.z) / Math.max(0.01, d) < 0.3) continue;
+      if (e.ramImmune > 0) continue;
+      e.ramImmune = 0.5;
+      e.takeDamage(8, new THREE.Vector3(dx, 0, dz).normalize(), 9);
+      this.game.effects.sparks(e.pos.clone().setY(1), 10, 0xffc060, 7);
+      this.game.audio.play('heavyHit');
+      this.game.camera.addShake(0.15);
+    }
   }
 
   private tryRepair() {
@@ -221,81 +226,28 @@ export class Player {
     this.game.hud.toast(`Repaired +${S.repairAmount} durability`, 'steel');
   }
 
-  private updateArm(slot: ArmSlot, dt: number, input: Input) {
-    const a = this.arms[slot];
-    a.cooldown -= dt;
-    a.sinceStrike += dt;
-    const busy = this.action?.slot === slot;
-    const w = effectiveWeapon(this.loadout, slot);
-
-    if (a.windup >= 0) {
-      a.windup -= dt;
-      if (busy) a.windup = -1; // interrupted
-      else if (a.windup < 0) this.strike(slot, w);
-    } else if (!busy && input.mouseDown(ARM_BUTTON[slot]) && a.cooldown <= 0) {
-      a.cooldown = w.cooldown;
-      a.windupTotal = w.windup;
-      this.spend(w.energy);
-      if (w.windup > 0) a.windup = w.windup;
-      else this.strike(slot, w);
-    }
-
-    const frac = a.windup >= 0 && a.windupTotal > 0 ? 1 - a.windup / a.windupTotal : null;
-    let angle = armAngle(w.style, frac, a.sinceStrike);
-    if (busy) {
-      // the arm being worked on hangs limp and twitches
-      angle = -0.1 + Math.sin(performance.now() * 0.03) * 0.05;
-    }
-    this.rig.setArmAngle(slot, angle);
+  private weaponCtx(slot: ArmSlot, dt: number, trigger: boolean): WeaponCtx {
+    return { game: this.game, owner: this, slot, w: effectiveWeapon(this.loadout, slot), arm: this.arms[slot], dt, trigger };
   }
 
-  private strike(slot: ArmSlot, w: WeaponStats) {
-    const g = this.game;
-    const a = this.arms[slot];
-    a.windup = -1;
-    a.sinceStrike = 0;
-    const dir = new THREE.Vector3(Math.sin(this.aimYaw), 0, Math.cos(this.aimYaw));
-
-    if (w.kind === 'ranged') {
-      const from = new THREE.Vector3();
-      this.rig.setArmAngle(slot, armAngle(w.style, null, 0.2)); // measure muzzle at aim pose
-      this.rig.muzzleWorld(slot, from);
-      const aim = g.aimPoint;
-      const to = new THREE.Vector3(aim.x - from.x, 0, aim.z - from.z);
-      if (to.lengthSq() > 1.5 * 1.5) dir.copy(to.normalize());
-      g.projectiles.spawn('player', from, dir, w.projectileSpeed ?? 30, w.damage, w.range, w.knockback);
-      g.effects.flash(from, 0xa0f0ff, 0.3, 0.05);
-      g.effects.sparks(from, 3, 0xa0f0ff, 3);
-      if (w.shake) g.camera.addShake(w.shake);
+  private updateArm(slot: ArmSlot, dt: number, input: Input) {
+    const busy = this.action?.slot === slot;
+    const ctx = this.weaponCtx(slot, dt, !busy && input.mouseDown(ARM_BUTTON[slot]));
+    const behavior = WEAPON_BEHAVIORS[ctx.w.kind];
+    if (busy) {
+      behavior.stop?.(ctx);
+      ctx.arm.active = false;
+      // the arm being worked on hangs limp and twitches
+      this.rig.setArmAngle(slot, -0.1 + Math.sin(performance.now() * 0.03) * 0.05);
       return;
     }
+    this.rig.setArmAngle(slot, behavior.update(ctx));
+  }
 
-    // melee: cone in the aim direction
-    let hits = 0;
-    const arc = THREE.MathUtils.degToRad(w.arcDeg) / 2;
-    for (const e of g.enemies) {
-      if (!e.alive) continue;
-      const dx = e.pos.x - this.pos.x, dz = e.pos.z - this.pos.z;
-      const d = Math.hypot(dx, dz);
-      if (d > w.range + e.radius) continue;
-      const ang = Math.abs(angleDiff(this.aimYaw, yawOf(dx, dz)));
-      if (ang > arc && d > e.radius + this.radius + 0.15) continue;
-      const kdir = new THREE.Vector3(dx, 0, dz).normalize();
-      e.takeDamage(w.damage, kdir, w.knockback);
-      const hp = e.pos.clone().addScaledVector(kdir, -e.radius * 0.8).setY(1.3 * e.def.scale);
-      g.effects.sparks(hp, w.style === 'slam' ? 22 : 10, 0xffd060, w.style === 'slam' ? 10 : 7);
-      g.effects.debris(hp, w.style === 'slam' ? 4 : 1, e.def.bodyColor, 4);
-      g.effects.flash(hp, 0xffffff, w.style === 'slam' ? 0.6 : 0.3);
-      hits++;
-    }
-    if (w.style === 'slam') {
-      // ground impact feedback even on a whiff
-      const impact = this.pos.clone().addScaledVector(dir, Math.min(w.range * 0.6, 2));
-      g.effects.ringPulse(impact, 0xf2b630, w.range * 0.9, 0.3);
-      g.effects.debris(impact.setY(0.2), 4, 0x4a4540, 4);
-      g.camera.addShake(hits ? (w.shake ?? 0.2) : 0.12);
-    } else if (hits && w.shake) g.camera.addShake(w.shake);
-    if (hits && w.hitstop) g.hitstop(w.hitstop);
+  /** Stops a weapon's continuous effects (before its part is replaced). */
+  private stopArm(slot: ArmSlot) {
+    const ctx = this.weaponCtx(slot, 0, false);
+    WEAPON_BEHAVIORS[ctx.w.kind].stop?.(ctx);
   }
 
   // ------------------------------------------------------------------ interaction
@@ -316,13 +268,15 @@ export class Player {
 
     if (input.wasPressed('KeyE')) {
       if (this.menu) { this.menu = null; return; }
+      if (this.loco.airborne > 0) return;
       const near = this.game.pickups.nearestPart(this.pos, BALANCE.player.interactRadius);
       if (near) this.menu = { kind: 'install', pickup: near, options: slotsForType(near.def.slotType) };
       return;
     }
     if (input.wasPressed('KeyX')) {
       if (this.menu?.kind === 'remove') { this.menu = null; return; }
-      const options = (['armL', 'armR', 'extra'] as SlotId[]).filter((s) => this.loadout[s] !== null);
+      // Legs can only be swapped, never removed on their own.
+      const options = ALL_SLOTS.filter((s) => this.loadout[s] !== null && PARTS[this.loadout[s]!].removable);
       if (options.length === 0) { hud.toast('Nothing to remove', 'warn'); return; }
       this.menu = { kind: 'remove', options };
       return;
@@ -338,18 +292,18 @@ export class Player {
   }
 
   private startInstall(pickup: PartPickup, slot: SlotId) {
-    if (!this.game.pickups.parts.includes(pickup)) return;
+    if (!this.game.pickups.parts.includes(pickup) || pickup.reserved) return;
     pickup.reserved = true;
     this.action = { kind: 'install', slot, pickup, t: 0, total: pickup.def.installTime };
-    this.vel.set(0, 0, 0);
+    this.loco.vel.set(0, 0, 0);
     this.game.hud.toast(`Installing ${pickup.def.name} -> ${SLOT_LABEL[slot]}  [ESC] cancel`);
   }
 
   private startRemove(slot: SlotId) {
     const id = this.loadout[slot];
-    if (!id) return;
+    if (!id || !PARTS[id].removable) return;
     this.action = { kind: 'remove', slot, t: 0, total: PARTS[id].removeTime };
-    this.vel.set(0, 0, 0);
+    this.loco.vel.set(0, 0, 0);
   }
 
   /** Cancelling never loses or duplicates parts: nothing changes until completion. */
@@ -369,7 +323,8 @@ export class Player {
     if (this.sparkT <= 0) {
       this.sparkT = 0.08;
       const p = new THREE.Vector3();
-      this.rig.socketWorld(act.slot, p);
+      if (act.slot === 'legs') p.copy(this.pos).setY(0.4 + Math.random() * 0.4);
+      else this.rig.socketWorld(act.slot, p);
       this.game.effects.sparks(p, 2, act.kind === 'install' ? 0x80f0ff : 0xffa040, 3);
     }
     if (act.t < act.total) return;
@@ -382,6 +337,7 @@ export class Player {
       const yaw = this.aimYaw + side * Math.PI / 2 + (side === 0 ? Math.PI : 0);
       return new THREE.Vector3(this.pos.x + Math.sin(yaw) * 1.4, 0, this.pos.z + Math.cos(yaw) * 1.4);
     };
+    if (slot === 'armL' || slot === 'armR') this.stopArm(slot);
 
     if (act.kind === 'install') {
       const pickup = act.pickup;
@@ -391,17 +347,23 @@ export class Player {
       if (old && PARTS[old].droppable) g.pickups.addPart(old, dropPos());
       this.loadout[slot] = newId;
       g.hud.toast(`${PARTS[newId].name} installed (${SLOT_LABEL[slot]})`, 'good');
+      if (slot === 'legs') {
+        // fresh chassis state; keep heading
+        this.loco = createLocoState(this.pos, this.loco.heading);
+      }
     } else {
       if (old) g.pickups.addPart(old, dropPos());
       this.loadout[slot] = null;
       g.hud.toast(`${old ? PARTS[old].name : 'Part'} removed (${SLOT_LABEL[slot]})`);
     }
     this.rig.setPart(slot, this.loadout[slot]);
-    if (slot !== 'extra') this.arms[slot] = { cooldown: 0.2, windup: -1, windupTotal: 0, sinceStrike: 9 };
+    if (slot === 'armL' || slot === 'armR') this.arms[slot] = newArmRuntime(0.2);
     const p = new THREE.Vector3();
-    this.rig.socketWorld(slot, p);
+    if (slot === 'legs') p.copy(this.pos).setY(0.5);
+    else this.rig.socketWorld(slot, p);
     g.effects.sparks(p, 16, 0xa0f0ff, 6);
     g.effects.ringPulse(this.pos, 0x80f0ff, 2, 0.4);
+    g.audio.play('install');
     this.action = null;
   }
 
@@ -409,30 +371,31 @@ export class Player {
   private die(reason: string) {
     if (!this.alive) return;
     if (this.action) this.cancelAction();
+    for (const s of ['armL', 'armR'] as ArmSlot[]) this.stopArm(s);
     this.menu = null;
     this.alive = false;
     this.deathReason = reason;
     this.battery = Math.max(0, this.battery);
     this.durability = Math.max(0, this.durability);
+    this.loco.airborne = 0;
     const c = this.pos.clone().setY(1.2);
     this.game.effects.sparks(c, 30, reason === 'POWER DEPLETED' ? 0x40e0ff : 0xffd060, 8);
     this.game.effects.debris(c, 8, 0xc8cdd3, 5);
-    this.game.camera.addShake(0.4);
+    this.game.camera.addShake(0.3);
   }
 
   private updateDead(dt: number) {
     this.deadT += dt;
     const k = Math.min(1, this.deadT / 0.6);
     this.rig.root.visible = true;
-    this.rig.upper.rotation.x = k * 1.2;
-    this.rig.upper.position.y = 0.95 - k * 0.5;
     this.rig.setCoreLevel(0);
-    this.rig.update(0, 0, this.moveYaw, this.aimYaw);
+    this.rig.update(0, { speed: 0, speed01: 0, moveYaw: this.loco.heading, aimYaw: this.aimYaw });
     this.rig.upper.rotation.x = k * 1.2;
-    this.rig.upper.position.y = 0.95 - k * 0.5;
+    this.rig.upper.position.y -= k * 0.5;
   }
 
   dispose() {
+    for (const s of ['armL', 'armR'] as ArmSlot[]) this.stopArm(s);
     this.rig.dispose();
   }
 }

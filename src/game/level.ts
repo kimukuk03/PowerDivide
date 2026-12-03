@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import { LEVEL } from '../config/level';
-import type { AABB } from '../core/collision';
+import type { TerrainKind } from '../config/parts';
+import type { Terrain } from './terrain';
 import { mesh, stdMat } from '../core/utils';
 
 /** Builds the static junkyard into `world` and returns its collision boxes. */
-export function buildLevel(world: THREE.Group): AABB[] {
+export function buildLevel(world: THREE.Group, terrain: Terrain) {
   const S = LEVEL.halfSize;
-  const boxes: AABB[] = [];
 
   // ground
   const ground = mesh(new THREE.PlaneGeometry(S * 2 + 20, S * 2 + 20), stdMat(0x2a2926, { roughness: 0.95, metalness: 0.05 }), 0, 0, 0);
@@ -26,10 +26,16 @@ export function buildLevel(world: THREE.Group): AABB[] {
     world.add(makeFloorLabel(z.name, z.x, z.z - z.d / 2 + 1.2, z.name.startsWith('DANGER') ? '#ff6a50' : '#c9c2b0'));
   }
 
-  const addBox = (x: number, z: number, w: number, d: number, h: number, color: number) => {
-    const m = mesh(new THREE.BoxGeometry(w, h, d), stdMat(color, { roughness: 0.85 }), x, h / 2, z);
+  const addBox = (x: number, z: number, w: number, d: number, h: number, color: number, kind: TerrainKind = 'solid', hp?: number) => {
+    let m: THREE.Mesh;
+    if (kind === 'gap') {
+      // chasm: dark pit slightly below the floor
+      m = mesh(new THREE.BoxGeometry(w, 0.05, d), stdMat(0x050506, { roughness: 1, metalness: 0 }), x, 0.03, z, false);
+    } else {
+      m = mesh(new THREE.BoxGeometry(w, h, d), stdMat(color, { roughness: 0.85 }), x, h / 2, z);
+    }
     world.add(m);
-    boxes.push({ minX: x - w / 2, maxX: x + w / 2, minZ: z - d / 2, maxZ: z + d / 2, height: h });
+    terrain.add({ x, z, w, d, h, kind, hp, color }, m);
   };
 
   // perimeter walls
@@ -40,7 +46,8 @@ export function buildLevel(world: THREE.Group): AABB[] {
   addBox(S + 0.5, 0, 1, S * 2, H, 0x3b3a38);
 
   const junkColors = [0x6b5a45, 0x5a5f63, 0x74603c, 0x4d5850];
-  LEVEL.obstacles.forEach((o, i) => addBox(o.x, o.z, o.w, o.d, o.h, o.color ?? junkColors[i % junkColors.length]));
+  LEVEL.obstacles.forEach((o, i) => addBox(o.x, o.z, o.w, o.d, o.h, o.color ?? junkColors[i % junkColors.length], o.kind, o.hp));
+  for (const r of LEVEL.rough) terrain.addRough({ minX: r.x - r.w / 2, maxX: r.x + r.w / 2, minZ: r.z - r.d / 2, maxZ: r.z + r.d / 2 });
 
   // hazard stripes at the danger gate
   for (let i = -4; i < 4; i++) {
@@ -61,7 +68,6 @@ export function buildLevel(world: THREE.Group): AABB[] {
     j.rotation.y = rnd() * Math.PI;
     world.add(j);
   }
-  return boxes;
 }
 
 function makeFloorLabel(text: string, x: number, z: number, color: string) {

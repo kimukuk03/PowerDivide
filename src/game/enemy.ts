@@ -3,6 +3,7 @@ import { ENEMIES, type EnemyAttack, type EnemyDef } from '../config/enemies';
 import { PARTS, type SlotId } from '../config/parts';
 import { RobotRig, armAngle, REST_ANGLE } from '../robot/rig';
 import { resolveCircle } from '../core/collision';
+import { groundBlocks } from './locomotion';
 import { angleDiff, clamp, damp, yawOf } from '../core/utils';
 import type { Game } from './game';
 
@@ -38,6 +39,8 @@ export class Enemy {
   private hpBar: THREE.Group;
   private hpFill: THREE.Mesh;
   private hpShowT = 0;
+  /** Seconds of immunity to repeated tracked-ram hits. */
+  ramImmune = 0;
 
   constructor(private game: Game, type: string, x: number, z: number) {
     this.def = ENEMIES[type];
@@ -46,7 +49,7 @@ export class Enemy {
     this.home = this.pos.clone();
     this.cooldowns = this.def.attacks.map(() => 0.5 + Math.random());
     this.rig = new RobotRig({ bodyColor: this.def.bodyColor, eyeColor: this.def.eyeColor, scale: this.def.scale });
-    for (const slot of ['armL', 'armR', 'extra'] as SlotId[]) this.rig.setPart(slot, this.def.parts[slot] ?? null);
+    for (const slot of ['armL', 'armR', 'extra', 'legs'] as SlotId[]) this.rig.setPart(slot, this.def.parts[slot] ?? null);
     this.rig.root.position.copy(this.pos);
     game.world.add(this.rig.root);
 
@@ -127,6 +130,7 @@ export class Enemy {
     const dist = toP.length();
     const yawToPlayer = yawOf(toP.x, toP.z);
     this.stateT += dt;
+    this.ramImmune -= dt;
     for (let i = 0; i < this.cooldowns.length; i++) this.cooldowns[i] -= dt;
     this.sinceStrike.armL += dt;
     this.sinceStrike.armR += dt;
@@ -227,7 +231,7 @@ export class Enemy {
     this.pos.addScaledVector(this.vel, dt);
     this.pos.addScaledVector(this.knock, dt);
     this.knock.multiplyScalar(Math.exp(-8 * dt));
-    const blocked = resolveCircle(this.pos, this.radius, g.obstacles);
+    const blocked = resolveCircle(this.pos, this.radius, g.obstacles, groundBlocks(PARTS[this.def.parts.legs ?? 'legs_biped'].legs!));
     // simple unstick: if pushing into a wall, slide sideways for a moment
     if (blocked && wantMove.lengthSq() > 0 && this.pos.distanceTo(before) < speed * dt * 0.3) {
       this.stuckT += dt;
@@ -241,7 +245,7 @@ export class Enemy {
     this.rig.root.position.copy(this.pos);
     const move01 = clamp(Math.hypot(this.vel.x, this.vel.z) / this.def.speed, 0, 1);
     if (move01 < 0.1) this.moveYaw = this.facing;
-    this.rig.update(dt, move01, this.moveYaw, this.facing);
+    this.rig.update(dt, { speed: move01 * this.def.speed, speed01: move01, moveYaw: this.moveYaw, aimYaw: this.facing });
     for (const slot of ['armL', 'armR'] as const) {
       const style = PARTS[this.def.parts[slot] ?? 'stub'].weapon?.style ?? 'jab';
       const winding = this.state === 'windup' && this.current?.slot === slot;
