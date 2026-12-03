@@ -257,7 +257,7 @@ export const PARTS: Record<string, PartDef> = {
     slotType: 'legs', upkeep: 0.3, installTime: 3.5, removeTime: 0,
     droppable: true, removable: false,
     legs: {
-      kind: 'thruster', maxSpeed: 5.5, accel: 22, decel: 18, turnPenalty: 0, turnRate: 14,
+      kind: 'thruster', maxSpeed: 5.5, accel: 14, decel: 8, turnPenalty: 0, turnRate: 14,
       moveDrain: 0.15, roughMul: 1.0, passes: [], crushes: false,
       ability: { kind: 'boost', cooldown: 2.2, energy: 2.5, duration: 0.55, speed: 14 },
     },
@@ -270,7 +270,7 @@ export const PARTS: Record<string, PartDef> = {
     slotType: 'legs', upkeep: 0.25, installTime: 3.5, removeTime: 0,
     droppable: true, removable: false,
     legs: {
-      kind: 'wheeled', maxSpeed: 10.0, accel: 18, decel: 10, turnPenalty: 0.35, turnRate: 6,
+      kind: 'wheeled', maxSpeed: 10.0, accel: 18, decel: 10, turnPenalty: 0.45, turnRate: 6,
       moveDrain: 0.25, roughMul: 0.5, passes: [], crushes: false,
       ability: { kind: 'nitro', cooldown: 4.0, energy: 1.5, duration: 1.2, speed: 1.5 },
     },
