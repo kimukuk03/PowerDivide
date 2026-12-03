@@ -473,9 +473,10 @@ export class Enemy {
     g.audio.play('shot', 0.05, 0.5);
   }
 
-  /** Enemy blaster orb (explodes on impact). Wired to the projectile blast API at integration. */
+  /** Enemy blaster orb: explodes on impact; a raised player shield still applies. */
   private spawnBlast(a: EnemyAttack, from: THREE.Vector3, dir: THREE.Vector3) {
-    this.game.projectiles.spawn('enemy', from, dir, a.projectileSpeed ?? 11, a.damage, a.range * 1.3, 3);
+    this.game.projectiles.spawn('enemy', from, dir, a.projectileSpeed ?? 11, a.damage, a.range * 1.3, 4,
+      { blastRadius: a.blastRadius ?? 2.2, color: 0xff7040, look: 'orb' });
   }
 
   dispose() {
