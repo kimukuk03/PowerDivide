@@ -149,6 +149,11 @@ export class Game {
     this.updateAim();
     const wheel = this.input.consumeWheel();
     if (wheel) this.camera.zoom(wheel);
+    // Dev: cycle camera framing presets for comparison (V)
+    if (this.input.consume('KeyV')) {
+      this.hud.toast(`Camera: ${this.camera.cyclePreset()}  [V]`);
+      this.updateAim();
+    }
 
     if (this.state === 'title' || this.state === 'gameover') {
       if (this.input.wasPressed('Enter') || this.input.wasPressed('Space')) this.beginRun();
@@ -187,7 +192,7 @@ export class Game {
     this.fpsFrames++;
     this.fpsT += dt;
     if (this.fpsT > 0.5) {
-      document.getElementById('fps')!.textContent = `${Math.round(this.fpsFrames / this.fpsT)} fps`;
+      document.getElementById('fps')!.textContent = `${Math.round(this.fpsFrames / this.fpsT)} fps · View: ${this.camera.preset.name} [V]`;
       this.fpsT = 0;
       this.fpsFrames = 0;
     }

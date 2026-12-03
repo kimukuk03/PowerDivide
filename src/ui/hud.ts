@@ -1,8 +1,8 @@
 import { BALANCE } from '../config/balance';
 import { PARTS, SLOT_LABEL, type SlotId } from '../config/parts';
 import { effectiveWeapon, loadoutUpkeep, type Loadout, type Menu, type Player } from '../game/player';
-// NOTE: Phase 2 HUD additions (legs row, laser/shield state) are integrated by the main agent.
 import { formatTime } from '../core/utils';
+import { abilityReady01 } from '../game/locomotion';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -83,22 +83,43 @@ export class Hud {
     this.set('steel', `${p.steel}`);
     this.set('repair-hint', p.steel >= BALANCE.steel.repairCost && p.durability < D.max ? `[R] Repair (-${BALANCE.steel.repairCost})` : '');
 
-    // loadout
+    // loadout: arms (live weapon state), extra, legs
     for (const slot of ['armL', 'armR'] as const) {
       const w = effectiveWeapon(p.loadout, slot);
       const id = p.loadout[slot] ?? 'stub';
       const busy = p.action?.slot === slot;
-      this.set(`${slot}-name`, PARTS[id].name + (busy ? (p.action!.kind === 'install' ? '  [INSTALLING]' : '  [REMOVING]') : ''));
-      this.set(`${slot}-stats`, `${w.kind !== 'melee' ? 'RANGED' : 'MELEE'} · DMG ${w.damage.toFixed(0)} · ${(1 / w.cooldown).toFixed(1)}/s · ${w.range}m · ${w.energy}E/hit · upkeep ${PARTS[id].upkeep.toFixed(2)}/s`);
       const a = p.arms[slot];
-      const ready = busy ? 0 : 1 - Math.max(0, a.cooldown) / w.cooldown;
-      $(`${slot}-cd`).style.width = `${Math.min(1, ready) * 100}%`;
+      let live = '';
+      let bar: number;
+      if (w.kind === 'laser') {
+        const mul = typeof a.state.mul === 'number' ? (a.state.mul as number) : 1;
+        live = a.active ? `  [x${mul.toFixed(1)}]` : '';
+        bar = busy ? 0 : (mul - 1) / Math.max(0.01, (w.laser?.maxMul ?? 2) - 1);
+        $(`${slot}-cd`).className = 'laser';
+      } else if (w.kind === 'shield') {
+        live = a.active ? '  [RAISED]' : '';
+        bar = busy ? 0 : a.active ? 1 : 0;
+        $(`${slot}-cd`).className = 'shield';
+      } else {
+        bar = busy ? 0 : 1 - Math.max(0, a.cooldown) / Math.max(0.01, w.cooldown);
+        $(`${slot}-cd`).className = '';
+      }
+      this.set(`${slot}-name`, PARTS[id].name + (busy ? (p.action!.kind === 'install' ? '  [INSTALLING]' : '  [REMOVING]') : live));
+      this.set(`${slot}-stats`, `${weaponSummary(p.loadout, slot)} · upkeep ${PARTS[id].upkeep.toFixed(2)}/s`);
+      $(`${slot}-cd`).style.width = `${clamp01(bar) * 100}%`;
       $(`${slot}-row`).classList.toggle('busy', busy);
     }
     const ex = p.loadout.extra;
     this.set('extra-name', ex ? PARTS[ex].name + (p.action?.slot === 'extra' ? '  [WORKING]' : '') : '(empty)');
     this.set('extra-stats', ex ? `${describeMods(ex)} · upkeep ${PARTS[ex].upkeep.toFixed(2)}/s` : 'Install an extra part from the ground');
     $('extra-row').classList.toggle('busy', p.action?.slot === 'extra');
+
+    const legsId = p.loadout.legs ?? 'legs_biped';
+    const legs = PARTS[legsId].legs!;
+    this.set('legs-name', PARTS[legsId].name + (p.action?.slot === 'legs' ? '  [INSTALLING]' : p.lastLoco?.abilityActive ? `  [${ABILITY_NAME[legs.ability.kind].toUpperCase()}]` : ''));
+    this.set('legs-stats', `${legsSummary(legsId)} · upkeep ${PARTS[legsId].upkeep.toFixed(2)}/s`);
+    $('legs-cd').style.width = `${clamp01(abilityReady01(legs, p.loco)) * 100}%`;
+    $('legs-row').classList.toggle('busy', p.action?.slot === 'legs');
 
     // install / remove progress
     if (p.action) {
@@ -124,6 +145,43 @@ export class Hud {
   }
 }
 
+const ABILITY_NAME = { dash: 'Dash', ram: 'Ram', boost: 'Boost jump', nitro: 'Nitro' } as const;
+
+const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+
+/** One-line weapon description for HUD / menus. */
+function weaponSummary(lo: Loadout, slot: 'armL' | 'armR') {
+  const w = effectiveWeapon(lo, slot);
+  switch (w.kind) {
+    case 'laser': {
+      const max = w.damage * (w.laser?.maxMul ?? 1);
+      return `BEAM · ${w.damage.toFixed(0)}→${max.toFixed(0)} DPS (ramps over ${w.laser?.rampTime}s on one target) · ${w.range}m · ${w.energyPerSec}E/s firing`;
+    }
+    case 'shield':
+      return `GUARD · -${Math.round((w.shield?.reduction ?? 0) * 100)}% frontal dmg (${w.shield?.arcDeg}°) · move x${w.shield?.moveMul} · ${w.energyPerSec}E/s raised`;
+    case 'blaster':
+      return `SPLASH · DMG ${w.damage.toFixed(0)} in ${w.blast?.radius}m · ${(1 / w.cooldown).toFixed(1)}/s · ${w.range}m · ${w.energy}E/shot`;
+    case 'projectile':
+      return `RANGED · DMG ${w.damage.toFixed(0)} · ${(1 / w.cooldown).toFixed(1)}/s · ${w.range}m · ${w.energy}E/shot`;
+    default:
+      return `MELEE · DMG ${w.damage.toFixed(0)} · ${(1 / w.cooldown).toFixed(1)}/s · ${w.range}m · ${w.energy}E/hit`;
+  }
+}
+
+/** One-line chassis description. */
+function legsSummary(id: string) {
+  const l = PARTS[id].legs!;
+  const traits: string[] = [`${l.maxSpeed} m/s`];
+  if (l.turnPenalty >= 0.2) traits.push('slows on sharp turns');
+  if (l.accel < 15) traits.push('steady (slow accel)');
+  if (l.roughMul < 0.7) traits.push('bogs down on rough ground');
+  if (l.passes.includes('low')) traits.push('rolls over low walls');
+  if (l.crushes) traits.push('crushes scrap');
+  if (l.ability.kind === 'boost') traits.push('hops walls/scrap/gaps');
+  traits.push(`[Shift] ${ABILITY_NAME[l.ability.kind]} (${l.ability.cooldown}s, ${l.ability.energy}E)`);
+  return traits.join(' · ');
+}
+
 function describeMods(id: string) {
   const m = PARTS[id].modifiers;
   if (!m) return '';
@@ -138,8 +196,7 @@ function fmtDelta(n: number) {
 }
 
 function armLine(lo: Loadout, slot: 'armL' | 'armR') {
-  const w = effectiveWeapon(lo, slot);
-  return `${w.partName}: ${w.kind !== 'melee' ? 'ranged' : 'melee'} DMG ${w.damage.toFixed(0)}, ${(1 / w.cooldown).toFixed(1)}/s (DPS ${(w.damage / w.cooldown).toFixed(0)}), ${w.range}m, ${w.energy}E/hit`;
+  return `${effectiveWeapon(lo, slot).partName}: ${weaponSummary(lo, slot)}`;
 }
 
 function upkeepLine(p: Player, before: Loadout, after: Loadout) {
@@ -151,8 +208,9 @@ function upkeepLine(p: Player, before: Loadout, after: Loadout) {
 
 export function previewText(partId: string): string {
   const def = PARTS[partId];
-  const w = def.weapon;
-  if (w) return `${w.kind !== 'melee' ? 'Ranged' : 'Melee'} · DMG ${w.damage} · ${(1 / w.cooldown).toFixed(1)}/s · upkeep +${def.upkeep.toFixed(2)}/s`;
+  const KIND = { melee: 'Melee', projectile: 'Ranged', laser: 'Beam', blaster: 'Splash', shield: 'Shield' } as const;
+  if (def.legs) return `Chassis · ${def.legs.maxSpeed} m/s · ${ABILITY_NAME[def.legs.ability.kind]} · upkeep ${def.upkeep.toFixed(2)}/s`;
+  if (def.weapon) return `${KIND[def.weapon.kind]} arm · upkeep +${def.upkeep.toFixed(2)}/s`;
   return `${describeMods(partId)} · upkeep +${def.upkeep.toFixed(2)}/s`;
 }
 
@@ -162,14 +220,15 @@ function renderMenu(p: Player, menu: Menu): string {
     const newId = menu.pickup.partId;
     const def = PARTS[newId];
     rows.push(`<div class="menu-title">INSTALL <b>${def.name}</b> — choose slot</div>`);
-    rows.push(`<div class="menu-desc">${def.description} · install time ${def.installTime}s (you can't move; that slot can't attack)</div>`);
+    rows.push(`<div class="menu-desc">${def.description} · install time ${def.installTime}s (${def.slotType === 'legs' ? "you can't move; both arms still work" : "you can't move; that slot can't attack"})</div>`);
     menu.options.forEach((slot, i) => {
       const after: Loadout = { ...p.loadout, [slot]: newId };
       const cur = p.loadout[slot];
-      const curName = cur ? PARTS[cur].name : slot === 'extra' ? '(empty)' : PARTS.stub.name;
+      const curName = cur ? PARTS[cur].name : slot === 'extra' ? '(empty)' : slot === 'legs' ? PARTS.legs_biped.name : PARTS.stub.name;
       let body = '';
       if (slot === 'legs') {
-        body = '';
+        body = `<div class="cmp dim">now: ${PARTS[cur ?? 'legs_biped'].name}: ${legsSummary(cur ?? 'legs_biped')}</div>` +
+          `<div class="cmp">new: ${def.name}: ${legsSummary(newId)}</div>`;
       } else if (slot === 'extra') {
         body = (['armL', 'armR'] as const).map((s) =>
           `<div class="cmp">${SLOT_LABEL[s]}: DPS ${dps(p.loadout, s)} → <span class="better">${dps(after, s)}</span></div>`).join('');

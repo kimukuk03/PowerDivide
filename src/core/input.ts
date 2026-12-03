@@ -52,6 +52,8 @@ export class Input {
 
   down(code: string) { return this.keys.has(code); }
   wasPressed(code: string) { return this.pressed.has(code); }
+  /** Reads and clears an edge press (for per-frame handlers outside the fixed step). */
+  consume(code: string) { return this.pressed.delete(code); }
   mouseDown(button: number) { return this.mouseButtons.has(button); }
   mouseWasPressed(button: number) { return this.mousePressed.has(button); }
 

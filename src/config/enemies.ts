@@ -62,9 +62,9 @@ export const ENEMIES: Record<string, EnemyDef> = {
     eyeColor: 0xff5030,
     parts: { armL: 'basic_arm', armR: 'basic_arm' },
     attacks: [
-      { kind: 'melee', slot: 'armR', damage: 6, range: 1.7, arcDeg: 90, windup: 0.55, cooldown: 1.3, knockback: 3 },
+      { kind: 'melee', slot: 'armR', damage: 6, range: 1.7, arcDeg: 90, windup: 0.55, cooldown: 1.3, knockback: 3, lunge: 4 },
     ],
-    drops: { battery: 14, steel: 2, parts: [{ slot: 'armL', chance: 0.25 }, { slot: 'armR', chance: 0.25 }] },
+    drops: { battery: 15, steel: 2, parts: [{ slot: 'armL', chance: 0.25 }, { slot: 'armR', chance: 0.25 }] },
   },
   gunner: {
     id: 'gunner',
@@ -96,7 +96,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
     eyeColor: 0xff2040,
     parts: { armL: 'gun_arm', armR: 'hammer_arm', extra: 'overclock_coil' },
     attacks: [
-      { kind: 'melee', slot: 'armR', damage: 24, range: 3.3, arcDeg: 150, windup: 0.9, cooldown: 2.0, knockback: 9 },
+      { kind: 'melee', slot: 'armR', damage: 24, range: 3.3, arcDeg: 150, windup: 0.9, cooldown: 2.0, knockback: 9, lunge: 3 },
       { kind: 'ranged', slot: 'armL', damage: 6, range: 16, arcDeg: 0, windup: 0.6, cooldown: 3.0, projectileSpeed: 18, burst: 3, burstInterval: 0.15 },
     ],
     drops: {

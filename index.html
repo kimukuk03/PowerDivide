@@ -25,6 +25,7 @@
     <div id="loadout" class="panel">
       <div id="armL-row" class="slot"><span class="key">LMB</span><div class="slot-body"><div><span class="slot-label">L-ARM</span> <span id="armL-name"></span></div><div id="armL-stats" class="dim small"></div><div class="cd"><div id="armL-cd"></div></div></div></div>
       <div id="armR-row" class="slot"><span class="key">RMB</span><div class="slot-body"><div><span class="slot-label">R-ARM</span> <span id="armR-name"></span></div><div id="armR-stats" class="dim small"></div><div class="cd"><div id="armR-cd"></div></div></div></div>
+      <div id="legs-row" class="slot"><span class="key">SHIFT</span><div class="slot-body"><div><span class="slot-label">LEGS</span> <span id="legs-name"></span></div><div id="legs-stats" class="dim small"></div><div class="cd"><div id="legs-cd"></div></div></div></div>
       <div id="extra-row" class="slot"><span class="key">EXT</span><div class="slot-body"><div><span class="slot-label">EXTRA</span> <span id="extra-name"></span></div><div id="extra-stats" class="dim small"></div></div></div>
     </div>
 
@@ -40,9 +41,10 @@
       <b>CONTROLS</b><br />
       WASD move · Mouse aim<br />
       LMB left arm · RMB right arm<br />
-      Shift dash · E install part<br />
+      Shift legs ability · E install part<br />
       X remove part · R repair (steel)<br />
-      ESC cancel · Wheel zoom
+      ESC cancel · Wheel zoom<br />
+      <span class="dim">V camera view (dev)</span>
     </div>
     <div id="fps" class="dim small"></div>
     <div id="vignette"></div>
@@ -53,18 +55,19 @@
       <h1>POWER DIVIDE</h1>
       <p class="tag">Phase 1 prototype — core gameplay test</p>
       <p>You are a scrap robot in the junkyard. Your battery is always draining.<br />
-        Scrap other robots, absorb their batteries and <b>graft their arms onto your body</b>.<br />
+        Scrap other robots, absorb their batteries and <b>graft their arms and legs onto your body</b>.<br />
         Stronger parts hit harder — but drain power faster. Remove parts to survive longer.</p>
       <div class="controls-grid">
         <span>WASD</span><span>Move (screen relative)</span>
         <span>Mouse</span><span>Aim</span>
         <span>LMB / RMB</span><span>Left / right arm attack</span>
-        <span>Shift</span><span>Dash</span>
+        <span>Shift</span><span>Legs ability (dash / ram / boost jump / nitro)</span>
         <span>E</span><span>Install a part on the ground</span>
         <span>X</span><span>Remove an installed part</span>
         <span>R</span><span>Repair durability with steel</span>
         <span>ESC</span><span>Cancel install / close menu</span>
         <span>Wheel</span><span>Zoom</span>
+        <span>V</span><span>Cycle camera view (dev comparison)</span>
       </div>
       <button id="start-btn">START (Enter)</button>
     </div>

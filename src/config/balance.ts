@@ -42,6 +42,10 @@ export const BALANCE = {
     followLerp: 7,
     /** How far (m) the camera leans toward the mouse aim point. */
     aimLookAhead: 2.5,
+    /** Multiplier on every camera shake request (Phase 2: calmer camera). */
+    shakeScale: 0.6,
+    /** Shake intensity cap (0..1). */
+    maxShake: 0.5,
   },
   /** Aim plane height (m) - mouse rays are intersected with this plane. */
   aimHeight: 1.3,
