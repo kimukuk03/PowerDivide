@@ -6,6 +6,7 @@ import { Input } from '../core/input';
 import { separateCircles } from '../core/collision';
 import { disposeObject } from '../core/utils';
 import { Hud } from '../ui/hud';
+import { NpcLabels } from '../ui/npcLabels';
 import { t } from '../i18n';
 import type { Combatant } from './combat';
 import { Wrecks } from './wreck';
@@ -28,6 +29,7 @@ export class Game {
   readonly camera: CameraRig;
   readonly input: Input;
   readonly hud = new Hud();
+  readonly labels = new NpcLabels();
   readonly effects: Effects;
   readonly projectiles: Projectiles;
   readonly pickups: Pickups;
@@ -154,6 +156,7 @@ export class Game {
     this.audio.unlock();
     this.input.clearHeld();
     this.input.endStep();
+    this.labels.clear();
     this.showOverlay(null);
   }
 
@@ -171,6 +174,11 @@ export class Game {
     const wheel = this.input.consumeWheel();
     if (wheel) this.camera.zoom(wheel);
     // Dev: cycle camera framing presets for comparison (V)
+    if (this.input.consume('KeyL')) {
+      const m = this.labels.cycleMode();
+      if (m === 'off') this.labels.clear();
+      this.hud.toast(t('toast.labels', { mode: t(`labels.${m}`) }));
+    }
     if (this.input.consume('KeyV')) {
       this.hud.toast(t('toast.camera', { name: this.camera.cyclePreset() }));
       this.updateAim();
@@ -209,6 +217,9 @@ export class Game {
     for (const p of this.pickups.parts) p.highlighted = near?.kind === 'part' && near.pickup === p;
     for (const w of this.wrecks.list) w.highlighted = near?.kind === 'wreck' && near.wreck === w;
     this.hud.update(this.player, near);
+    if (this.state === 'playing') {
+      this.labels.update(this.enemies.map((e) => e.statusInfo()), this.camera.camera, this.player.pos, this.container.clientWidth, this.container.clientHeight);
+    }
 
     this.renderer.render(this.scene, this.camera.camera);
 
@@ -254,6 +265,7 @@ export class Game {
       this.deadT += dt;
       if (this.deadT > 1.3) {
         this.state = 'gameover';
+        this.labels.clear();
         this.showOverlay('gameover');
       }
     }

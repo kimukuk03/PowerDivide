@@ -42,6 +42,23 @@ export const KO: Record<string, string> = {
   'toast.reinforce': '외부 로봇이 구역에 진입했습니다',
   'toast.supply': '보급 배터리가 투하되었습니다',
 
+  // ---- floor labels (config/level.ts zones)
+  'zone.start': '시작 지점',
+  'zone.depot': '파츠 보관소 (테스트)',
+  'zone.field': '고철 들판',
+  'zone.yard': '고철 야적장',
+  'zone.gap': '단절 통로',
+  'zone.nest': '사격 진지',
+  'zone.road': '도로',
+  'zone.combat': '복합 전투 구역',
+  'zone.arena': '위험 — 중무장 구역',
+  'zone.eco': '생태계 테스트 구역',
+  'zone.ecoBrawl': '① 약한 로봇끼리 전투',
+  'zone.ecoHunt': '② 강한 로봇 vs 약한 로봇',
+  'zone.ecoStarve': '③ 배터리 부족 로봇',
+  'zone.ecoGraft': '④ NPC 파츠 교체',
+  'zone.ecoGrave': '⑤ 잔해 무덤 (자원 경쟁)',
+
   // ---- camera presets (core/cameraRig.ts)
   'camera.persp52': '원근 52° (Phase 1)',
   'camera.persp60': '원근 60°',
