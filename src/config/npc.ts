@@ -16,9 +16,9 @@ export const NPC = {
    * Upkeep = (BALANCE.battery.baseUpkeep + sum of worn parts' upkeep) x this multiplier by activity.
    * dormant: standing still saving power; idle: wander / search / salvage / return; active: hunt / fight / flee / graft.
    */
-  upkeepMul: { dormant: 0.015, idle: 0.08, active: 0.35 },
+  upkeepMul: { dormant: 0.015, idle: 0.06, active: 0.35 },
   /** Multiplier on the chassis' own movement + ability energy (legs.moveDrain x speed01, boosts). */
-  locoDrainMul: 0.3,
+  locoDrainMul: 0.25,
   /** Multiplier on the weapon part's energy per attack (laser: energyPerSec x beam duration). */
   attackEnergyMul: 1,
   /** Shield energyPerSec x this while guarding in a fight. */
@@ -28,6 +28,7 @@ export const NPC = {
   wander: { radius: 4, speedMul: 0.35, pauseMin: 1.5, pauseMax: 4, timeMin: 8, timeMax: 15 },
   /** Dormant spells between wander spells (longer while hungry with no food around). */
   dormant: { timeMin: 35, timeMax: 60, hungryTimeMin: 50, hungryTimeMax: 80 },
+  // (Phase 4: near the player the dormant spells are shorter and rarer, see `activity`)
   /** Hungry with no food in range: search the territory for this long, then go dormant. */
   search: { time: 10, speedMul: 0.6 },
   /** NPC-vs-NPC hunting and salvage stay within this distance of home (leashRadius still applies vs player). */
@@ -120,6 +121,158 @@ export const NPC = {
   shieldGuard: { arcDeg: 110, reduction: 0.6 },
   /** Overclock coil on generic profiles. */
   overclock: { damageMul: 1.3, rateMul: 1.25 },
+
+  // ------------------------------------------------------------------ Phase 4: activity near the player
+  /**
+   * Robots within `nearDist` of the player stay visibly busy: after a wander spell they rest only
+   * with `nearDormantChance` (and briefly), otherwise they keep wandering or patrol a wider loop.
+   * Far robots keep the Phase 3 rhythm (mostly dormant) so the map does not drain itself.
+   */
+  activity: {
+    nearDist: 35,
+    nearDormantChance: 0.35,
+    nearDormant: [7, 14] as [number, number],
+    /** Near: chance (after the dormant roll failed) that the next spell is a patrol instead of a wander. */
+    patrolChance: 0.45,
+    patrolRadius: 7,
+    patrolSpeedMul: 0.4,
+  },
+
+  // ------------------------------------------------------------------ Phase 4: pack hunters
+  pack: {
+    /** Pack decision tick (s) by the closest member's distance to the player (uses think.nearDist / farDist). */
+    think: { near: 0.35, mid: 0.7, far: 1.4 },
+    /** Roam points are picked within this radius of the pack home. */
+    roamRadius: 11,
+    roamPause: [2, 5] as [number, number],
+    roamSpeedMul: 0.38,
+    /** After a roam leg the whole pack rests (dormant) with this chance / duration (far vs near the player). */
+    restChance: 0.8,
+    rest: [40, 70] as [number, number],
+    nearRestChance: 0.25,
+    nearRest: [6, 12] as [number, number],
+    /** Loose formation: each follower keeps its own offset around the leader (slowly drifting / reshuffled). */
+    spacing: { min: 2.4, max: 4.4, driftSpeed: 0.18, reshuffle: [8, 15] as [number, number] },
+    /** Followers further than this from their slot switch to 'regroup' (faster). */
+    regroupDist: 7,
+    regroupSpeedMul: 0.85,
+
+    // threat evaluation (sum of member combatPower vs target + its allies)
+    /** Start a hunt / contest only if packPower >= threat x engageRatio. */
+    engageRatio: 1.4,
+    /** Hit by someone: fight back if packPower >= threat x defendRatio, else retreat. */
+    defendRatio: 0.8,
+    /** During a fight: retreat when packPower < threat x retreatRatio. */
+    retreatRatio: 0.75,
+    /** After losing a member mid-fight: continue only if packPower >= threat x continueRatio. */
+    continueRatio: 1.3,
+    /** Same-faction robots this close to a target count as its allies. */
+    allyRadius: 10,
+    /** An awake hostile this close to the pack centre whose own power x retreatRatio exceeds the pack: withdraw. */
+    dangerRadius: 9,
+    /**
+     * The player's combatPower uses theoretical arm DPS (rarely reached) on 100 durability; this scales
+     * it into NPC terms. Busy installing a part: x busyMul.
+     */
+    playerPowerMul: 0.2,
+    busyMul: 0.5,
+
+    // hunting
+    /** Prey search radius around the pack centre; prey must stay within chaseMaxFromHome of home. */
+    preyRadius: 20,
+    /** Hunt for food when the pack's average battery is below this, or anytime vs a badly hurt robot. */
+    hungry01: 0.5,
+    woundedHp01: 0.4,
+    huntCooldown: 40,
+    huntTimeout: 25,
+    /** Give up a chase when no member got within farDist of the target for farTime s (fast prey). */
+    chaseFarDist: 7,
+    chaseFarTime: 10,
+    chaseMaxFromHome: 42,
+    attack: {
+      /** Waiting ring radius around the target (m); members dash in from here when it's their turn. */
+      standoff: 3.6,
+      /** Striker angle off the front line (deg); flankers come in at +-[min,max] deg. */
+      strikerDeg: 25,
+      flankDeg: [60, 100] as [number, number],
+      /** At most this many members close in at once, at least strikeGap s apart (staggered swings). */
+      maxStrikers: 3,
+      strikeGap: 0.45,
+      /** A strike slot expires after this long even if the swing didn't happen. */
+      strikeHold: 2.5,
+    },
+    retreat: { time: 5, dist: 18, avoidTime: 60 },
+    regroup: { timeout: 12, radius: 5 },
+
+    // loot contest (raids)
+    raid: {
+      /** Seconds between raids (random in range). */
+      cooldown: [40, 60] as [number, number],
+      /** Chance to answer a heard fight / death (rolled once per noise). Hungry packs answer more often. */
+      chance: 0.45,
+      hungryChance: 0.85,
+      hungry01: 0.6,
+      /** Only noises within this distance of the pack home (the pack walks there from where it is). */
+      maxFromHome: 45,
+      /** Watch ring radius around the noise (m). */
+      stalkDist: [8, 12] as [number, number],
+      /** The fight counts as over after this many seconds without combat noise near the spot. */
+      quietTime: 3,
+      /** Stay at least this long on the watch ring before moving in. */
+      minWatch: 2,
+      stalkTimeout: 30,
+      lootTimeout: 40,
+      /** A wreck within this radius of the noise is the prize. */
+      wreckRadius: 6,
+      /** Robots within this radius of the wreck contest it. */
+      contestRadius: 5,
+      /** packPower >= contester x splitRatio: some members fight it while the others loot. */
+      splitRatio: 2,
+      /** Below this battery (pack average / member) nobody fights over the loot: grab and go. */
+      grabOnly01: 0.2,
+    },
+    /** Low average battery: go for a wreck holding battery within this radius of the pack centre. */
+    lootRadius: 22,
+    lootHungry01: 0.5,
+    /** HUD approach warning: heading to the player or to a point within this distance of the player. */
+    approachWarnDist: 20,
+    /** Play the 'alert' sound when a raid / hunt starts within this distance of the player. */
+    alertDist: 26,
+  },
+
+  // ------------------------------------------------------------------ Phase 4: scavengers
+  scavenger: {
+    /** Looks for wrecks within this radius of itself, never beyond territoryRadius from home. */
+    searchRadius: 30,
+    territoryRadius: 36,
+    wanderRadius: 10,
+    /** A wreck is safe when no hostile robot is within safeRadius and no combat noise within noiseRadius for quietTime s. */
+    safeRadius: 8,
+    noiseRadius: 10,
+    quietTime: 4,
+    /** Waits this far from an unsafe wreck / a heard death. */
+    stalkDist: 11,
+    /** Runs from hostiles within dangerRadius that are not clearly weaker (power >= mine x dangerRatio), or the player within playerDist. */
+    dangerRadius: 7,
+    dangerRatio: 0.8,
+    /** Idle (not fighting) robots count as danger only if power >= mine x idleDangerRatio. */
+    idleDangerRatio: 3,
+    playerDist: 5.5,
+    battery01Below: 0.95,
+    repairHp01Below: 0.9,
+    /** Carries up to this much scrap (it ends up in its wreck). */
+    scrapCarryMax: 10,
+    graftMinGain: 1.15,
+    flee: { duration: 2.5, cooldown: 1.5 },
+    /** Skips loot whose straight path passes closer than this to the player. */
+    playerPathClearance: 6,
+    /** Hit this many times within cornerWindow s while running: fights back. */
+    cornerHits: 3,
+    cornerWindow: 6,
+    cornerFightTime: 6,
+  },
+  /** Ground parts (scavengers only): never held items, flying parts, parts placed at run start or dropped < playerDropGrace s ago. */
+  groundParts: { enabled: true, radius: 12, playerDropGrace: 20 },
 
   // ------------------------------------------------------------------ feedback
   /** Camera shake from NPC events: full within fullDist of the player, none beyond noneDist. */

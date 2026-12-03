@@ -236,7 +236,7 @@ export const LEVEL = {
     // ② a wounded heavy: kill it and watch who comes for the wreck
     { type: 'enforcer', x: -21, z: -29, faction: 'loner', hp01: 0.3, battery01: 0.8 },
     // ③ scavengers picking over old wrecks
-    { type: 'scavenger', x: -50, z: -48, faction: 'scavW', archetype: 'scavenger' },
+    { type: 'scavenger', x: -51, z: -43, faction: 'scavW', archetype: 'scavenger' },
     { type: 'scavenger', x: -46, z: -52, faction: 'scavW2', archetype: 'scavenger' },
     // ④ a strong robot the pack should not charge blindly
     { type: 'juggernaut', x: -21, z: -50, faction: 'loner2', battery01: 0.8 },
@@ -245,7 +245,7 @@ export const LEVEL = {
     { type: 'raider', x: -17, z: 8.5, faction: 'packB', archetype: 'packHunter', pack: 'B' },
     { type: 'raider', x: -21, z: 9, faction: 'packB', archetype: 'packHunter', pack: 'B' },
     // Phase 4: a lone scavenger near the start, waiting for the player's first fights
-    { type: 'scavenger', x: 13, z: 33, faction: 'scavS', archetype: 'scavenger' },
+    { type: 'scavenger', x: -12, z: 36, faction: 'scavS', archetype: 'scavenger' },
     // Combat zone: two rival gangs share the maze
     { type: 'scrapper', x: 23, z: -29.5, faction: 'czA' },
     { type: 'scrapper', x: 29, z: -36, faction: 'czA' },

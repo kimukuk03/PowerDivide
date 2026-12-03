@@ -3,6 +3,7 @@ import { ENEMIES, type EnemyAttack, type EnemyDef } from '../config/enemies';
 import { PARTS, type SlotId } from '../config/parts';
 import { NPC } from '../config/npc';
 import { BALANCE } from '../config/balance';
+import { LEVEL } from '../config/level';
 import { RobotRig, armAngle, REST_ANGLE, GUARD_RAISED_ANGLE } from '../robot/rig';
 import { raycastBoxes, resolveCircle } from '../core/collision';
 import { angleDiff, clamp, damp, dampAngle, yawOf } from '../core/utils';
@@ -12,9 +13,11 @@ import type { Game } from './game';
 import { isHostile, newUid, type Combatant, type NpcStateKey, type NpcStatus } from './combat';
 import type { Loadout } from './weapons/types';
 import type { Wreck } from './wreck';
-import type { Resource } from './pickups';
+import type { PartPickup, Resource } from './pickups';
 import type { NpcArchetype } from './combat';
 import { deriveCombat, legsScore, npcUpkeep, weaponScore, type NpcCombat } from './npc/loadout';
+import type { Pack } from './npc/pack';
+import { forageable } from './npc/forage';
 
 /** Spawn options (Phase 3). */
 export interface EnemySpawnOpts {
@@ -37,15 +40,21 @@ type Act = 'none' | 'windup' | 'beam' | 'recover';
 
 /** A salvage / graft errand. */
 interface Job {
-  kind: 'wreck' | 'pack' | 'graft';
+  /** 'ground': graft a part lying on the ground (scavengers, Phase 4). */
+  kind: 'wreck' | 'pack' | 'graft' | 'ground';
   wreck: Wreck | null;
   res: Resource | null;
+  pickup: PartPickup | null;
   /** Graft: slot on the wreck and the slot on this robot it goes into. */
   wreckSlot: SlotId | null;
   mySlot: SlotId | null;
   partId: string | null;
   takeBattery: boolean;
   takeScrap: boolean;
+  /** Scavengers pocket scrap even at full hp (it ends up in their wreck). */
+  pocketScrap: boolean;
+  /** Pack looter: ignores other NPCs' soft claims (contest). */
+  contest: boolean;
   channel: number;
   t: number;
   travelT: number;
@@ -176,6 +185,22 @@ export class Enemy implements Combatant {
   readonly archetype: NpcArchetype;
   /** Pack key from the spawn (Packs.register groups by it). */
   readonly packKey: string | null;
+  /** Phase 4: the pack this robot belongs to (set by Packs.register). */
+  packRef: Pack | null = null;
+  /** Phase 4 steering for pack / scavenger moves: walk to a pack slot or to `steerPoint`. */
+  private steer: 'none' | 'pack' | 'point' = 'none';
+  private steerPoint = new THREE.Vector3();
+  private steerLook: THREE.Vector3 | null = null;
+  private steerSpeed = 0.5;
+  private approachFlag = false;
+  /** Near the player: this wander spell is a wider patrol loop. */
+  private patrol = false;
+  /** Scavenger: scrap pocketed from wrecks (dropped into its own wreck). */
+  private carriedScrap = 0;
+  /** Scavenger: hits taken while running (cornered => fights back). */
+  private runHits = 0;
+  private runHitsT = -99;
+  private cornerUntil = -1;
 
   constructor(private game: Game, type: string, x: number, z: number, opts: EnemySpawnOpts = {}) {
     this.def = ENEMIES[type];
@@ -237,6 +262,18 @@ export class Enemy implements Combatant {
   battery01() { return clamp(this.battery / this.batteryMax, 0, 1); }
   /** Current hp x sustained DPS of the attacks its actual parts give it. */
   combatPower() { return Math.max(1, this.hp) * this.combat.dps; }
+  /** Current behaviour state. */
+  get state(): NpcStateKey { return this.mode; }
+  /** Chassis speed (m/s) of its current legs. */
+  get moveSpeed() { return this.combat.speed; }
+  /** Distance to the player (updated every step). */
+  get playerDist() { return this.pdist; }
+  /** Bolted down installing a part (packs treat it as an easy mark). */
+  get isGrafting() { return this.mode === 'graft'; }
+  /** Re-think on the next step (the pack changed its goal). */
+  pokeThink() { this.thinkT = Math.min(this.thinkT, 0); }
+  /** Phase 4: the pack commits to a raid / hunt near the player. */
+  alertSfx() { this.sfx('alert', 1.5, 0.8); }
 
   /** Cached object, updated in place (do not keep references across frames expecting old values). */
   statusInfo(): NpcStatus {
@@ -249,6 +286,9 @@ export class Enemy implements Combatant {
     s.targetIsPlayer = !!this.target?.isPlayer && this.engaged();
     s.recentlyHurt = this.hurtT > 0;
     s.graft01 = this.mode === 'graft' && this.job?.arrived ? clamp(this.job.t / this.job.channel, 0, 1) : null;
+    s.packId = this.packRef?.id ?? null;
+    s.packRole = this.packRef?.roleOf(this) ?? null;
+    s.approaching = this.approachFlag && this.mode !== 'dormant' && this.mode !== 'flee';
     return s;
   }
 
@@ -292,6 +332,14 @@ export class Enemy implements Combatant {
       this.lastAttacker = source;
       this.lastHitT = this.clock;
       if (source.isPlayer) this.aggroPlayer = true;
+      // NPC fights are audible (player hits on NPCs: the player's own hurt / kills make the noise)
+      if (!source.isPlayer) this.game.emitNoise(this.pos, 'combat', source);
+      this.packRef?.onMemberHit(this, source);
+      if (this.archetype === 'scavenger') {
+        if (this.clock - this.runHitsT > NPC.scavenger.cornerWindow) this.runHits = 0;
+        this.runHits++;
+        this.runHitsT = this.clock;
+      }
     }
     this.thinkT = Math.min(this.thinkT, 0); // react on the next step
     // heavier robots get pushed less
@@ -333,7 +381,7 @@ export class Enemy implements Combatant {
     }
     g.wrecks.fromRobot({
       rig: this.rig, pos: this.pos, typeId: this.def.id, bodyColor: this.def.bodyColor, scale: this.def.scale,
-      battery: Math.max(0, this.battery) * BALANCE.wreck.batteryRecovery, scrap: this.def.drops.steel, parts,
+      battery: Math.max(0, this.battery) * BALANCE.wreck.batteryRecovery, scrap: this.def.drops.steel + this.carriedScrap, parts,
       fallYaw: this.facing + Math.PI,
     });
     this.disposeExtras();
@@ -378,7 +426,12 @@ export class Enemy implements Combatant {
         this.leashReturn = false;
       }
     }
-    if (this.aggroPlayer && player.alive && this.target !== player && this.mode !== 'flee' && !this.leashReturn) this.engage(player);
+    if (this.aggroPlayer && player.alive && this.target !== player && this.mode !== 'flee' && !this.leashReturn) {
+      // pack hunters let the pack decide (it may hunt the player, ignore it or withdraw);
+      // scavengers never pick fights (they run, see scavThink)
+      if (this.packRef) this.packRef.notice(player);
+      else if (this.archetype !== 'scavenger') this.engage(player);
+    }
 
     // ---- decisions (staggered, distance-based rate)
     this.thinkT -= dt;
@@ -396,10 +449,16 @@ export class Enemy implements Combatant {
       case 'dormant':
         break;
       case 'wander':
-        this.stepWander(dt, NPC.wander.speedMul, NPC.wander.radius);
+        if (this.steer !== 'none') this.stepSteer(dt);
+        else this.stepWander(dt, this.patrol ? NPC.activity.patrolSpeedMul : NPC.wander.speedMul, this.patrol ? Math.max(NPC.activity.patrolRadius, this.archetype === 'scavenger' ? NPC.scavenger.wanderRadius : 0) : NPC.wander.radius);
         break;
       case 'search':
-        this.stepWander(dt, NPC.search.speedMul, NPC.territoryRadius);
+        if (this.steer !== 'none') this.stepSteer(dt);
+        else this.stepWander(dt, NPC.search.speedMul, this.archetype === 'scavenger' ? NPC.scavenger.wanderRadius * 1.5 : NPC.territoryRadius);
+        break;
+      case 'stalk':
+      case 'regroup':
+        this.stepSteer(dt);
         break;
       case 'return':
         this.wantMove.set(this.home.x - this.pos.x, 0, this.home.z - this.pos.z);
@@ -413,7 +472,8 @@ export class Enemy implements Combatant {
         }
         break;
       case 'flee':
-        this.stepFlee(dt);
+        if (this.steer !== 'none') this.stepSteer(dt);
+        else this.stepFlee(dt);
         break;
       case 'hunt':
       case 'fight':
@@ -460,7 +520,11 @@ export class Enemy implements Combatant {
       this.target = null;
       if (this.mode === 'fight' || this.mode === 'hunt') this.setMode('wander');
     }
-    if (this.mode === 'flee' || this.leashReturn) return;
+    if ((this.mode === 'flee' && this.steer === 'none') || this.leashReturn) return;
+    if (this.archetype === 'scavenger') {
+      this.scavThink(fromHome);
+      return;
+    }
 
     const myPower = this.combatPower();
     const la = this.recentAttacker();
@@ -471,7 +535,8 @@ export class Enemy implements Combatant {
       if (threat && dist2d(threat.pos, this.pos) < NPC.flee.threatRadius * 1.5) {
         const low = this.hp01() < NPC.flee.hp01 || this.battery01() < NPC.flee.battery01;
         const notWeaker = threat.isPlayer ? NPC.flee.fromPlayer : threat.combatPower() >= myPower * NPC.flee.notWeakerRatio;
-        const overwhelmed = !threat.isPlayer && threat === la && threat.combatPower() >= myPower * NPC.retaliate.fleeRatio;
+        // pack members leave "outmatched" to the pack (it retreats as a group); badly hurt ones still run
+        const overwhelmed = !this.packRef && !threat.isPlayer && threat === la && threat.combatPower() >= myPower * NPC.retaliate.fleeRatio;
         if ((low && notWeaker) || overwhelmed) {
           this.startFlee(threat);
           return;
@@ -479,10 +544,16 @@ export class Enemy implements Combatant {
       }
     }
 
+    // a pack in retreat pulls its grafting members off the wreck
+    if (this.mode === 'graft' && this.packRef?.goal.kind === 'retreat') this.setMode('wander');
     // grafting robots stay bolted down; the free arm answers whoever hits them
     if (this.mode === 'graft') {
       if (this.aggroPlayer && g.player.alive) this.target = g.player;
       else if (!this.target && la) this.target = la;
+      return;
+    }
+    if (this.packRef) {
+      this.packThink(this.packRef);
       return;
     }
 
@@ -617,9 +688,317 @@ export class Enemy implements Combatant {
     this.setMode('flee');
   }
 
+  // ====================================================================== Phase 4: pack hunter
+  /** Follow the pack's order (pack.ts decides goals; this robot executes them). */
+  private packThink(pack: Pack) {
+    const o = pack.orderFor(this);
+    this.approachFlag = o.approaching;
+    if (o.kind === 'rest') {
+      this.target = null;
+      this.setMode('dormant');
+      return;
+    }
+    if (o.kind === 'attack') {
+      const t = o.target;
+      if (t && t.alive && isHostile(this, t)) {
+        this.engage(t);
+        return;
+      }
+    } else if (o.kind === 'loot') {
+      const w = o.wreck!;
+      if (this.job && this.job.wreck === w && (this.mode === 'salvage' || this.mode === 'graft')) return;
+      this.target = null;
+      const job = this.planWreckJob(w, 'pack');
+      if (job) {
+        this.startJob(job);
+        return;
+      }
+      pack.markLootDone(this);
+      this.packMove('stalk', 0.5);
+      return;
+    }
+    // retreating but something not much stronger is right on top of me: fight it off
+    if (o.state === 'flee') {
+      const la = this.recentAttacker();
+      if (la && dist2d(la.pos, this.pos) < 2.5 && la.combatPower() < this.combatPower() * 1.5) {
+        this.engage(la);
+        return;
+      }
+    }
+    this.target = null;
+    this.packMove(o.state, o.speedMul);
+  }
+
+  private packMove(state: NpcStateKey, speedMul: number) {
+    this.setMode(state);
+    this.steer = 'pack';
+    this.steerSpeed = speedMul;
+  }
+
+  /** Walk to the steering point (pack slot / scavenger watch point); face what we watch on arrival. */
+  private stepSteer(dt: number) {
+    let p: THREE.Vector3 | null = null;
+    if (this.steer === 'pack' && this.packRef) p = this.packRef.movePoint(this, _a);
+    else if (this.steer === 'point') p = _a.copy(this.steerPoint);
+    if (!p) return;
+    const dx = p.x - this.pos.x, dz = p.z - this.pos.z;
+    const d = Math.hypot(dx, dz);
+    if (d > 0.7) {
+      this.wantMove.set(dx, 0, dz);
+      this.speedMul = this.steerSpeed * (d < 2 ? 0.6 : 1);
+      this.faceMove(dt);
+      return;
+    }
+    const look = this.steer === 'pack' ? this.packRef?.lookPoint() ?? null : this.steerLook;
+    if (look && this.act === 'none') this.facing = dampAngle(this.facing, yawOf(look.x - this.pos.x, look.z - this.pos.z), 4, dt);
+  }
+
+  // ====================================================================== Phase 4: scavenger
+  /** Avoids fights and strong robots, picks over abandoned wrecks, runs when hit (fights only if cornered). */
+  private scavThink(fromHome: number) {
+    const C = NPC.scavenger;
+    const la = this.recentAttacker();
+    this.approachFlag = false;
+    // cornered: fight back for a while
+    if (la && this.clock < this.cornerUntil) {
+      this.engage(la);
+      return;
+    }
+    if (la && dist2d(la.pos, this.pos) < 15) {
+      if (this.runHits >= C.cornerHits && dist2d(la.pos, this.pos) < 3.5) {
+        this.cornerUntil = this.clock + C.cornerFightTime;
+        this.runHits = 0;
+        this.engage(la);
+        return;
+      }
+      this.startFlee(la);
+      this.fleeT = C.flee.duration;
+      return;
+    }
+    const danger = this.scavDanger();
+    if (danger) {
+      this.startFlee(danger);
+      this.fleeT = C.flee.duration;
+      return;
+    }
+    if (this.mode === 'fight' || this.mode === 'hunt') {
+      this.target = null;
+      this.setMode('wander');
+    }
+    if (this.mode === 'graft') return;
+    if (this.mode === 'salvage' && this.job) {
+      const w = this.job.wreck;
+      if (w && !this.wreckSafe(w)) {
+        this.abortJob();
+        this.scavStalk(w.pos);
+        return;
+      }
+      this.approachFlag = this.nearPlayer(w ? w.pos : this.job.pickup ? this.job.pickup.group.position : this.pos);
+      return;
+    }
+    // a fight right next to me: back off and watch from a distance
+    const noise = this.recentFightNear(this.pos, C.noiseRadius + 2);
+    if (noise) {
+      this.scavStalk(noise);
+      return;
+    }
+    const plan = this.planScavJob();
+    if (plan.job) {
+      this.target = null;
+      this.startJob(plan.job);
+      const tp = plan.job.wreck ? plan.job.wreck.pos : plan.job.pickup!.group.position;
+      this.approachFlag = this.nearPlayer(tp);
+      return;
+    }
+    if (plan.unsafe) {
+      this.scavStalk(plan.unsafe.pos);
+      return;
+    }
+    if (this.mode === 'stalk') this.enterIdle('wander', true);
+    this.idleThink(fromHome);
+  }
+
+  private nearPlayer(p: { x: number; z: number }) {
+    const pl = this.game.player;
+    return pl.alive && dist2d(p, pl.pos) <= NPC.pack.approachWarnDist;
+  }
+
+  /** Wait at stalkDist from `p` (on my side), watching it. */
+  private scavStalk(p: THREE.Vector3) {
+    const C = NPC.scavenger;
+    _b.set(this.pos.x - p.x, 0, this.pos.z - p.z);
+    if (_b.lengthSq() < 1e-4) _b.set(this.home.x - p.x, 0, this.home.z - p.z);
+    if (_b.lengthSq() < 1e-4) _b.set(1, 0, 0);
+    _b.normalize();
+    this.steerPoint.set(p.x + _b.x * C.stalkDist, 0, p.z + _b.z * C.stalkDist);
+    this.steerLookV.copy(p);
+    this.setMode('stalk');
+    this.steer = 'point';
+    this.steerLook = this.steerLookV;
+    this.steerSpeed = 0.7;
+    this.approachFlag = this.nearPlayer(p);
+  }
+  private steerLookV = new THREE.Vector3();
+
+  /** The player close by, or an active / stronger hostile robot within dangerRadius. */
+  private scavDanger(): Combatant | null {
+    const C = NPC.scavenger;
+    const my = this.combatPower();
+    for (const r of this.game.robots()) {
+      if (r === this || !isHostile(this, r)) continue;
+      const d = dist2d(r.pos, this.pos);
+      if (r.isPlayer) {
+        if (d < C.playerDist) return r;
+        continue;
+      }
+      if (d >= C.dangerRadius) continue;
+      const e = r as Enemy;
+      const active = e.mode === 'fight' || e.mode === 'hunt' || !!e.packRef;
+      if (active || r.combatPower() >= my * C.idleDangerRatio) return r;
+      // an awake robot about to enter its territorial range: keep away
+      if (e.mode !== 'dormant' && e.archetype !== 'scavenger' && d < NPC.territorial.radius + 1.5) return r;
+    }
+    return null;
+  }
+
+  /** Position of a recent (quietTime) combat / explosion noise within `r` of `p`, or null. */
+  private recentFightNear(p: THREE.Vector3, r: number): THREE.Vector3 | null {
+    const now = this.game.stats.time;
+    const q = NPC.scavenger.quietTime;
+    for (const n of this.game.noises) {
+      if (n.kind === 'death' || now - n.time > q) continue;
+      if (n.source === this) continue;
+      if (dist2d(n.pos, p) <= r) return n.pos;
+    }
+    return null;
+  }
+
+  /** Nobody dangerous at the wreck and no fighting there for a few seconds. */
+  private wreckSafe(w: Wreck): boolean {
+    const C = NPC.scavenger;
+    if (this.recentFightNear(w.pos, C.noiseRadius)) return false;
+    const my = this.combatPower();
+    for (const r of this.game.robots()) {
+      if (r === this || !isHostile(this, r)) continue;
+      const d = dist2d(r.pos, w.pos);
+      if (d > C.safeRadius) continue;
+      if (r.isPlayer) return false;
+      const e = r as Enemy;
+      if (e.mode === 'fight' || e.mode === 'hunt' || e.packRef || r.combatPower() >= my * C.idleDangerRatio) return false;
+      // other idle robots only matter right at the wreck (territorial range); other scavengers don't
+      if (e.archetype !== 'scavenger' && d < NPC.territorial.radius + 2 && r.combatPower() >= my * C.dangerRatio) return false;
+    }
+    return true;
+  }
+
+  private planScavJob(): { job: Job | null; unsafe: Wreck | null } {
+    const C = NPC.scavenger;
+    let best: Job | null = null;
+    let bestScore = 0;
+    let unsafe: Wreck | null = null;
+    let unsafeScore = 0;
+    for (const w of this.game.wrecks.list) {
+      if (w.disposed || this.isBlacklisted(w)) continue;
+      const d = dist2d(w.pos, this.pos);
+      if (d > C.searchRadius || dist2d(w.pos, this.home) > C.territoryRadius) continue;
+      if (this.pathNearPlayer(w.pos)) continue;
+      const job = this.planWreckJob(w, 'scav');
+      if (!job) continue;
+      const score = this.jobScore - d * 0.15;
+      if (!this.wreckSafe(w)) {
+        if (score > unsafeScore) { unsafeScore = score; unsafe = w; }
+        continue;
+      }
+      if (score > bestScore) { bestScore = score; best = job; }
+    }
+    // ground parts (never held items / flying / map-placed / freshly dropped ones)
+    if (this.canGraftNow()) {
+      const now = this.game.stats.time;
+      for (const p of this.game.pickups.partsNear(this.pos, NPC.groundParts.radius)) {
+        if (!forageable(p, now) || this.isBlacklisted(p) || dist2d(p.group.position, this.home) > C.territoryRadius || this.pathNearPlayer(p.group.position)) continue;
+        const ev = this.evaluateGraft(p.partId, C.graftMinGain);
+        if (!ev) continue;
+        const score = 4 + ev.gain * 2 - dist2d(p.group.position, this.pos) * 0.15;
+        if (score <= bestScore) continue;
+        bestScore = score;
+        best = this.newJob('ground', null, null);
+        best.pickup = p;
+        best.mySlot = ev.mySlot;
+        best.partId = p.partId;
+        best.channel = PARTS[p.partId].installTime * NPC.graft.timeMul;
+      }
+    }
+    return { job: best, unsafe: best ? null : unsafe };
+  }
+
+  /** Straight path from here to `p` passes close to the player (scavengers keep clear). */
+  private pathNearPlayer(p: { x: number; z: number }) {
+    const pl = this.game.player;
+    if (!pl.alive) return false;
+    const ax = this.pos.x, az = this.pos.z;
+    const dx = p.x - ax, dz = p.z - az;
+    const L2 = dx * dx + dz * dz;
+    const t = L2 > 1e-6 ? clamp(((pl.pos.x - ax) * dx + (pl.pos.z - az) * dz) / L2, 0, 1) : 0;
+    return Math.hypot(ax + dx * t - pl.pos.x, az + dz * t - pl.pos.z) < NPC.scavenger.playerPathClearance;
+  }
+
+  private canGraftNow() {
+    return this.graftCd <= 0 && this.graftCount < NPC.graft.maxPerLife && this.hp01() >= NPC.graft.minHp01 && this.battery01() >= NPC.hunger.hungry01;
+  }
+
+  /** Score of the last planWreckJob result. */
+  private jobScore = 0;
+
+  /**
+   * Best errand at one specific wreck (pack looters: relaxed needs, ignore soft claims; scavengers:
+   * also pocket scrap). Part reservations are always respected.
+   */
+  private planWreckJob(w: Wreck, who: 'pack' | 'scav'): Job | null {
+    if (w.disposed || (this.blacklist.get(w) ?? -1) > this.clock) return null;
+    const S = NPC.salvage;
+    const C = NPC.scavenger;
+    const b01 = this.battery01();
+    const hp01 = this.hp01();
+    const room = this.batteryMax - this.battery;
+    const takeB = w.battery >= 1 && b01 < (who === 'pack' ? S.postKillBattery01Below : C.battery01Below);
+    const repair = w.scrap > 0 && hp01 < (who === 'pack' ? S.postKillRepairHp01Below : C.repairHp01Below);
+    const pocket = who === 'scav' && w.scrap > 0 && this.carriedScrap < C.scrapCarryMax;
+    let best: Job | null = null;
+    let bestScore = 0;
+    if (takeB || repair || pocket) {
+      bestScore = (takeB ? (Math.min(w.battery, room) / this.batteryMax) * 10 + 1 : 0) + (repair ? 3 : 0) + (pocket ? 1 : 0);
+      best = this.newJob('wreck', w, null);
+      best.takeBattery = takeB;
+      best.takeScrap = repair;
+      best.pocketScrap = pocket;
+      best.contest = who === 'pack';
+      best.channel = S.channel;
+    }
+    if (this.canGraftNow()) {
+      for (const slot of w.intactSlots()) {
+        if (w.isReserved(slot)) continue;
+        const partId = w.parts[slot]!.partId;
+        const ev = this.evaluateGraft(partId, who === 'scav' ? C.graftMinGain : NPC.graft.minGain);
+        if (!ev) continue;
+        const score = 4 + ev.gain * 2;
+        if (score > bestScore) {
+          bestScore = score;
+          best = this.newJob('graft', w, null);
+          best.wreckSlot = slot;
+          best.mySlot = ev.mySlot;
+          best.partId = partId;
+          best.contest = who === 'pack';
+          best.channel = PARTS[partId].installTime * NPC.graft.timeMul;
+        }
+      }
+    }
+    this.jobScore = bestScore;
+    return best;
+  }
+
   private idleThink(fromHome: number) {
     if (this.mode === 'return') return;
-    if (fromHome > NPC.territoryRadius) {
+    if (fromHome > (this.archetype === 'scavenger' ? NPC.scavenger.territoryRadius : NPC.territoryRadius)) {
       this.setMode('return');
       return;
     }
@@ -630,21 +1009,32 @@ export class Enemy implements Combatant {
       this.enterIdle(starving ? 'dormant' : hungry ? 'search' : 'wander');
       return;
     }
+    // Phase 4: near the player robots stay visibly busy (short, rare rests; wander / patrol spells)
+    const A = NPC.activity;
+    const near = this.pdist < A.nearDist;
+    if (near && this.mode === 'dormant' && this.idleT > A.nearDormant[1]) this.idleT = rand(A.nearDormant[0], A.nearDormant[1]);
     if (this.idleT > 0) return;
-    if (this.mode === 'dormant') this.enterIdle(starving ? 'dormant' : hungry ? 'search' : 'wander');
-    else this.enterIdle('dormant');
+    const scav = this.archetype === 'scavenger';
+    if (this.mode === 'dormant') this.enterIdle(starving ? 'dormant' : hungry ? 'search' : 'wander', scav || (near && Math.random() < A.patrolChance));
+    else if (!near || starving || Math.random() < A.nearDormantChance) this.enterIdle('dormant');
+    else this.enterIdle(hungry ? 'search' : 'wander', scav || Math.random() < A.patrolChance);
   }
 
-  private enterIdle(m: 'wander' | 'search' | 'dormant') {
+  private enterIdle(m: 'wander' | 'search' | 'dormant', patrol = false) {
     const hungry = this.battery01() < NPC.hunger.hungry01;
     const D = NPC.dormant;
+    const A = NPC.activity;
+    const near = this.pdist < A.nearDist;
     this.idleT = m === 'wander' ? rand(NPC.wander.timeMin, NPC.wander.timeMax)
       : m === 'search' ? NPC.search.time
+      : near ? rand(A.nearDormant[0], A.nearDormant[1])
       : hungry ? rand(D.hungryTimeMin, D.hungryTimeMax) : rand(D.timeMin, D.timeMax);
     this.setMode(m);
     this.modeT = 0;
     this.wanderPause = 0;
-    this.pickWanderGoal(m === 'search' ? NPC.territoryRadius : NPC.wander.radius);
+    this.patrol = m === 'wander' && patrol;
+    const scavR = this.archetype === 'scavenger' ? NPC.scavenger.wanderRadius : 0;
+    this.pickWanderGoal(m === 'search' ? Math.max(scavR, NPC.territoryRadius) : this.patrol ? Math.max(scavR, A.patrolRadius) : NPC.wander.radius);
   }
 
   private setMode(m: NpcStateKey) {
@@ -653,18 +1043,21 @@ export class Enemy implements Combatant {
     if (m !== 'salvage' && m !== 'graft' && this.job) this.abortJob();
     this.mode = m;
     this.modeT = 0;
+    this.steer = 'none';
+    this.steerLook = null;
+    this.patrol = false;
   }
 
   // ====================================================================== salvage / graft planning
   private isBlacklisted(o: object) {
     if ((this.blacklist.get(o) ?? -1) > this.clock) return true;
     const c = claims.get(o);
-    return !!c && c !== this && c.alive && !!c.job && (c.job.wreck === o || c.job.res === o);
+    return !!c && c !== this && c.alive && !!c.job && (c.job.wreck === o || c.job.res === o || c.job.pickup === o);
   }
 
   private startJob(job: Job) {
     this.job = job;
-    claims.set((job.wreck ?? job.res)!, this);
+    claims.set((job.wreck ?? job.res ?? job.pickup)!, this);
     this.setMode('salvage');
   }
 
@@ -701,7 +1094,7 @@ export class Enemy implements Combatant {
       for (const slot of w.intactSlots()) {
         if (w.isReserved(slot)) continue;
         const partId = w.parts[slot]!.partId;
-        const ev = this.evaluateGraft(partId);
+        const ev = this.evaluateGraft(partId, NPC.graft.minGain);
         if (!ev) continue;
         const score = 4 + ev.gain * 2 - d * 0.2 + (fav ? 5 : 0);
         if (score > bestScore) {
@@ -730,13 +1123,13 @@ export class Enemy implements Combatant {
 
   private newJob(kind: Job['kind'], wreck: Wreck | null, res: Resource | null): Job {
     return {
-      kind, wreck, res, wreckSlot: null, mySlot: null, partId: null, takeBattery: false, takeScrap: false,
-      channel: 1, t: 0, travelT: 0, arrived: false, reserved: false,
+      kind, wreck, res, pickup: null, wreckSlot: null, mySlot: null, partId: null, takeBattery: false, takeScrap: false,
+      pocketScrap: false, contest: false, channel: 1, t: 0, travelT: 0, arrived: false, reserved: false,
     };
   }
 
   /** Is `partId` a worthwhile, sustainable upgrade? Returns the slot it would replace. */
-  private evaluateGraft(partId: string): { mySlot: SlotId; gain: number } | null {
+  private evaluateGraft(partId: string, minGain: number): { mySlot: SlotId; gain: number } | null {
     const def = PARTS[partId];
     if (!def || this.discarded.has(partId)) return null;
     let mySlot: SlotId | null = null;
@@ -771,7 +1164,7 @@ export class Enemy implements Combatant {
       mySlot = 'legs';
       gain = legsScore(partId) / legsScore(this.loadout.legs);
     }
-    if (!mySlot || gain < NPC.graft.minGain) return null;
+    if (!mySlot || gain < minGain) return null;
     // sustainability: battery must cover the new loadout's idle drain for a while
     const next: Loadout = { ...this.loadout, [mySlot]: partId };
     if (this.battery < npcUpkeep(next) * NPC.upkeepMul.idle * NPC.graft.sustainSeconds) return null;
@@ -782,21 +1175,27 @@ export class Enemy implements Combatant {
     const j = this.job;
     if (!j) return;
     if (j.reserved && j.wreck && j.wreckSlot) j.wreck.releasePart(j.wreckSlot, this);
+    if (j.reserved && j.pickup) this.game.pickups.releasePart(j.pickup, this);
     j.reserved = false;
     this.endJob(j);
   }
 
   private endJob(j: Job) {
-    const key = (j.wreck ?? j.res)!;
+    const key = (j.wreck ?? j.res ?? j.pickup)!;
     if (claims.get(key) === this) claims.delete(key);
     if (this.job === j) this.job = null;
   }
 
   private jobValid(j: Job): boolean {
     if (j.kind === 'pack') return !!j.res && this.game.pickups.hasResource(j.res);
+    if (j.kind === 'ground') {
+      const p = j.pickup!;
+      if (!this.game.pickups.parts.includes(p) || p.flying) return false;
+      return !p.reserved || p.reservedBy === this;
+    }
     const w = j.wreck;
     if (!w || w.disposed) return false;
-    if (j.kind === 'wreck') return (j.takeBattery && w.battery >= 0.5) || (j.takeScrap && w.scrap > 0);
+    if (j.kind === 'wreck') return (j.takeBattery && w.battery >= 0.5) || ((j.takeScrap || j.pocketScrap) && w.scrap > 0);
     const p = w.parts[j.wreckSlot!];
     if (!p || !p.intact || p.partId !== j.partId) return false;
     if (p.reservedBy && p.reservedBy !== this && p.reservedBy.alive) return false;
@@ -812,7 +1211,7 @@ export class Enemy implements Combatant {
       this.thinkT = Math.min(this.thinkT, 0.1);
       return;
     }
-    const tp = j.wreck ? j.wreck.pos : j.res!.group.position;
+    const tp = j.wreck ? j.wreck.pos : j.res ? j.res.group.position : j.pickup!.group.position;
     const dx = tp.x - this.pos.x, dz = tp.z - this.pos.z;
     const d = Math.hypot(dx, dz);
     if (!j.arrived) {
@@ -822,7 +1221,7 @@ export class Enemy implements Combatant {
         this.faceMove(dt);
         j.travelT += dt;
         if (j.travelT > NPC.salvage.travelTimeout) {
-          this.blacklist.set((j.wreck ?? j.res)!, this.clock + NPC.salvage.blacklistTime);
+          this.blacklist.set((j.wreck ?? j.res ?? j.pickup)!, this.clock + NPC.salvage.blacklistTime);
           this.abortJob();
           this.setMode('wander');
         }
@@ -833,6 +1232,15 @@ export class Enemy implements Combatant {
       if (j.kind === 'graft') {
         if (!j.wreck!.reservePart(j.wreckSlot!, this)) {
           this.blacklist.set(j.wreck!, this.clock + 5);
+          this.abortJob();
+          this.setMode('wander');
+          return;
+        }
+        j.reserved = true;
+        this.setMode('graft');
+      } else if (j.kind === 'ground') {
+        if (!this.game.pickups.reservePart(j.pickup!, this)) {
+          this.blacklist.set(j.pickup!, this.clock + 10);
           this.abortJob();
           this.setMode('wander');
           return;
@@ -872,6 +1280,7 @@ export class Enemy implements Combatant {
         const got = w.takeScrap(steps * S.scrapPerRepair);
         this.hp = Math.min(this.def.hp, this.hp + (got / S.scrapPerRepair) * perStep);
       }
+      if (j.pocketScrap) this.carriedScrap += w.takeScrap(NPC.scavenger.scrapCarryMax - this.carriedScrap);
       g.effects.ringPulse(w.pos, 0x40e0ff, 1.5);
       this.sfx('pickup', 0.08, 0.6);
     } else {
@@ -885,10 +1294,12 @@ export class Enemy implements Combatant {
 
   private completeGraft(j: Job) {
     const g = this.game;
-    const w = j.wreck!;
-    const wslot = j.wreckSlot!;
+    const w = j.wreck;
+    const wslot = j.wreckSlot;
     const slot = j.mySlot!;
-    const id = w.takePart(wslot, this);
+    let id: string | null = null;
+    if (j.kind === 'ground') id = g.pickups.takePart(j.pickup!, this) ? j.pickup!.partId : null;
+    else id = w!.takePart(wslot!, this);
     j.reserved = false;
     if (!id) return;
     const old = this.loadout[slot];
@@ -902,8 +1313,10 @@ export class Enemy implements Combatant {
     this.graftCd = NPC.graft.cooldown;
     this.recomputeCombat();
     // the swapped-out part goes back into the wreck's now-empty slot (never duplicated)
-    if (old && PARTS[old]?.droppable && !w.storePart(wslot, old)) {
-      g.pickups.addPart(old, new THREE.Vector3(w.pos.x + 0.8, 0, w.pos.z + 0.8));
+    // (ground graft: the old part is laid where the new one was)
+    if (old && PARTS[old]?.droppable && (!w || !w.storePart(wslot!, old))) {
+      const at = w ? w.pos : this.pos;
+      g.pickups.addPart(old, new THREE.Vector3(at.x + 0.8, 0, at.z + 0.8));
     }
     g.effects.ringPulse(this.pos, PARTS[id].visual.accent, 2.2, 0.5);
     _a.copy(this.pos).setY(1.4 * this.def.scale);
@@ -961,9 +1374,13 @@ export class Enemy implements Combatant {
       if (_a.lengthSq() > 1e-4) this.fleeDir.copy(_a.normalize());
     }
     this.wantMove.copy(this.fleeDir);
+    // don't run into the map edge (cornered robots slide along it toward open ground)
+    const edge = LEVEL.halfSize - 8;
+    if (Math.abs(this.pos.x) > edge) this.wantMove.x -= Math.sign(this.pos.x) * 1.5;
+    if (Math.abs(this.pos.z) > edge) this.wantMove.z -= Math.sign(this.pos.z) * 1.5;
     this.faceMove(dt);
     if (this.fleeT <= 0) {
-      this.fleeCd = NPC.flee.cooldown;
+      this.fleeCd = this.archetype === 'scavenger' ? NPC.scavenger.flee.cooldown : NPC.flee.cooldown;
       this.fleeFrom = null;
       this.setMode('wander');
       this.thinkT = 0;
@@ -994,7 +1411,7 @@ export class Enemy implements Combatant {
     if (this.mode === 'hunt') {
       this.huntT += dt;
       if (dist <= this.engageDist()) this.setMode('fight');
-      else if (this.huntT > NPC.prey.huntTimeout) {
+      else if (!this.packRef && this.huntT > NPC.prey.huntTimeout) {
         this.giveUp.set(t.uid, this.clock + NPC.prey.giveUpCooldown);
         this.target = null;
         this.setMode('wander');
@@ -1005,9 +1422,13 @@ export class Enemy implements Combatant {
       case 'none': {
         this.facing = yawTo;
         const atks = this.combat.attacks;
+        // pack: melee swings are staggered via strike slots; members without one wait on their flank
+        const pack = this.packRef && this.packRef.coordinates(t) ? this.packRef : null;
+        const mayMelee = !pack || pack.holdsStrike(this);
         for (let i = 0; i < atks.length; i++) {
           const a = atks[i];
           if (this.cooldowns[i] > 0 || this.loco.airborne > 0 || a.slot === blocked) continue;
+          if (a.kind === 'melee' && !mayMelee) continue;
           const reach = a.kind === 'melee' ? a.range * this.def.scale * 0.5 + t.radius + this.radius * 0.5 : a.range;
           if (dist <= reach && (a.kind === 'melee' || this.hasLineOfSight(t))) {
             this.startAttack(i);
@@ -1015,8 +1436,12 @@ export class Enemy implements Combatant {
           }
         }
         if (this.act !== 'none' || !allowMove) break;
-        const toward = _a.set(dx, 0, dz).multiplyScalar(1 / Math.max(dist, 1e-4));
         const pr = this.combat.preferredRange;
+        if (pack && !mayMelee && !pr) {
+          this.stepFlank(pack, t, dist);
+          break;
+        }
+        const toward = _a.set(dx, 0, dz).multiplyScalar(1 / Math.max(dist, 1e-4));
         if (pr) {
           if (dist > pr[1] || !this.hasLineOfSight(t)) this.wantMove.copy(toward);
           else if (dist < pr[0]) this.wantMove.copy(toward).negate();
@@ -1066,6 +1491,29 @@ export class Enemy implements Combatant {
           this.current = null;
         }
         break;
+      }
+    }
+  }
+
+  /** Pack member without a strike slot: circle to its flank point on the ring, then ask for a slot. */
+  private stepFlank(pack: Pack, t: Combatant, dist: number) {
+    const cur = yawOf(this.pos.x - t.pos.x, this.pos.z - t.pos.z);
+    const want = pack.attackYaw(this);
+    const off = angleDiff(cur, want);
+    const yaw = cur + clamp(off, -0.9, 0.9);
+    const r = NPC.pack.attack.standoff + t.radius;
+    const px = t.pos.x + Math.sin(yaw) * r, pz = t.pos.z + Math.cos(yaw) * r;
+    const mx = px - this.pos.x, mz = pz - this.pos.z;
+    if (mx * mx + mz * mz > 0.25) {
+      this.wantMove.set(mx, 0, mz);
+      this.speedMul = 0.95;
+    }
+    if (Math.abs(off) < 0.6 && Math.abs(dist - r) < 1.8) {
+      for (let i = 0; i < this.combat.attacks.length; i++) {
+        if (this.combat.attacks[i].kind === 'melee' && this.cooldowns[i] <= 0) {
+          pack.requestStrike(this);
+          break;
+        }
       }
     }
   }
@@ -1151,6 +1599,7 @@ export class Enemy implements Combatant {
     this.rig.telegraph[a.slot] = 0;
     this.spendAttack(a);
     if (a.kind === 'melee') {
+      this.packRef?.releaseStrike(this);
       const reach = this.meleeReachWorld(a);
       if (this.def.scale > 1.2) {
         const tip = this.rig.muzzleWorld(a.slot, _b);
