@@ -9,6 +9,8 @@ import { Hud } from '../ui/hud';
 import { t } from '../i18n';
 import type { Combatant } from './combat';
 import { Wrecks } from './wreck';
+import { Ecosystem } from './ecosystem';
+import { ENEMIES } from '../config/enemies';
 import { Effects } from './effects';
 import { Enemy } from './enemy';
 import { buildLevel } from './level';
@@ -30,6 +32,7 @@ export class Game {
   readonly projectiles: Projectiles;
   readonly pickups: Pickups;
   readonly wrecks: Wrecks;
+  readonly ecosystem: Ecosystem;
   /** Everything that belongs to one run; disposed on restart. */
   world = new THREE.Group();
   terrain!: Terrain;
@@ -81,6 +84,7 @@ export class Game {
     this.projectiles = new Projectiles(this);
     this.pickups = new Pickups(this);
     this.wrecks = new Wrecks(this);
+    this.ecosystem = new Ecosystem(this);
 
     // ground reticle at the aim point
     this.reticle = new THREE.Group();
@@ -108,8 +112,16 @@ export class Game {
     buildLevel(this.world, this.terrain);
     this.stats = { kills: 0, time: 0 };
     this.player = new Player(this, LEVEL.playerStart.x, LEVEL.playerStart.z);
-    this.enemies = LEVEL.enemies.map((e) => new Enemy(this, e.type, e.x, e.z));
+    this.enemies = LEVEL.enemies.map((e) => new Enemy(this, e.type, e.x, e.z, { faction: e.faction, battery01: e.battery01, loadout: e.loadout }));
     this.refreshRobots();
+    for (const w of LEVEL.wrecks) {
+      const def = ENEMIES[w.type];
+      this.wrecks.spawnPrefab({
+        pos: new THREE.Vector3(w.x, 0, w.z), typeId: w.type, bodyColor: def.bodyColor, eyeColor: def.eyeColor,
+        scale: def.scale, loadout: w.loadout, battery: w.battery, scrap: w.scrap,
+      });
+    }
+    this.ecosystem.reset(this.enemies.length);
     for (const p of LEVEL.parts) this.pickups.addPart(p.id, new THREE.Vector3(p.x, 0, p.z), false);
     for (const b of LEVEL.batteries) this.pickups.addResource('battery', b.amount, new THREE.Vector3(b.x, 0, b.z), false, true);
     for (const s of LEVEL.scrap) this.pickups.addResource('steel', s.amount, new THREE.Vector3(s.x, 0, s.z), false, true);
@@ -232,6 +244,7 @@ export class Game {
     this.refreshRobots();
     this.projectiles.update(dt);
     this.wrecks.update(dt);
+    if (playing) this.ecosystem.update(dt);
     this.pickups.update(dt);
     this.effects.update(dt);
     this.input.endStep();

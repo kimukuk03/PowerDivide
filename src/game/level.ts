@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { LEVEL, type BoxDef, type RectDef } from '../config/level';
 import type { Terrain } from './terrain';
 import { mesh, stdMat } from '../core/utils';
+import { t } from '../i18n';
 
 /**
  * Builds the static junkyard into `world` and registers its colliders with `terrain`.
@@ -24,11 +25,13 @@ export function buildLevel(world: THREE.Group, terrain: Terrain) {
 
   // zones: tinted floor patches with a painted label
   for (const z of LEVEL.zones) {
+    if (!z.small) {
     const patch = mesh(new THREE.PlaneGeometry(z.w, z.d), stdMat(z.color, { roughness: 1, metalness: 0 }), z.x, 0.02, z.z);
     patch.rotation.x = -Math.PI / 2;
     patch.castShadow = false;
     world.add(patch);
-    world.add(makeFloorLabel(z.name, z.x, z.z - z.d / 2 + 1.2, z.name.startsWith('DANGER') ? '#ff6a50' : '#c9c2b0'));
+    }
+    world.add(makeFloorLabel(t(`zone.${z.id}`), z.x, z.z - z.d / 2 + (z.small ? 0.8 : 1.2), z.danger ? '#ff6a50' : z.small ? '#9fd8e8' : '#c9c2b0', z.small ? 0.6 : 1));
   }
 
   buildRoad(world, LEVEL.road);
@@ -332,11 +335,14 @@ function inRect(x: number, z: number, r: { x: number; z: number; w: number; d: n
   return Math.abs(x - r.x) <= r.w / 2 + pad && Math.abs(z - r.z) <= r.d / 2 + pad;
 }
 
-function makeFloorLabel(text: string, x: number, z: number, color: string) {
+function makeFloorLabel(text: string, x: number, z: number, color: string, size = 1) {
   const c = document.createElement('canvas');
   c.width = 512; c.height = 64;
   const ctx = c.getContext('2d')!;
-  ctx.font = 'bold 40px monospace';
+  let px = 40;
+  const fontOf = (n: number) => `bold ${n}px 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif`;
+  ctx.font = fontOf(px);
+  while (px > 18 && ctx.measureText(text).width > 500) ctx.font = fontOf(--px);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = color;
@@ -346,7 +352,7 @@ function makeFloorLabel(text: string, x: number, z: number, color: string) {
   tex.colorSpace = THREE.SRGBColorSpace;
   const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false });
   mat.addEventListener('dispose', () => tex.dispose());
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(8, 1), mat);
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(8 * size, size), mat);
   m.rotation.x = -Math.PI / 2;
   m.position.set(x, 0.04, z);
   return m;

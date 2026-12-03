@@ -28,7 +28,27 @@ export interface BoxDef {
 export interface RectDef { x: number; z: number; w: number; d: number }
 
 export interface ZoneDef {
-  name: string; x: number; z: number; w: number; d: number; color: number;
+  /** i18n key suffix: label text = t(`zone.${id}`). */
+  id: string; x: number; z: number; w: number; d: number; color: number;
+  danger?: boolean;
+  /** Small sub-area label only (no floor tint). */
+  small?: boolean;
+}
+
+/** NPC spawn. `faction` defaults to the type id; same faction = allies. */
+export interface EnemySpawnDef {
+  type: string; x: number; z: number;
+  faction?: string;
+  /** Start battery fraction (default: type's random range). */
+  battery01?: number;
+  loadout?: Partial<Record<'armL' | 'armR' | 'extra' | 'legs', string | null>>;
+}
+
+/** Pre-placed wreck for the ecosystem test area. */
+export interface WreckSpawnDef {
+  type: string; x: number; z: number;
+  loadout: Partial<Record<'armL' | 'armR' | 'extra' | 'legs', string>>;
+  battery: number; scrap: number;
 }
 
 const WALL = 0x4b5258;      // tall bullet-blocking cover
@@ -42,15 +62,22 @@ export const LEVEL = {
   playerStart: { x: 0, z: 47 },
 
   zones: [
-    { name: 'START', x: 0, z: 46, w: 14, d: 10, color: 0x2e3a2e },
-    { name: 'PART DEPOT', x: -22, z: 45, w: 20, d: 14, color: 0x1f3448 },
-    { name: 'SCRAP FIELD', x: 0, z: 20, w: 26, d: 18, color: 0x3a3226 },
-    { name: 'SCRAP YARD', x: -38, z: 18, w: 30, d: 24, color: 0x36302a },
-    { name: 'GAP CORRIDOR', x: -39.5, z: -12.5, w: 31, d: 15, color: 0x2a2c34 },
-    { name: 'GUN NEST', x: 26, z: 6, w: 18, d: 20, color: 0x26383a },
-    { name: 'ROAD', x: 46, z: 2, w: 10, d: 56, color: 0x1c1d20 },
-    { name: 'COMBAT ZONE', x: 29, z: -38, w: 20, d: 24, color: 0x2c2a3a },
-    { name: 'DANGER - HEAVY ARENA', x: 0, z: -41, w: 28, d: 28, color: 0x4a1f1f },
+    { id: 'start', x: 0, z: 46, w: 14, d: 10, color: 0x2e3a2e },
+    { id: 'depot', x: -22, z: 45, w: 20, d: 14, color: 0x1f3448 },
+    { id: 'field', x: 0, z: 20, w: 26, d: 18, color: 0x3a3226 },
+    { id: 'yard', x: -38, z: 18, w: 30, d: 24, color: 0x36302a },
+    { id: 'gap', x: -39.5, z: -12.5, w: 31, d: 15, color: 0x2a2c34 },
+    { id: 'nest', x: 26, z: 6, w: 18, d: 20, color: 0x26383a },
+    { id: 'road', x: 46, z: 2, w: 10, d: 56, color: 0x1c1d20 },
+    { id: 'combat', x: 29, z: -38, w: 20, d: 24, color: 0x2c2a3a },
+    { id: 'arena', x: 0, z: -41, w: 28, d: 28, color: 0x4a1f1f, danger: true },
+    // Phase 3 ecosystem test area (south-east, next to the start) + sub-area labels
+    { id: 'eco', x: 28.5, z: 42.5, w: 23, d: 25, color: 0x23332f },
+    { id: 'ecoBrawl', x: 22, z: 33.5, w: 8, d: 4, color: 0, small: true },
+    { id: 'ecoHunt', x: 34, z: 33.5, w: 8, d: 4, color: 0, small: true },
+    { id: 'ecoStarve', x: 22, z: 41, w: 8, d: 4, color: 0, small: true },
+    { id: 'ecoGraft', x: 35, z: 41, w: 8, d: 4, color: 0, small: true },
+    { id: 'ecoGrave', x: 28, z: 48.5, w: 8, d: 4, color: 0, small: true },
   ] as ZoneDef[],
 
   /** Straight asphalt strip (drawn with lane markings). Keep it free of obstacles. */
@@ -158,49 +185,96 @@ export const LEVEL = {
   ] as RectDef[],
 
   enemies: [
+    // Phase 3: each group is a faction (allies inside, rivals to every other group).
     // Scrap field: weak melee
-    { type: 'scrapper', x: -6, z: 21 },
-    { type: 'scrapper', x: 5, z: 20 },
-    { type: 'scrapper', x: -1, z: 17 },
-    { type: 'scrapper', x: 8, z: 28 },
-    { type: 'scrapper', x: -11, z: 19 },
+    { type: 'scrapper', x: -6, z: 21, faction: 'field' },
+    { type: 'scrapper', x: 5, z: 20, faction: 'field' },
+    { type: 'scrapper', x: -1, z: 17, faction: 'field' },
+    { type: 'scrapper', x: 8, z: 28, faction: 'field' },
+    { type: 'scrapper', x: -11, z: 19, faction: 'field' },
     // Scrap yard: light
-    { type: 'scrapper', x: -43, z: 22 },
-    { type: 'scrapper', x: -34, z: 15.5 },
-    { type: 'scrapper', x: -28, z: 10 },
-    { type: 'gunner', x: -52, z: 22 },
+    { type: 'scrapper', x: -43, z: 22, faction: 'yard' },
+    { type: 'scrapper', x: -34, z: 15.5, faction: 'yard' },
+    { type: 'scrapper', x: -28, z: 10, faction: 'yard' },
+    { type: 'gunner', x: -52, z: 22, faction: 'yard' },
     // Gun nest
-    { type: 'gunner', x: 23, z: 3 },
-    { type: 'gunner', x: 30, z: 9 },
-    { type: 'gunner', x: 26, z: 16 },
-    { type: 'scrapper', x: 21, z: 7 },
+    { type: 'gunner', x: 23, z: 3, faction: 'nest' },
+    { type: 'gunner', x: 30, z: 9, faction: 'nest' },
+    { type: 'gunner', x: 26, z: 16, faction: 'nest' },
+    { type: 'scrapper', x: 21, z: 7, faction: 'nest' },
     // Road: wheeled gunners
-    { type: 'rover', x: 44, z: -14 },
-    { type: 'rover', x: 48, z: 8 },
-    { type: 'rover', x: 45, z: 24 },
+    { type: 'rover', x: 44, z: -14, faction: 'road' },
+    { type: 'rover', x: 48, z: 8, faction: 'road' },
+    { type: 'rover', x: 45, z: 24, faction: 'road' },
     // Gap corridor: thruster hoppers
-    { type: 'hopper', x: -36, z: -16 },
-    { type: 'hopper', x: -20, z: -12 },
+    { type: 'hopper', x: -36, z: -16, faction: 'gap' },
+    { type: 'hopper', x: -20, z: -12, faction: 'gap' },
     // Central junk
-    { type: 'scrapper', x: -6, z: -3 },
-    { type: 'gunner', x: 6, z: -12 },
+    { type: 'scrapper', x: -6, z: -3, faction: 'central' },
+    { type: 'gunner', x: 6, z: -12, faction: 'central' },
     // West junk
-    { type: 'scrapper', x: -34, z: -34 },
-    { type: 'gunner', x: -26, z: -40 },
-    // Combat zone: mixed
-    { type: 'scrapper', x: 23, z: -29.5 },
-    { type: 'scrapper', x: 29, z: -36 },
-    { type: 'gunner', x: 34.5, z: -47 },
-    { type: 'gunner', x: 22, z: -38 },
-    { type: 'hopper', x: 25.5, z: -47 },
-    { type: 'hopper', x: 36, z: -44 },
-    { type: 'rover', x: 36, z: -33 },
+    { type: 'scrapper', x: -34, z: -34, faction: 'west' },
+    { type: 'gunner', x: -26, z: -40, faction: 'west' },
+    // Combat zone: two rival gangs share the maze
+    { type: 'scrapper', x: 23, z: -29.5, faction: 'czA' },
+    { type: 'scrapper', x: 29, z: -36, faction: 'czA' },
+    { type: 'gunner', x: 34.5, z: -47, faction: 'czA' },
+    { type: 'gunner', x: 22, z: -38, faction: 'czA' },
+    { type: 'hopper', x: 25.5, z: -47, faction: 'czB' },
+    { type: 'hopper', x: 36, z: -44, faction: 'czB' },
+    { type: 'rover', x: 36, z: -33, faction: 'czB' },
     // Danger arena: heavies
-    { type: 'enforcer', x: 0, z: -43 },
-    { type: 'juggernaut', x: 0, z: -33 },
-    { type: 'lancer', x: -10, z: -48 },
-    { type: 'lancer', x: 10, z: -48 },
-  ] as { type: string; x: number; z: number }[],
+    { type: 'enforcer', x: 0, z: -43, faction: 'arena' },
+    { type: 'juggernaut', x: 0, z: -33, faction: 'arena' },
+    { type: 'lancer', x: -10, z: -48, faction: 'arena' },
+    { type: 'lancer', x: 10, z: -48, faction: 'arena' },
+
+    // ---- ECO TEST (south-east of the start). Situations set up to happen within ~1 min.
+    // 1) weak vs weak: two hungry scrapper pairs of rival factions, inside territorial range
+    { type: 'scrapper', x: 19.5, z: 36, faction: 'ecoRed', battery01: 0.3 },
+    { type: 'scrapper', x: 20, z: 38.5, faction: 'ecoRed', battery01: 0.3 },
+    { type: 'scrapper', x: 23.5, z: 36, faction: 'ecoBlue', battery01: 0.3 },
+    { type: 'scrapper', x: 24, z: 38.5, faction: 'ecoBlue', battery01: 0.3 },
+    // 2) strong vs weak: a hungry laser lancer next to two scrappers
+    { type: 'lancer', x: 37.5, z: 35, faction: 'ecoHunter', battery01: 0.3 },
+    { type: 'scrapper', x: 31, z: 37, faction: 'ecoPrey', battery01: 0.7 },
+    { type: 'scrapper', x: 32, z: 35, faction: 'ecoPrey', battery01: 0.7 },
+    // 3) starving gunner: battery almost empty, a wreck and a battery pack nearby
+    { type: 'gunner', x: 19, z: 44, faction: 'ecoStarve', battery01: 0.08 },
+    // 4) grafting: a scrapper next to a wreck carrying better parts
+    { type: 'scrapper', x: 33, z: 45, faction: 'ecoGraft', battery01: 0.75 },
+    // 5) graveyard scavengers: compete with the player for the wrecks
+    { type: 'scrapper', x: 37, z: 51, faction: 'ecoScav', battery01: 0.35 },
+    { type: 'gunner', x: 19, z: 52, faction: 'ecoScav', battery01: 0.35 },
+  ] as EnemySpawnDef[],
+
+  /** Phase 3 test wrecks (ECO TEST). All parts intact. */
+  wrecks: [
+    // starving gunner's food
+    { type: 'gunner', x: 23.5, z: 44.5, loadout: { armL: 'basic_arm', armR: 'gun_arm' }, battery: 30, scrap: 3 },
+    // graft bait: laser arm + tracked chassis + coil
+    { type: 'lancer', x: 36.5, z: 44, loadout: { armL: 'basic_arm', armR: 'laser_arm', extra: 'overclock_coil', legs: 'legs_tracked' }, battery: 8, scrap: 4 },
+    // graveyard (many wrecks in one place)
+    { type: 'scrapper', x: 25, z: 50, loadout: { armL: 'basic_arm', armR: 'basic_arm' }, battery: 12, scrap: 2 },
+    { type: 'rover', x: 28, z: 52.5, loadout: { armL: 'basic_arm', armR: 'gun_arm', legs: 'legs_wheeled' }, battery: 16, scrap: 3 },
+    { type: 'hopper', x: 31, z: 50, loadout: { armR: 'blaster_arm', legs: 'legs_thruster' }, battery: 10, scrap: 3 },
+    { type: 'juggernaut', x: 27.5, z: 47, loadout: { armL: 'shield_arm', armR: 'hammer_arm', legs: 'legs_tracked' }, battery: 20, scrap: 8 },
+    { type: 'scrapper', x: 23, z: 53, loadout: { armL: 'basic_arm' }, battery: 0, scrap: 2 },
+  ] as WreckSpawnDef[],
+
+  /** Ecosystem supply drops land at one of these (limited, see BALANCE.ecosystem). */
+  supplyPoints: [
+    { x: 14, z: 24 }, { x: -24, z: 30 }, { x: 30, z: 22 }, { x: 52, z: -2 }, { x: 29, z: -20 },
+    { x: -45, z: -2 }, { x: -38, z: -40 }, { x: 18, z: -14 }, { x: 28, z: 40 },
+  ],
+
+  /** Reinforcements enter here (far from the player when chosen). */
+  reinforcements: {
+    points: [
+      { x: -50, z: 32 }, { x: 52, z: -24 }, { x: -50, z: -50 }, { x: 50, z: 33 }, { x: -20, z: -52 }, { x: 52, z: 16 },
+    ],
+    types: ['scrapper', 'scrapper', 'gunner', 'rover', 'hopper', 'scrapper', 'lancer'],
+  },
 
   /** Parts lying on the ground at start: the PART DEPOT (3.5 m grid). */
   parts: [
@@ -229,6 +303,7 @@ export const LEVEL = {
     { x: 9, z: -22, amount: 25 },      // arena gate
     { x: -46, z: -9, amount: 30 },     // gap corridor reward (far side of the chasms)
     { x: -40, z: -28, amount: 20 },    // west junk
+    { x: 18, z: 48.5, amount: 15 },    // ECO TEST: starving gunner vs player race
   ],
 
   scrap: [

@@ -121,7 +121,7 @@ export class Pickups {
     p.dispose();
   }
 
-  addResource(kind: 'battery' | 'steel', amount: number, pos: THREE.Vector3, scatter = true, big = false) {
+  addResource(kind: 'battery' | 'steel', amount: number, pos: THREE.Vector3, scatter = true, big = false): Resource {
     const r = new Resource(kind, amount, new THREE.Vector3(pos.x, 0, pos.z), big);
     if (scatter) {
       const a = Math.random() * Math.PI * 2;
@@ -130,6 +130,7 @@ export class Pickups {
     }
     this.game.world.add(r.group);
     this.resources.push(r);
+    return r;
   }
 
   /** Nearest ground resource of `kind` (for NPC foraging). */
