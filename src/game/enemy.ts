@@ -1,14 +1,19 @@
 import * as THREE from 'three';
 import { ENEMIES, type EnemyAttack, type EnemyDef } from '../config/enemies';
-import { PARTS, type LegsStats, type SlotId } from '../config/parts';
+import { PARTS, type SlotId } from '../config/parts';
+import { NPC } from '../config/npc';
+import { BALANCE } from '../config/balance';
 import { RobotRig, armAngle, REST_ANGLE, GUARD_RAISED_ANGLE } from '../robot/rig';
 import { raycastBoxes, resolveCircle } from '../core/collision';
-import { angleDiff, clamp, damp, yawOf } from '../core/utils';
-import { createLocoState, groundBlocks, stepLocomotion, terrainRideHeight, type LocoState } from './locomotion';
+import { angleDiff, clamp, damp, dampAngle, yawOf } from '../core/utils';
+import type { SfxName } from '../core/audio';
+import { createLocoState, groundBlocks, stepLocomotion, terrainRideHeight, type LocoEnv, type LocoInput, type LocoState } from './locomotion';
 import type { Game } from './game';
-import { newUid, type Combatant, type NpcStatus } from './combat';
+import { isHostile, newUid, type Combatant, type NpcStateKey, type NpcStatus } from './combat';
 import type { Loadout } from './weapons/types';
-import { BALANCE } from '../config/balance';
+import type { Wreck } from './wreck';
+import type { Resource } from './pickups';
+import { deriveCombat, legsScore, npcUpkeep, weaponScore, type NpcCombat } from './npc/loadout';
 
 /** Spawn options (Phase 3). */
 export interface EnemySpawnOpts {
@@ -20,101 +25,195 @@ export interface EnemySpawnOpts {
   loadout?: Partial<Loadout>;
 }
 
-type State = 'idle' | 'chase' | 'windup' | 'beam' | 'recover' | 'return';
+/** Attack execution sub-state (runs inside fight / hunt, and with the free arm while grafting). */
+type Act = 'none' | 'windup' | 'beam' | 'recover';
 
+/** A salvage / graft errand. */
+interface Job {
+  kind: 'wreck' | 'pack' | 'graft';
+  wreck: Wreck | null;
+  res: Resource | null;
+  /** Graft: slot on the wreck and the slot on this robot it goes into. */
+  wreckSlot: SlotId | null;
+  mySlot: SlotId | null;
+  partId: string | null;
+  takeBattery: boolean;
+  takeScrap: boolean;
+  channel: number;
+  t: number;
+  travelT: number;
+  arrived: boolean;
+  reserved: boolean;
+}
 
+const ARM_SLOTS = ['armL', 'armR'] as const;
+const ALL_SLOTS: SlotId[] = ['armL', 'armR', 'extra', 'legs'];
+const UP = new THREE.Vector3(0, 1, 0);
+// Scratch vectors. `_dmg` is only used inside takeDamage (it can run in the middle of another
+// robot's attack code, which uses the others).
+const _a = new THREE.Vector3();
+const _b = new THREE.Vector3();
+const _c = new THREE.Vector3();
+const _d = new THREE.Vector3();
+const _dmg = new THREE.Vector3();
 
 /**
- * Enemy robot. Wears real parts (= its drops) and moves with the same chassis code as the player,
- * so a wheeled Rover really corners like a car and a tracked Juggernaut crushes scrap.
+ * Soft claims: a wreck / battery pack an NPC is already walking to is skipped by the others
+ * (no swarming on one wreck). The hard no-duplication guarantee is still the Wreck API.
+ */
+const claims = new Map<object, Enemy>();
+
+const rand = (a: number, b: number) => a + Math.random() * (b - a);
+/** 1 within `full`, 0 beyond `none`, linear in between. */
+const falloff = (d: number, full: number, none: number) => (d <= full ? 1 : d >= none ? 0 : 1 - (d - full) / (none - full));
+const dist2d = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
+
+function coneGeometry(arcDeg: number) {
+  const arc = THREE.MathUtils.degToRad(arcDeg);
+  return new THREE.CircleGeometry(1, 24, Math.PI / 2 - arc / 2, arc);
+}
+
+/**
+ * NPC robot (Phase 3: battery-powered survivor). Wears real parts and moves with the same chassis
+ * code as the player. It lives on its battery: wanders / sleeps (dormant) to save power, hunts
+ * weaker robots of other factions when hungry, retaliates, flees when beaten, salvages wrecks for
+ * battery / scrap and grafts better parts from them. All tuning: config/npc.ts.
  */
 export class Enemy implements Combatant {
   readonly uid = newUid();
   readonly isPlayer = false;
   faction: string;
   loadout: Loadout;
-  battery = 50;
-  batteryMax = 100;
+  battery: number;
+  batteryMax: number;
   readonly def: EnemyDef;
   readonly rig: RobotRig;
   readonly pos: THREE.Vector3;
   readonly home: THREE.Vector3;
-  private legs: LegsStats;
-  private loco: LocoState;
-  private knock = new THREE.Vector3();
   hp: number;
   alive = true;
-  private state: State = 'idle';
-  private stateT = 0;
-  private aggro = false;
+  /** Seconds of immunity to repeated tracked-ram hits. */
+  ramImmune = 0;
+
+  private combat: NpcCombat;
+  private loco: LocoState;
+  private locoIn: LocoInput;
+  private locoEnv: LocoEnv;
+  private knock = new THREE.Vector3();
   private facing = Math.random() * Math.PI * 2;
   private cooldowns: number[];
+
+  // ---- brain
+  private mode: NpcStateKey = 'wander';
+  private modeT = 0;
+  private idleT: number;
+  private thinkT: number;
+  /** Own clock (s); game.stats.time pauses when the player is dead. */
+  private clock = 0;
+  private pdist = 0;
+  private target: Combatant | null = null;
+  private aggroPlayer = false;
+  private leashReturn = false;
+  private lastAttacker: Combatant | null = null;
+  private lastHitT = -999;
+  private hurtT = 0;
+  private lastEngageT = -999;
+  private huntT = 0;
+  private giveUp = new Map<number, number>();
+  private fleeFrom: Combatant | null = null;
+  private fleeDir = new THREE.Vector3(1, 0, 0);
+  private fleeT = 0;
+  private fleeCd = 0;
+  private wanderGoal = new THREE.Vector3();
+  private wanderPause = 0;
+  private goalT = 0;
+  private job: Job | null = null;
+  private blacklist = new Map<object, number>();
+  private favorWreck: Wreck | null = null;
+  private favorUntil = -1;
+  private graftCd: number = NPC.graft.startCooldown;
+  private graftCount = 0;
+  private discarded = new Set<string>();
+  /** Slots whose part was acquired by grafting (always intact in the wreck). */
+  private grafted = new Set<SlotId>();
+  private defected = false;
+  private los = true;
+  private losT = 0;
+  private losTarget: Combatant | null = null;
+  private fxT = 0;
+
+  // ---- attack execution
+  private act: Act = 'none';
+  private actT = 0;
   private current: EnemyAttack | null = null;
   private burstLeft = 0;
   private burstT = 0;
+  private beamTick = 0;
   private sinceStrike: Record<'armL' | 'armR', number> = { armL: 9, armR: 9 };
   private strafeDir = Math.random() < 0.5 ? 1 : -1;
   private strafeT = 0;
   private stuckT = 0;
   private boostT = 2 + Math.random() * 3;
-  private beamTick = 0;
   private lastPos = new THREE.Vector3();
   private ride = 0;
-  // telegraph visuals
+  private wantMove = new THREE.Vector3();
+  private speedMul = 1;
+  private useAbility = false;
+
+  // ---- telegraph visuals
   private teleCone: THREE.Mesh;
   private teleLine: THREE.Mesh;
   private beam: THREE.Mesh;
-  private hpBar: THREE.Group;
-  private hpFill: THREE.Mesh;
-  private hpShowT = 0;
-  /** Seconds of immunity to repeated tracked-ram hits. */
-  ramImmune = 0;
+  private status: NpcStatus;
 
   constructor(private game: Game, type: string, x: number, z: number, opts: EnemySpawnOpts = {}) {
     this.def = ENEMIES[type];
     if (!this.def) throw new Error(`Unknown enemy type: ${type}`);
+    const def = this.def;
     this.faction = opts.faction ?? type;
     this.loadout = {
-      armL: this.def.parts.armL ?? null, armR: this.def.parts.armR ?? null,
-      extra: this.def.parts.extra ?? null, legs: this.def.parts.legs ?? null, ...opts.loadout,
+      armL: def.parts.armL ?? null, armR: def.parts.armR ?? null,
+      extra: def.parts.extra ?? null, legs: def.parts.legs ?? null, ...opts.loadout,
     };
-    this.battery = this.batteryMax * (opts.battery01 ?? 0.6);
-    this.hp = this.def.hp;
+    this.batteryMax = def.battery.max;
+    this.battery = this.batteryMax * clamp(opts.battery01 ?? rand(def.battery.start[0], def.battery.start[1]), 0, 1);
+    this.hp = def.hp;
     this.pos = new THREE.Vector3(x, 0, z);
     this.home = this.pos.clone();
-    this.legs = PARTS[this.def.parts.legs ?? 'legs_biped'].legs!;
+    this.combat = deriveCombat(def, this.loadout);
+    this.cooldowns = this.combat.attacks.map(() => 0.5 + Math.random());
     this.loco = createLocoState(this.pos, this.facing);
-    this.cooldowns = this.def.attacks.map(() => 0.5 + Math.random());
-    this.rig = new RobotRig({ bodyColor: this.def.bodyColor, eyeColor: this.def.eyeColor, scale: this.def.scale });
-    for (const slot of ['armL', 'armR', 'extra', 'legs'] as SlotId[]) this.rig.setPart(slot, this.def.parts[slot] ?? null);
+    this.locoIn = { move: this.wantMove, ability: false, locked: false, speedMul: 1, aimYaw: 0 };
+    this.locoEnv = {
+      terrain: game.terrain, radius: def.radius, effects: game.effects,
+      spend: (n) => { this.battery -= n * NPC.locoDrainMul; },
+    };
+    this.rig = new RobotRig({ bodyColor: def.bodyColor, eyeColor: def.eyeColor, scale: def.scale });
+    for (const slot of ALL_SLOTS) this.rig.setPart(slot, this.loadout[slot]);
     this.rig.root.position.copy(this.pos);
     game.world.add(this.rig.root);
 
-    // Telegraph: red cone on the ground for melee, aim laser for ranged.
-    const melee = this.def.attacks.find((a) => a.kind === 'melee');
-    const arc = THREE.MathUtils.degToRad(melee?.arcDeg ?? 90);
-    const coneGeo = new THREE.CircleGeometry(1, 24, Math.PI / 2 - arc / 2, arc);
-    this.teleCone = new THREE.Mesh(coneGeo, new THREE.MeshBasicMaterial({ color: 0xff2010, transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide }));
+    // Telegraph: red cone on the ground for melee, aim line for ranged, beam for lasers.
+    this.teleCone = new THREE.Mesh(coneGeometry(this.combat.meleeArcDeg),
+      new THREE.MeshBasicMaterial({ color: 0xff2010, transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide }));
     this.teleCone.rotation.x = -Math.PI / 2;
     this.teleCone.visible = false;
     game.world.add(this.teleCone);
     this.teleLine = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 1), new THREE.MeshBasicMaterial({ color: 0xff3020, transparent: true, opacity: 0.8 }));
     this.teleLine.visible = false;
     game.world.add(this.teleLine);
-    // Sustained enemy laser beam
     this.beam = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 1), new THREE.MeshBasicMaterial({ color: 0xff3a6a, transparent: true, opacity: 0.9 }));
     this.beam.visible = false;
     game.world.add(this.beam);
 
-    // HP bar (shown after taking damage)
-    this.hpBar = new THREE.Group();
-    const bg = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 0.14), new THREE.MeshBasicMaterial({ color: 0x111111, depthTest: false }));
-    this.hpFill = new THREE.Mesh(new THREE.PlaneGeometry(1.16, 0.1), new THREE.MeshBasicMaterial({ color: 0xff5040, depthTest: false }));
-    this.hpFill.position.z = 0.001;
-    bg.renderOrder = 10; this.hpFill.renderOrder = 11;
-    this.hpBar.add(bg, this.hpFill);
-    this.hpBar.visible = false;
-    game.world.add(this.hpBar);
+    this.status = {
+      uid: this.uid, typeId: def.id, faction: this.faction, state: this.mode, anchor: new THREE.Vector3(),
+      hp01: 1, battery01: this.battery01(), targetIsPlayer: false, recentlyHurt: false, graft01: null,
+    };
+    // stagger decision ticks by uid
+    this.thinkT = ((this.uid * 0.618034) % 1) * NPC.think.near;
+    this.idleT = rand(NPC.wander.timeMin, NPC.wander.timeMax);
+    this.pickWanderGoal(NPC.wander.radius);
   }
 
   get radius() { return this.def.radius; }
@@ -122,18 +221,21 @@ export class Enemy implements Combatant {
   get airborne() { return this.loco.airborne; }
   hp01() { return clamp(this.hp / this.def.hp, 0, 1); }
   battery01() { return clamp(this.battery / this.batteryMax, 0, 1); }
-  combatPower() {
-    let dps = 0;
-    for (const a of this.def.attacks) dps += a.kind === 'laser' ? a.damage * (a.beamDuration ?? 1) / a.cooldown : a.damage * (a.burst ?? 1) / a.cooldown;
-    return Math.max(1, this.hp) * dps;
-  }
+  /** Current hp x sustained DPS of the attacks its actual parts give it. */
+  combatPower() { return Math.max(1, this.hp) * this.combat.dps; }
 
+  /** Cached object, updated in place (do not keep references across frames expecting old values). */
   statusInfo(): NpcStatus {
-    return {
-      uid: this.uid, typeId: this.def.id, faction: this.faction, state: this.aggro ? 'fight' : 'wander',
-      anchor: new THREE.Vector3(this.pos.x, this.height + 0.6 + this.loco.airborne, this.pos.z),
-      hp01: this.hp01(), battery01: this.battery01(), targetIsPlayer: this.aggro, recentlyHurt: this.hpShowT > 0, graft01: null,
-    };
+    const s = this.status;
+    s.faction = this.faction;
+    s.state = this.mode;
+    s.anchor.set(this.pos.x, this.height + 0.6 + this.loco.airborne, this.pos.z);
+    s.hp01 = this.hp01();
+    s.battery01 = this.battery01();
+    s.targetIsPlayer = !!this.target?.isPlayer && this.engaged();
+    s.recentlyHurt = this.hurtT > 0;
+    s.graft01 = this.mode === 'graft' && this.job?.arrived ? clamp(this.job.t / this.job.channel, 0, 1) : null;
+    return s;
   }
 
   hitTest(p: THREE.Vector3, r: number) {
@@ -143,53 +245,75 @@ export class Enemy implements Combatant {
     return dx * dx + dz * dz < rr * rr && p.y >= lift && p.y <= this.height + lift;
   }
 
-  /** True while a shield-bearing enemy is guarding (not mid-attack). */
+  /** True while a shield-bearing NPC is guarding (not mid-attack, shield arm not being grafted). */
   private get guarding() {
-    return !!this.def.guard && this.state !== 'windup' && this.state !== 'recover' && this.state !== 'beam';
+    const c = this.combat;
+    if (!c.guard || this.act !== 'none') return false;
+    return !(this.mode === 'graft' && this.job?.mySlot === c.guardSlot);
+  }
+
+  private engaged() {
+    return this.target !== null && (this.mode === 'fight' || this.mode === 'hunt' || this.mode === 'graft');
   }
 
   /** @param dir direction the hit travels (attacker -> this enemy). */
   takeDamage(amount: number, dir: THREE.Vector3, knockback: number, source: Combatant | null = this.game.player) {
     if (!this.alive) return;
-    const guard = this.def.guard;
+    const guard = this.combat.guard;
     if (guard && this.guarding && dir.lengthSq() > 0) {
       // attacker is at -dir; blocked if inside the frontal arc
       const attackerYaw = yawOf(-dir.x, -dir.z);
       if (Math.abs(angleDiff(this.facing, attackerYaw)) <= THREE.MathUtils.degToRad(guard.arcDeg) / 2) {
         amount *= 1 - guard.reduction;
         knockback *= 0.3;
-        const p = this.pos.clone().addScaledVector(dir, -this.radius).setY(1.3 * this.def.scale);
-        this.game.effects.sparks(p, 6, 0x80ffe0, 5);
-        this.game.audio.play('block', 0.06, 0.7);
+        _dmg.copy(this.pos).addScaledVector(dir, -this.radius).setY(1.3 * this.def.scale);
+        this.game.effects.sparks(_dmg, 6, 0x80ffe0, 5);
+        this.sfx('block', 0.06, 0.7);
       }
     }
     this.hp -= amount;
     this.rig.flash = 1;
-    this.aggro = true;
-    this.hpShowT = 4;
+    this.hurtT = NPC.hurtMemory;
+    if (source && source !== this) {
+      this.lastAttacker = source;
+      this.lastHitT = this.clock;
+      if (source.isPlayer) this.aggroPlayer = true;
+    }
+    this.thinkT = Math.min(this.thinkT, 0); // react on the next step
     // heavier robots get pushed less
     this.knock.addScaledVector(dir, knockback / this.def.scale);
-    if (this.hp <= 0) this.die(source);
+    if (this.hp <= 0) this.die(source ?? null, false);
   }
 
-  private die(killer: Combatant | null) {
+  private die(killer: Combatant | null, powerLoss: boolean) {
+    if (!this.alive) return;
     this.alive = false;
     const g = this.game;
+    this.abortJob();
+    for (const w of g.wrecks.list) w.releaseAll(this);
     const center = this.pos.clone().setY(1.2 * this.def.scale);
-    g.effects.debris(center, Math.round(10 * this.def.scale), this.def.bodyColor, 7);
-    g.effects.debris(center, 5, 0x3a3c40, 6);
-    g.effects.sparks(center, 24, 0xffd060, 10);
-    g.effects.flash(center, 0xffe0a0, 1.0 * this.def.scale, 0.12);
-    g.effects.ringPulse(this.pos, 0xffa040, 3 * this.def.scale, 0.5);
-    g.camera.addShake(0.25 * this.def.scale);
-    g.audio.play('explosion', 0.05, 0.6);
-    // Phase 3: leave a wreck holding the remaining battery, scrap and the parts it wore.
+    if (powerLoss) {
+      // shuts down: no explosion, just a fizzle
+      g.effects.sparks(center, 10, 0x60c0ff, 4);
+      g.effects.ringPulse(this.pos, 0x40a0ff, 1.5 * this.def.scale, 0.6);
+      this.sfx('sizzle', 0.05, 0.6);
+    } else {
+      g.effects.debris(center, Math.round(10 * this.def.scale), this.def.bodyColor, 7);
+      g.effects.debris(center, 5, 0x3a3c40, 6);
+      g.effects.sparks(center, 24, 0xffd060, 10);
+      g.effects.flash(center, 0xffe0a0, 1.0 * this.def.scale, 0.12);
+      g.effects.ringPulse(this.pos, 0xffa040, 3 * this.def.scale, 0.5);
+      this.shake(0.25 * this.def.scale);
+      this.sfx('explosion', 0.05, 0.6);
+    }
+    // Leave a wreck holding the remaining battery, scrap and the parts it wore. Original parts
+    // survive with the def's drop chance; grafted parts are always intact.
     const parts: Partial<Record<SlotId, { partId: string; intact: boolean }>> = {};
-    for (const slot of ['armL', 'armR', 'extra', 'legs'] as SlotId[]) {
+    for (const slot of ALL_SLOTS) {
       const id = this.loadout[slot];
       if (!id || !PARTS[id]?.droppable) continue;
       const rule = this.def.drops.parts.find((d) => d.slot === slot);
-      const original = this.def.parts[slot] === id;
+      const original = this.def.parts[slot] === id && !this.grafted.has(slot);
       parts[slot] = { partId: id, intact: !original || (rule ? Math.random() <= rule.chance : false) };
     }
     g.wrecks.fromRobot({
@@ -201,197 +325,780 @@ export class Enemy implements Combatant {
     g.onRobotDeath(this, killer);
   }
 
+  // ====================================================================== per-step update
   update(dt: number) {
     if (!this.alive) return;
     const g = this.game;
     const player = g.player;
-    const toP = new THREE.Vector3(player.pos.x - this.pos.x, 0, player.pos.z - this.pos.z);
-    const dist = toP.length();
-    const yawToPlayer = yawOf(toP.x, toP.z);
-    this.stateT += dt;
+    this.clock += dt;
+    this.modeT += dt;
+    this.actT += dt;
     this.ramImmune -= dt;
+    this.hurtT -= dt;
+    this.fleeCd -= dt;
+    this.graftCd -= dt;
+    this.losT -= dt;
+    this.fxT -= dt;
+    if (this.mode === 'wander' || this.mode === 'search' || this.mode === 'dormant') this.idleT -= dt;
     for (let i = 0; i < this.cooldowns.length; i++) this.cooldowns[i] -= dt;
     this.sinceStrike.armL += dt;
     this.sinceStrike.armR += dt;
 
-    // aggro / leash
-    const fromHome = Math.hypot(this.pos.x - this.home.x, this.pos.z - this.home.z);
-    if (!player.alive) this.aggro = false;
-    else if (dist < this.def.aggroRange) this.aggro = true;
-    if (this.def.leashRadius && fromHome > this.def.leashRadius && this.state !== 'windup' && this.state !== 'beam') {
-      this.aggro = false;
-      this.state = 'return';
-    }
-    if (this.state === 'return' && fromHome < 2) this.state = 'idle';
-    if (this.aggro && (this.state === 'idle' || (this.state === 'return' && dist < this.def.aggroRange * 0.6 && fromHome < (this.def.leashRadius ?? 1e9) * 0.8))) {
-      this.state = 'chase';
-    }
+    this.pdist = dist2d(player.pos, this.pos);
+    const fromHome = dist2d(this.pos, this.home);
 
-    const wantMove = new THREE.Vector3();
-    let speedMul = 1;
-    let useAbility = false;
-
-    switch (this.state) {
-      case 'idle':
-        this.facing += Math.sin(this.stateT * 0.7) * dt * 0.3;
-        break;
-      case 'return': {
-        wantMove.set(this.home.x - this.pos.x, 0, this.home.z - this.pos.z).normalize();
-        // regenerate slowly while walking home
-        this.hp = Math.min(this.def.hp, this.hp + this.def.hp * 0.1 * dt);
-        break;
+    // ---- player aggro / leash (Phase 1/2 rules, unchanged)
+    const leash = this.def.leashRadius;
+    if (leash && fromHome > leash && this.act !== 'windup' && this.act !== 'beam' && this.mode !== 'flee' && !this.leashReturn) {
+      this.aggroPlayer = false;
+      this.target = null;
+      this.leashReturn = true;
+      this.setMode('return');
+    }
+    if (!player.alive) this.aggroPlayer = false;
+    else if (this.pdist < this.def.aggroRange && this.mode !== 'flee') {
+      const ok = !this.leashReturn || (this.pdist < this.def.aggroRange * 0.6 && fromHome < (leash ?? 1e9) * 0.8);
+      if (ok) {
+        this.aggroPlayer = true;
+        this.leashReturn = false;
       }
-      case 'chase': {
-        if (!this.aggro) { this.state = 'idle'; break; }
-        this.facing = yawToPlayer;
-        // pick an attack
-        for (let i = 0; i < this.def.attacks.length; i++) {
-          const a = this.def.attacks[i];
-          if (this.cooldowns[i] > 0 || this.loco.airborne > 0) continue;
-          const reach = a.kind === 'melee' ? a.range * this.def.scale * 0.5 + player.radius + this.radius * 0.5 : a.range;
-          if (dist <= reach && (a.kind === 'melee' || this.hasLineOfSight())) {
+    }
+    if (this.aggroPlayer && player.alive && this.target !== player && this.mode !== 'flee' && !this.leashReturn) this.engage(player);
+
+    // ---- decisions (staggered, distance-based rate)
+    this.thinkT -= dt;
+    if (this.thinkT <= 0) {
+      const T = NPC.think;
+      this.thinkT = this.pdist < T.nearDist ? T.near : this.pdist < T.farDist ? T.mid : T.far;
+      this.think(fromHome);
+    }
+
+    // ---- behaviour of the current mode
+    this.wantMove.set(0, 0, 0);
+    this.speedMul = 1;
+    this.useAbility = false;
+    switch (this.mode) {
+      case 'dormant':
+        break;
+      case 'wander':
+        this.stepWander(dt, NPC.wander.speedMul, NPC.wander.radius);
+        break;
+      case 'search':
+        this.stepWander(dt, NPC.search.speedMul, NPC.territoryRadius);
+        break;
+      case 'return':
+        this.wantMove.set(this.home.x - this.pos.x, 0, this.home.z - this.pos.z);
+        this.faceMove(dt);
+        // leashed heavies regenerate slowly while walking home (Phase 1 rule)
+        if (this.leashReturn) this.hp = Math.min(this.def.hp, this.hp + this.def.hp * 0.1 * dt);
+        if (fromHome < 2) {
+          this.leashReturn = false;
+          this.setMode('wander');
+          this.thinkT = 0;
+        }
+        break;
+      case 'flee':
+        this.stepFlee(dt);
+        break;
+      case 'hunt':
+      case 'fight':
+        this.stepCombat(dt, true, null);
+        break;
+      case 'salvage':
+      case 'graft':
+        this.stepJob(dt);
+        break;
+    }
+
+    // ---- battery: upkeep x activity + guard; movement / attacks spend separately
+    const M = NPC.upkeepMul;
+    const mul = this.mode === 'dormant' ? M.dormant
+      : (this.mode === 'fight' || this.mode === 'hunt' || this.mode === 'flee' || this.mode === 'graft' || this.act !== 'none') ? M.active : M.idle;
+    this.battery -= this.combat.upkeep * mul * dt;
+    if (this.combat.guardSlot && this.guarding && this.engaged()) {
+      const eps = PARTS[this.loadout[this.combat.guardSlot] ?? 'stub']?.weapon?.energyPerSec ?? 0;
+      this.battery -= eps * NPC.guardEnergyMul * dt;
+    }
+
+    this.move(dt);
+    this.updateVisuals(dt);
+
+    if (this.battery <= 0) {
+      this.battery = 0;
+      this.die(null, true);
+    }
+  }
+
+  // ====================================================================== decisions
+  private think(fromHome: number) {
+    const g = this.game;
+    this.rig.setCoreLevel(this.battery01());
+    if (this.blacklist.size > 12) for (const [k, until] of this.blacklist) if (until < this.clock) this.blacklist.delete(k);
+
+    // target bookkeeping (after a kill the killer tends to salvage that wreck)
+    const t = this.target;
+    if (t && (!t.alive || !isHostile(this, t))) {
+      if (!t.alive && !t.isPlayer && this.clock - this.lastEngageT < 5) {
+        this.favorWreck = g.wrecks.nearest(t.pos, 3);
+        this.favorUntil = this.clock + NPC.salvage.postKillTime;
+      }
+      this.target = null;
+      if (this.mode === 'fight' || this.mode === 'hunt') this.setMode('wander');
+    }
+    if (this.mode === 'flee' || this.leashReturn) return;
+
+    const myPower = this.combatPower();
+    const la = this.recentAttacker();
+
+    // ---- flee: badly hurt / out of power vs a not-weaker threat, or hit by a much stronger robot
+    if (!this.def.fearless && this.fleeCd <= 0) {
+      const threat = la ?? this.nearestThreat();
+      if (threat && dist2d(threat.pos, this.pos) < NPC.flee.threatRadius * 1.5) {
+        const low = this.hp01() < NPC.flee.hp01 || this.battery01() < NPC.flee.battery01;
+        const notWeaker = threat.isPlayer ? NPC.flee.fromPlayer : threat.combatPower() >= myPower * NPC.flee.notWeakerRatio;
+        const overwhelmed = !threat.isPlayer && threat === la && threat.combatPower() >= myPower * NPC.retaliate.fleeRatio;
+        if ((low && notWeaker) || overwhelmed) {
+          this.startFlee(threat);
+          return;
+        }
+      }
+    }
+
+    // grafting robots stay bolted down; the free arm answers whoever hits them
+    if (this.mode === 'graft') {
+      if (this.aggroPlayer && g.player.alive) this.target = g.player;
+      else if (!this.target && la) this.target = la;
+      return;
+    }
+
+    if (this.aggroPlayer && g.player.alive) {
+      this.engage(g.player);
+      return;
+    }
+    // retaliation / territory first; then food; hunting for food only when there's nothing to eat
+    const foe = this.chooseTarget(myPower, la, false);
+    if (foe) {
+      this.engage(foe);
+      return;
+    }
+    if (this.mode === 'salvage' && this.job) return;
+    if (!la) {
+      // not in danger (nobody alive has hit me recently)
+      const job = this.planJob();
+      if (job) {
+        this.target = null;
+        this.startJob(job);
+        return;
+      }
+    }
+    const prey = this.chooseTarget(myPower, la, true);
+    if (prey) {
+      this.engage(prey);
+      return;
+    }
+    if (this.target) this.target = null;
+    if (this.mode === 'fight' || this.mode === 'hunt') this.setMode('wander');
+    if (this.tryDefect(myPower)) return;
+    this.idleThink(fromHome);
+  }
+
+  private recentAttacker(): Combatant | null {
+    const la = this.lastAttacker;
+    if (!la || !la.alive || this.clock - this.lastHitT > NPC.retaliate.memory || !isHostile(this, la)) return null;
+    return la;
+  }
+
+  /** Who we'd run from when beaten: the robot we're fighting (a recent attacker is checked first). */
+  private nearestThreat(): Combatant | null {
+    const p = this.game.player;
+    const t = this.target ?? (this.aggroPlayer && p.alive ? p : null);
+    if (!t || !t.alive || dist2d(t.pos, this.pos) > NPC.flee.threatRadius) return null;
+    return t;
+  }
+
+  private inTerritory(p: { x: number; z: number }) {
+    return dist2d(p, this.home) <= NPC.territoryRadius;
+  }
+
+  /** NPC-vs-NPC target choice: retaliation, hungry predation, territory. The player is handled by aggro. */
+  private chooseTarget(myPower: number, la: Combatant | null, allowPrey: boolean): Combatant | null {
+    const hungry = allowPrey && this.battery01() < NPC.hunger.hungry01;
+    let best: Combatant | null = null;
+    let bestScore = -Infinity;
+    for (const r of this.game.robots()) {
+      if (r === this || r.isPlayer || !isHostile(this, r)) continue;
+      const d = dist2d(r.pos, this.pos);
+      if (d > NPC.prey.radius + 6) continue;
+      if ((this.giveUp.get(r.uid) ?? -1) > this.clock) continue;
+      const theirPower = Math.max(1, r.combatPower());
+      let score = -Infinity;
+      // (a) it hit me recently -> retaliate (much stronger attackers were handled by flee)
+      if (r === la) score = 10;
+      // (b) hungry and it is clearly weaker -> prey (stays within territory)
+      if (hungry && d <= NPC.prey.radius && myPower / theirPower >= NPC.prey.minPowerRatio && this.inTerritory(r.pos)) {
+        const meal = r instanceof Enemy ? r.battery * BALANCE.wreck.batteryRecovery : 0;
+        if (meal >= NPC.prey.minMeal) score = Math.max(score, 6 + (1 - this.battery01()) * 4 + (meal / this.batteryMax) * 4);
+      }
+      // (c) territorial: a non-neighbour hostile walks right up to me and isn't much stronger
+      if (d <= NPC.territorial.radius && theirPower / myPower < NPC.territorial.maxRatio && !this.isNeighbour(r)) {
+        score = Math.max(score, 8);
+      }
+      if (score === -Infinity) continue;
+      score -= d * 0.15;
+      if (r === this.target) score += NPC.targetStickiness;
+      if (score > bestScore) { bestScore = score; best = r; }
+    }
+    return best;
+  }
+
+  private isNeighbour(r: Combatant) {
+    return r instanceof Enemy && dist2d(r.home, this.home) <= NPC.neighbourHomeDist;
+  }
+
+  /** A starving robot with no food defects and preys on a weaker robot of its own faction. */
+  private tryDefect(myPower: number): boolean {
+    if (!NPC.defect.enabled || this.defected || this.battery01() >= NPC.hunger.starving01) return false;
+    let best: Combatant | null = null;
+    let bestD = NPC.prey.radius;
+    for (const r of this.game.robots()) {
+      if (r === this || r.isPlayer || r.faction !== this.faction) continue;
+      const d = dist2d(r.pos, this.pos);
+      if (d > bestD || myPower / Math.max(1, r.combatPower()) < NPC.prey.minPowerRatio) continue;
+      if (!(r instanceof Enemy) || r.battery * BALANCE.wreck.batteryRecovery < NPC.prey.minMeal) continue;
+      bestD = d;
+      best = r;
+    }
+    if (!best) return false;
+    this.faction = `rogue-${this.uid}`;
+    this.defected = true;
+    this.engage(best);
+    return true;
+  }
+
+  private engage(t: Combatant) {
+    if (this.target !== t) {
+      this.target = t;
+      this.huntT = 0;
+    }
+    this.lastEngageT = this.clock;
+    if (this.mode === 'graft') return; // keep grafting; the free arm can still fight
+    const d = dist2d(t.pos, this.pos);
+    this.setMode(t.isPlayer || d <= this.engageDist() ? 'fight' : 'hunt');
+  }
+
+  private engageDist() {
+    let r = 0;
+    for (const a of this.combat.attacks) r = Math.max(r, a.kind === 'melee' ? this.meleeReachWorld(a) : a.range);
+    return r + 4;
+  }
+
+  private startFlee(threat: Combatant) {
+    this.target = null;
+    this.fleeFrom = threat;
+    this.fleeT = NPC.flee.duration;
+    this.fleeDir.set(this.pos.x - threat.pos.x, 0, this.pos.z - threat.pos.z);
+    if (this.fleeDir.lengthSq() < 1e-4) this.fleeDir.set(Math.random() - 0.5, 0, Math.random() - 0.5);
+    this.fleeDir.normalize();
+    this.setMode('flee');
+  }
+
+  private idleThink(fromHome: number) {
+    if (this.mode === 'return') return;
+    if (fromHome > NPC.territoryRadius) {
+      this.setMode('return');
+      return;
+    }
+    const b01 = this.battery01();
+    const hungry = b01 < NPC.hunger.hungry01;
+    const starving = b01 < NPC.hunger.starving01;
+    if (this.mode !== 'wander' && this.mode !== 'search' && this.mode !== 'dormant') {
+      this.enterIdle(starving ? 'dormant' : hungry ? 'search' : 'wander');
+      return;
+    }
+    if (this.idleT > 0) return;
+    if (this.mode === 'dormant') this.enterIdle(starving ? 'dormant' : hungry ? 'search' : 'wander');
+    else this.enterIdle('dormant');
+  }
+
+  private enterIdle(m: 'wander' | 'search' | 'dormant') {
+    const hungry = this.battery01() < NPC.hunger.hungry01;
+    const D = NPC.dormant;
+    this.idleT = m === 'wander' ? rand(NPC.wander.timeMin, NPC.wander.timeMax)
+      : m === 'search' ? NPC.search.time
+      : hungry ? rand(D.hungryTimeMin, D.hungryTimeMax) : rand(D.timeMin, D.timeMax);
+    this.setMode(m);
+    this.modeT = 0;
+    this.wanderPause = 0;
+    this.pickWanderGoal(m === 'search' ? NPC.territoryRadius : NPC.wander.radius);
+  }
+
+  private setMode(m: NpcStateKey) {
+    if (this.mode === m) return;
+    if (m !== 'fight' && m !== 'hunt' && m !== 'graft' && this.act !== 'none') this.cancelAct();
+    if (m !== 'salvage' && m !== 'graft' && this.job) this.abortJob();
+    this.mode = m;
+    this.modeT = 0;
+  }
+
+  // ====================================================================== salvage / graft planning
+  private isBlacklisted(o: object) {
+    if ((this.blacklist.get(o) ?? -1) > this.clock) return true;
+    const c = claims.get(o);
+    return !!c && c !== this && c.alive && !!c.job && (c.job.wreck === o || c.job.res === o);
+  }
+
+  private startJob(job: Job) {
+    this.job = job;
+    claims.set((job.wreck ?? job.res)!, this);
+    this.setMode('salvage');
+  }
+
+  private planJob(): Job | null {
+    const g = this.game;
+    const S = NPC.salvage;
+    const b01 = this.battery01();
+    const hp01 = this.hp01();
+    const hungry = b01 < NPC.hunger.hungry01;
+    const radius = hungry ? S.hungryRadius : S.radius;
+    const room = this.batteryMax - this.battery;
+    // no upgrades while hungry (more upkeep), hurt, on cooldown or out of grafts
+    const canGraft = this.graftCd <= 0 && this.graftCount < NPC.graft.maxPerLife && hp01 >= NPC.graft.minHp01 && !hungry;
+    let best: Job | null = null;
+    let bestScore = 0;
+    for (const w of g.wrecks.list) {
+      if (w.disposed || this.isBlacklisted(w)) continue;
+      const d = dist2d(w.pos, this.pos);
+      if (d > radius || !this.inTerritory(w.pos)) continue;
+      const fav = w === this.favorWreck && this.clock < this.favorUntil;
+      const takeB = b01 < (fav ? S.postKillBattery01Below : S.battery01Below) && w.battery >= 1;
+      const takeS = hp01 < (fav ? S.postKillRepairHp01Below : S.repairHp01Below) && w.scrap > 0;
+      if (takeB || takeS) {
+        const score = (takeB ? (Math.min(w.battery, room) / this.batteryMax) * 10 : 0) + (takeS ? 3 : 0) - d * 0.2 + (fav ? 5 : 0);
+        if (score > bestScore) {
+          bestScore = score;
+          best = this.newJob('wreck', w, null);
+          best.takeBattery = takeB;
+          best.takeScrap = takeS;
+          best.channel = S.channel;
+        }
+      }
+      if (!canGraft) continue;
+      for (const slot of w.intactSlots()) {
+        if (w.isReserved(slot)) continue;
+        const partId = w.parts[slot]!.partId;
+        const ev = this.evaluateGraft(partId);
+        if (!ev) continue;
+        const score = 4 + ev.gain * 2 - d * 0.2 + (fav ? 5 : 0);
+        if (score > bestScore) {
+          bestScore = score;
+          best = this.newJob('graft', w, null);
+          best.wreckSlot = slot;
+          best.mySlot = ev.mySlot;
+          best.partId = partId;
+          best.channel = PARTS[partId].installTime * NPC.graft.timeMul;
+        }
+      }
+    }
+    // ground battery packs (the player's supply): only when quite hungry and nothing is wasted
+    if (b01 < S.packBattery01Below) {
+      const res = g.pickups.nearestResource(this.pos, radius, 'battery');
+      if (res && !this.isBlacklisted(res) && room >= res.amount * S.packMinRoomFrac && this.inTerritory(res.group.position)) {
+        const score = 6 - dist2d(res.group.position, this.pos) * 0.2;
+        if (score > bestScore) {
+          best = this.newJob('pack', null, res);
+          best.channel = S.packChannel;
+        }
+      }
+    }
+    return best;
+  }
+
+  private newJob(kind: Job['kind'], wreck: Wreck | null, res: Resource | null): Job {
+    return {
+      kind, wreck, res, wreckSlot: null, mySlot: null, partId: null, takeBattery: false, takeScrap: false,
+      channel: 1, t: 0, travelT: 0, arrived: false, reserved: false,
+    };
+  }
+
+  /** Is `partId` a worthwhile, sustainable upgrade? Returns the slot it would replace. */
+  private evaluateGraft(partId: string): { mySlot: SlotId; gain: number } | null {
+    const def = PARTS[partId];
+    if (!def || this.discarded.has(partId)) return null;
+    let mySlot: SlotId | null = null;
+    let gain = 0;
+    if (def.slotType === 'arm') {
+      if (def.weapon?.kind === 'shield') {
+        // a shield only replaces a bare socket, and never makes a second shield
+        for (const s of ARM_SLOTS) {
+          const other = s === 'armL' ? 'armR' : 'armL';
+          if ((this.loadout[s] ?? 'stub') === 'stub' && PARTS[this.loadout[other] ?? 'stub']?.weapon?.kind !== 'shield') {
+            mySlot = s;
+            gain = 1.3;
+            break;
+          }
+        }
+      } else {
+        // replace the weakest arm
+        let worst = Infinity;
+        for (const s of ARM_SLOTS) {
+          const sc = weaponScore(this.loadout[s]);
+          if (sc < worst) { worst = sc; mySlot = s; }
+        }
+        if (mySlot && this.loadout[mySlot] === partId) return null;
+        gain = weaponScore(partId) / Math.max(0.01, worst);
+      }
+    } else if (def.slotType === 'extra') {
+      if (this.loadout.extra) return null;
+      mySlot = 'extra';
+      gain = 1.3;
+    } else {
+      if ((this.loadout.legs ?? 'legs_biped') === partId) return null;
+      mySlot = 'legs';
+      gain = legsScore(partId) / legsScore(this.loadout.legs);
+    }
+    if (!mySlot || gain < NPC.graft.minGain) return null;
+    // sustainability: battery must cover the new loadout's idle drain for a while
+    const next: Loadout = { ...this.loadout, [mySlot]: partId };
+    if (this.battery < npcUpkeep(next) * NPC.upkeepMul.idle * NPC.graft.sustainSeconds) return null;
+    return { mySlot, gain };
+  }
+
+  private abortJob() {
+    const j = this.job;
+    if (!j) return;
+    if (j.reserved && j.wreck && j.wreckSlot) j.wreck.releasePart(j.wreckSlot, this);
+    j.reserved = false;
+    this.endJob(j);
+  }
+
+  private endJob(j: Job) {
+    const key = (j.wreck ?? j.res)!;
+    if (claims.get(key) === this) claims.delete(key);
+    if (this.job === j) this.job = null;
+  }
+
+  private jobValid(j: Job): boolean {
+    if (j.kind === 'pack') return !!j.res && this.game.pickups.hasResource(j.res);
+    const w = j.wreck;
+    if (!w || w.disposed) return false;
+    if (j.kind === 'wreck') return (j.takeBattery && w.battery >= 0.5) || (j.takeScrap && w.scrap > 0);
+    const p = w.parts[j.wreckSlot!];
+    if (!p || !p.intact || p.partId !== j.partId) return false;
+    if (p.reservedBy && p.reservedBy !== this && p.reservedBy.alive) return false;
+    if (j.reserved && p.reservedBy !== this) return false;
+    return true;
+  }
+
+  private stepJob(dt: number) {
+    const j = this.job;
+    if (!j || !this.jobValid(j)) {
+      this.abortJob();
+      this.setMode('wander');
+      this.thinkT = Math.min(this.thinkT, 0.1);
+      return;
+    }
+    const tp = j.wreck ? j.wreck.pos : j.res!.group.position;
+    const dx = tp.x - this.pos.x, dz = tp.z - this.pos.z;
+    const d = Math.hypot(dx, dz);
+    if (!j.arrived) {
+      if (d > NPC.salvage.reach + this.radius) {
+        this.wantMove.set(dx, 0, dz);
+        this.speedMul = 0.85;
+        this.faceMove(dt);
+        j.travelT += dt;
+        if (j.travelT > NPC.salvage.travelTimeout) {
+          this.blacklist.set((j.wreck ?? j.res)!, this.clock + NPC.salvage.blacklistTime);
+          this.abortJob();
+          this.setMode('wander');
+        }
+        return;
+      }
+      j.arrived = true;
+      j.t = 0;
+      if (j.kind === 'graft') {
+        if (!j.wreck!.reservePart(j.wreckSlot!, this)) {
+          this.blacklist.set(j.wreck!, this.clock + 5);
+          this.abortJob();
+          this.setMode('wander');
+          return;
+        }
+        j.reserved = true;
+        this.setMode('graft');
+      }
+    }
+    // channel (no movement). While grafting, the free arm(s) can still fight a target in reach.
+    j.t += dt;
+    if (this.mode === 'graft' && this.target) {
+      const blocked = j.mySlot === 'armL' || j.mySlot === 'armR' ? j.mySlot : null;
+      this.stepCombat(dt, false, blocked);
+    } else if (this.act === 'none') {
+      this.facing = dampAngle(this.facing, yawOf(dx, dz), 6, dt);
+    }
+    if (this.fxT <= 0 && this.pdist < 30) {
+      this.fxT = 0.3;
+      _a.set(tp.x, 0.6, tp.z);
+      this.game.effects.sparks(_a, 2, j.kind === 'graft' ? 0xffd060 : 0x40e0ff, 2.5);
+    }
+    if (j.t >= j.channel) this.completeJob(j);
+  }
+
+  private completeJob(j: Job) {
+    const g = this.game;
+    const S = NPC.salvage;
+    if (j.kind === 'pack') {
+      const n = g.pickups.claimResource(j.res!);
+      this.battery = Math.min(this.batteryMax, this.battery + n);
+    } else if (j.kind === 'wreck') {
+      const w = j.wreck!;
+      if (j.takeBattery) this.battery = Math.min(this.batteryMax, this.battery + w.takeBattery(this.batteryMax - this.battery));
+      if (j.takeScrap && this.hp < this.def.hp) {
+        const perStep = this.def.hp * S.repairPerStep01;
+        const steps = Math.ceil((this.def.hp - this.hp) / perStep);
+        const got = w.takeScrap(steps * S.scrapPerRepair);
+        this.hp = Math.min(this.def.hp, this.hp + (got / S.scrapPerRepair) * perStep);
+      }
+      g.effects.ringPulse(w.pos, 0x40e0ff, 1.5);
+      this.sfx('pickup', 0.08, 0.6);
+    } else {
+      this.completeGraft(j);
+    }
+    if (j.wreck && j.wreck === this.favorWreck && j.wreck.empty) this.favorWreck = null;
+    this.endJob(j);
+    this.setMode('wander');
+    this.thinkT = Math.min(this.thinkT, 0.2);
+  }
+
+  private completeGraft(j: Job) {
+    const g = this.game;
+    const w = j.wreck!;
+    const wslot = j.wreckSlot!;
+    const slot = j.mySlot!;
+    const id = w.takePart(wslot, this);
+    j.reserved = false;
+    if (!id) return;
+    const old = this.loadout[slot];
+    this.cancelAct();
+    this.loadout[slot] = id;
+    this.rig.setPart(slot, id);
+    this.rig.telegraph[slot] = 0;
+    this.grafted.add(slot);
+    if (old) this.discarded.add(old);
+    this.graftCount++;
+    this.graftCd = NPC.graft.cooldown;
+    this.recomputeCombat();
+    // the swapped-out part goes back into the wreck's now-empty slot (never duplicated)
+    if (old && PARTS[old]?.droppable && !w.storePart(wslot, old)) {
+      g.pickups.addPart(old, new THREE.Vector3(w.pos.x + 0.8, 0, w.pos.z + 0.8));
+    }
+    g.effects.ringPulse(this.pos, PARTS[id].visual.accent, 2.2, 0.5);
+    _a.copy(this.pos).setY(1.4 * this.def.scale);
+    g.effects.sparks(_a, 14, PARTS[id].visual.accent, 6);
+    this.sfx('install', 0.1, 0.8);
+  }
+
+  private recomputeCombat() {
+    const legsBefore = this.combat.legs;
+    this.combat = deriveCombat(this.def, this.loadout);
+    this.cooldowns = this.combat.attacks.map(() => 0.8);
+    this.teleCone.geometry.dispose();
+    this.teleCone.geometry = coneGeometry(this.combat.meleeArcDeg);
+    if (this.combat.legs !== legsBefore) {
+      this.loco.data = {};
+      this.loco.abilityT = 0;
+      this.loco.airborne = 0;
+    }
+  }
+
+  // ====================================================================== movement modes
+  private pickWanderGoal(radius: number) {
+    const a = Math.random() * Math.PI * 2;
+    const r = radius * Math.sqrt(Math.random());
+    this.wanderGoal.set(this.home.x + Math.cos(a) * r, 0, this.home.z + Math.sin(a) * r);
+    this.goalT = 0;
+  }
+
+  private stepWander(dt: number, speedMul: number, radius: number) {
+    if (this.wanderPause > 0) {
+      this.wanderPause -= dt;
+      return;
+    }
+    this.goalT += dt;
+    const dx = this.wanderGoal.x - this.pos.x, dz = this.wanderGoal.z - this.pos.z;
+    if (dx * dx + dz * dz < 0.64 || this.goalT > 10) {
+      this.wanderPause = rand(NPC.wander.pauseMin, NPC.wander.pauseMax);
+      this.pickWanderGoal(radius);
+      return;
+    }
+    this.wantMove.set(dx, 0, dz);
+    this.speedMul = speedMul;
+    this.faceMove(dt);
+  }
+
+  private faceMove(dt: number) {
+    if (this.wantMove.lengthSq() > 1e-6) this.facing = dampAngle(this.facing, yawOf(this.wantMove.x, this.wantMove.z), 5, dt);
+  }
+
+  private stepFlee(dt: number) {
+    this.fleeT -= dt;
+    const th = this.fleeFrom;
+    if (th && th.alive) {
+      _a.set(this.pos.x - th.pos.x, 0, this.pos.z - th.pos.z);
+      if (_a.lengthSq() > 1e-4) this.fleeDir.copy(_a.normalize());
+    }
+    this.wantMove.copy(this.fleeDir);
+    this.faceMove(dt);
+    if (this.fleeT <= 0) {
+      this.fleeCd = NPC.flee.cooldown;
+      this.fleeFrom = null;
+      this.setMode('wander');
+      this.thinkT = 0;
+    }
+  }
+
+  // ====================================================================== combat
+  /**
+   * Chase / position / attack the current target (Phase 1 chase logic aimed at any robot).
+   * @param allowMove false while grafting (bolted down).
+   * @param blocked arm that can't attack (being grafted).
+   */
+  private stepCombat(dt: number, allowMove: boolean, blocked: 'armL' | 'armR' | null) {
+    const t = this.target;
+    if (!t || !t.alive || !isHostile(this, t)) {
+      this.cancelAct();
+      this.target = null;
+      if (this.mode === 'fight' || this.mode === 'hunt') {
+        this.setMode('wander');
+        this.thinkT = 0;
+      }
+      return;
+    }
+    const dx = t.pos.x - this.pos.x, dz = t.pos.z - this.pos.z;
+    const dist = Math.hypot(dx, dz);
+    const yawTo = yawOf(dx, dz);
+    if (this.mode === 'fight') this.lastEngageT = this.clock;
+    if (this.mode === 'hunt') {
+      this.huntT += dt;
+      if (dist <= this.engageDist()) this.setMode('fight');
+      else if (this.huntT > NPC.prey.huntTimeout) {
+        this.giveUp.set(t.uid, this.clock + NPC.prey.giveUpCooldown);
+        this.target = null;
+        this.setMode('wander');
+        return;
+      }
+    }
+    switch (this.act) {
+      case 'none': {
+        this.facing = yawTo;
+        const atks = this.combat.attacks;
+        for (let i = 0; i < atks.length; i++) {
+          const a = atks[i];
+          if (this.cooldowns[i] > 0 || this.loco.airborne > 0 || a.slot === blocked) continue;
+          const reach = a.kind === 'melee' ? a.range * this.def.scale * 0.5 + t.radius + this.radius * 0.5 : a.range;
+          if (dist <= reach && (a.kind === 'melee' || this.hasLineOfSight(t))) {
             this.startAttack(i);
             break;
           }
         }
-        if (this.state !== 'chase') break;
-        const pr = this.def.preferredRange;
-        const toward = toP.clone().normalize();
+        if (this.act !== 'none' || !allowMove) break;
+        const toward = _a.set(dx, 0, dz).multiplyScalar(1 / Math.max(dist, 1e-4));
+        const pr = this.combat.preferredRange;
         if (pr) {
-          if (dist > pr[1] || !this.hasLineOfSight()) wantMove.copy(toward);
-          else if (dist < pr[0]) wantMove.copy(toward).negate();
+          if (dist > pr[1] || !this.hasLineOfSight(t)) this.wantMove.copy(toward);
+          else if (dist < pr[0]) this.wantMove.copy(toward).negate();
           else {
             this.strafeT -= dt;
             if (this.strafeT <= 0) { this.strafeDir *= -1; this.strafeT = 1.5 + Math.random() * 1.5; }
-            wantMove.set(-toward.z * this.strafeDir, 0, toward.x * this.strafeDir);
-            speedMul = this.legs.kind === 'wheeled' ? 0.8 : 0.5;
+            this.wantMove.set(-toward.z * this.strafeDir, 0, toward.x * this.strafeDir);
+            this.speedMul = this.combat.legs.kind === 'wheeled' ? 0.8 : 0.5;
           }
         } else {
-          const stop = this.meleeRange() * 0.6 + player.radius;
-          if (dist > stop) wantMove.copy(toward);
+          const stop = this.meleeRange() * 0.6 + t.radius;
+          if (dist > stop) this.wantMove.copy(toward);
         }
-        // Simple special-movement AI: thruster robots hop to reposition now and then.
-        if (this.legs.ability.kind === 'boost') {
+        // thruster robots hop to reposition now and then
+        if (this.combat.legs.ability.kind === 'boost') {
           this.boostT -= dt;
-          if (this.boostT <= 0 && wantMove.lengthSq() > 0) { useAbility = true; this.boostT = 4 + Math.random() * 3; }
+          if (this.boostT <= 0 && this.wantMove.lengthSq() > 0) { this.useAbility = true; this.boostT = 4 + Math.random() * 3; }
         }
         break;
       }
       case 'windup': {
         const a = this.current!;
-        const frac = clamp(this.stateT / a.windup, 0, 1);
-        // Melee locks its direction at 60% of the windup so the player can dodge sideways.
-        if (a.kind !== 'melee' || frac < 0.6) this.facing = yawToPlayer;
+        const frac = clamp(this.actT / a.windup, 0, 1);
+        // Melee locks its direction at 60% of the windup so the victim can dodge sideways.
+        if (a.kind !== 'melee' || frac < 0.6) this.facing = yawTo;
         // Lunge: short forward step at the end of the windup (stepping straight back is no free dodge).
-        if (a.kind === 'melee' && a.lunge && frac > 0.6 && dist > this.radius + player.radius + 0.3) {
-          wantMove.set(Math.sin(this.facing), 0, Math.cos(this.facing));
-          speedMul = a.lunge / this.def.speed;
+        if (allowMove && a.kind === 'melee' && a.lunge && frac > 0.6 && dist > this.radius + t.radius + 0.3) {
+          this.wantMove.set(Math.sin(this.facing), 0, Math.cos(this.facing));
+          this.speedMul = a.lunge / this.combat.speed;
         }
         this.rig.telegraph[a.slot] = frac;
-        this.updateTelegraph(a, frac);
-        if (this.stateT >= a.windup) this.execute(a);
+        this.updateTelegraph(a, frac, t);
+        if (this.actT >= a.windup) this.execute(a);
         break;
       }
       case 'beam':
-        this.updateBeam(dt);
+        this.updateBeam(dt, t);
         break;
       case 'recover': {
         const a = this.current;
         if (a && this.burstLeft > 0) {
           this.burstT -= dt;
-          if (this.burstT <= 0) this.fire(a);
+          if (this.burstT <= 0) this.fire(a, t);
         }
-        if (this.stateT > 0.45 && this.burstLeft <= 0) {
-          this.state = this.aggro ? 'chase' : 'idle';
+        if (this.actT > 0.45 && this.burstLeft <= 0) {
+          this.act = 'none';
           this.current = null;
         }
         break;
       }
     }
+  }
 
-    // ---- movement through the shared chassis code
-    if (wantMove.lengthSq() > 0) wantMove.normalize();
-    this.lastPos.copy(this.pos);
-    const loco = stepLocomotion(this.legs, this.loco, this.pos, {
-      move: wantMove, ability: useAbility, locked: false,
-      speedMul: (this.def.speed / this.legs.maxSpeed) * speedMul,
-      aimYaw: this.facing,
-    }, { terrain: g.terrain, radius: this.radius, effects: g.effects, spend: () => {} }, dt);
-    if (this.knock.lengthSq() > 1e-4) {
-      this.pos.addScaledVector(this.knock, dt);
-      this.knock.multiplyScalar(Math.exp(-8 * dt));
-      if (this.loco.airborne <= 0) resolveCircle(this.pos, this.radius, g.obstacles, groundBlocks(this.legs));
-    }
-    // simple unstick: if pushing into a wall, slide sideways for a moment
-    const expected = this.def.speed * speedMul * dt;
-    if (wantMove.lengthSq() > 0 && this.pos.distanceTo(this.lastPos) < expected * 0.25 && this.loco.airborne <= 0) {
-      this.stuckT += dt;
-      if (this.stuckT > 0.4) {
-        this.knock.set(-wantMove.z * this.strafeDir, 0, wantMove.x * this.strafeDir).multiplyScalar(3);
-        this.stuckT = 0;
-        this.strafeDir *= -1;
-      }
-    } else this.stuckT = 0;
-
-    // ---- visuals
-    this.rig.root.position.copy(this.pos);
-    const moveYaw = loco.speed < 0.3 && !loco.instantHeading ? this.facing : loco.heading;
-    this.ride = damp(this.ride, terrainRideHeight(this.legs, this.pos, this.radius, g.obstacles), 12, dt);
-    this.rig.update(dt, {
-      speed: loco.speed, speed01: clamp(loco.speed01, 0, 1.5), moveYaw, aimYaw: this.facing,
-      airborne: Math.max(this.loco.airborne, this.ride), ability: loco.abilityActive, instantLegs: loco.instantHeading,
-    });
-    for (const slot of ['armL', 'armR'] as const) {
-      const style = PARTS[this.def.parts[slot] ?? 'stub'].weapon?.style ?? 'jab';
-      const winding = (this.state === 'windup' || this.state === 'beam') && this.current?.slot === slot;
-      if (!winding) this.rig.telegraph[slot] = Math.max(0, this.rig.telegraph[slot] - dt * 5);
-      let angle: number;
-      if (style === 'guard') angle = this.guarding && this.aggro ? GUARD_RAISED_ANGLE : REST_ANGLE.guard;
-      else if (style === 'beam') angle = REST_ANGLE.beam;
-      else {
-        const frac = winding && this.state === 'windup' ? clamp(this.stateT / this.current!.windup, 0, 1) : null;
-        angle = frac !== null || this.sinceStrike[slot] < 2 ? armAngle(style, frac, this.sinceStrike[slot]) : REST_ANGLE[style];
-      }
-      this.rig.setArmAngle(slot, angle);
-    }
-    if (this.state !== 'windup') { this.teleCone.visible = false; this.teleLine.visible = false; }
-    if (this.state !== 'beam') this.beam.visible = false;
-
-    // HP bar billboard
-    this.hpShowT -= dt;
-    this.hpBar.visible = this.hpShowT > 0;
-    if (this.hpBar.visible) {
-      this.hpBar.position.set(this.pos.x, this.height + 0.5 + this.loco.airborne, this.pos.z);
-      this.hpBar.quaternion.copy(g.camera.camera.quaternion);
-      const f = clamp(this.hp / this.def.hp, 0, 1);
-      this.hpFill.scale.x = Math.max(0.001, f);
-      this.hpFill.position.x = -0.58 * (1 - f);
-    }
+  private cancelAct() {
+    if (this.current) this.rig.telegraph[this.current.slot] = 0;
+    this.act = 'none';
+    this.current = null;
+    this.burstLeft = 0;
+    this.teleCone.visible = false;
+    this.teleLine.visible = false;
+    this.beam.visible = false;
   }
 
   private meleeRange() {
-    const m = this.def.attacks.find((a) => a.kind === 'melee');
+    const m = this.combat.attacks.find((a) => a.kind === 'melee');
     return (m?.range ?? 1.5) * this.def.scale * 0.5 + this.radius;
   }
 
-  private hasLineOfSight() {
-    const p = this.game.player.pos;
-    const dx = p.x - this.pos.x, dz = p.z - this.pos.z;
-    const d = Math.hypot(dx, dz);
-    if (d < 0.01) return true;
-    return raycastBoxes(this.pos.x, 1.6, this.pos.z, dx / d, dz / d, d, this.game.obstacles).box === null;
+  private hasLineOfSight(t: Combatant) {
+    if (t !== this.losTarget || this.losT <= 0) {
+      this.losTarget = t;
+      this.losT = 0.15;
+      const dx = t.pos.x - this.pos.x, dz = t.pos.z - this.pos.z;
+      const d = Math.hypot(dx, dz);
+      this.los = d < 0.01 || raycastBoxes(this.pos.x, 1.6, this.pos.z, dx / d, dz / d, d, this.game.obstacles).box === null;
+    }
+    return this.los;
   }
 
   private startAttack(i: number) {
-    const a = this.def.attacks[i];
+    const a = this.combat.attacks[i];
     this.current = a;
     this.cooldowns[i] = a.cooldown;
-    this.state = 'windup';
-    this.stateT = 0;
+    this.act = 'windup';
+    this.actT = 0;
     this.loco.vel.multiplyScalar(0.2);
   }
 
-  private updateTelegraph(a: EnemyAttack, frac: number) {
+  /** Battery for one attack, from the weapon part actually in that arm. */
+  private spendAttack(a: EnemyAttack) {
+    const w = PARTS[this.loadout[a.slot] ?? 'stub']?.weapon;
+    if (!w) return;
+    const e = w.kind === 'laser' ? (w.energyPerSec ?? 0) * (a.beamDuration ?? 1.2) : w.energy * (a.burst ?? 1);
+    this.battery -= e * NPC.attackEnergyMul;
+  }
+
+  private updateTelegraph(a: EnemyAttack, frac: number, t: Combatant) {
     if (a.kind === 'melee') {
       const r = this.meleeReachWorld(a);
       this.teleCone.visible = true;
@@ -402,17 +1109,15 @@ export class Enemy implements Combatant {
       this.teleCone.scale.setScalar(r * (0.3 + 0.7 * frac));
       (this.teleCone.material as THREE.MeshBasicMaterial).opacity = 0.2 + 0.35 * frac;
     } else {
-      const p = this.game.player.pos;
-      const from = new THREE.Vector3();
-      this.rig.muzzleWorld(a.slot, from);
-      const to = new THREE.Vector3(p.x, from.y, p.z);
+      const from = this.rig.muzzleWorld(a.slot, _b);
+      const to = _d.set(t.pos.x, from.y, t.pos.z);
       const full = from.distanceTo(to);
       const len = Math.min(full, a.range);
       this.teleLine.visible = true;
       this.teleLine.position.copy(from).lerp(to, len / 2 / Math.max(0.01, full));
       this.teleLine.lookAt(to);
       const thick = a.kind === 'laser' ? 2 : 1;
-      this.teleLine.scale.set(thick + frac * 1.5, thick + frac * 1.5, len);
+      this.teleLine.scale.set(thick + frac * 1.5, thick + frac * 1.5, Math.max(0.01, len));
       const mat = this.teleLine.material as THREE.MeshBasicMaterial;
       mat.color.setHex(a.kind === 'laser' ? 0xff3a6a : a.kind === 'blaster' ? 0xb060ff : 0xff3020);
       mat.opacity = 0.25 + 0.6 * frac;
@@ -425,117 +1130,188 @@ export class Enemy implements Combatant {
 
   private execute(a: EnemyAttack) {
     const g = this.game;
-    this.state = 'recover';
-    this.stateT = 0;
+    this.act = 'recover';
+    this.actT = 0;
     this.sinceStrike[a.slot] = 0;
     this.rig.telegraph[a.slot] = 0;
+    this.spendAttack(a);
     if (a.kind === 'melee') {
       const reach = this.meleeReachWorld(a);
-      const p = g.player;
-      const dx = p.pos.x - this.pos.x, dz = p.pos.z - this.pos.z;
-      const d = Math.hypot(dx, dz);
-      const within = d <= reach + p.radius && p.airborne < 1;
-      const ang = Math.abs(angleDiff(this.facing, yawOf(dx, dz)));
-      const tipPos = new THREE.Vector3();
-      this.rig.muzzleWorld(a.slot, tipPos);
-      tipPos.y = Math.max(0.2, tipPos.y);
       if (this.def.scale > 1.2) {
-        g.effects.ringPulse(tipPos, 0xffa040, reach, 0.3);
-        g.effects.debris(tipPos.clone().setY(0.2), 6, 0x55504a, 5);
-        g.camera.addShake(0.2);
-        g.audio.play('heavyHit', 0.05, 0.6);
+        const tip = this.rig.muzzleWorld(a.slot, _b);
+        tip.y = Math.max(0.2, tip.y);
+        g.effects.ringPulse(tip, 0xffa040, reach, 0.3);
+        tip.y = 0.2;
+        g.effects.debris(tip, 6, 0x55504a, 5);
+        this.shake(0.2);
+        this.sfx('heavyHit', 0.05, 0.6);
       }
-      if (within && (ang <= THREE.MathUtils.degToRad(a.arcDeg) / 2 || d < this.radius + p.radius + 0.2)) {
-        const dir = new THREE.Vector3(dx, 0, dz).normalize();
-        p.takeDamage(a.damage, dir, a.knockback ?? 3);
+      // hits every hostile robot inside the arc
+      const halfArc = THREE.MathUtils.degToRad(a.arcDeg) / 2;
+      for (const r of g.robots()) {
+        if (r === this || !isHostile(this, r) || r.airborne >= 1) continue;
+        const dx = r.pos.x - this.pos.x, dz = r.pos.z - this.pos.z;
+        const d = Math.hypot(dx, dz);
+        if (d > reach + r.radius) continue;
+        const ang = Math.abs(angleDiff(this.facing, yawOf(dx, dz)));
+        if (ang > halfArc && d >= this.radius + r.radius + 0.2) continue;
+        if (d > 1e-4) _c.set(dx / d, 0, dz / d);
+        else _c.set(Math.sin(this.facing), 0, Math.cos(this.facing));
+        r.takeDamage(a.damage, _c, a.knockback ?? 3, this);
       }
     } else if (a.kind === 'laser') {
-      this.state = 'beam';
+      this.act = 'beam';
       this.beamTick = 0;
     } else {
       this.burstLeft = a.burst ?? 1;
-      this.fire(a);
+      this.fire(a, this.target);
     }
   }
 
-  /** Sustained laser: slowly tracks the player (sidestep to escape), damage in 0.2 s ticks. */
-  private updateBeam(dt: number) {
+  /** Sustained laser: slowly tracks the target (sidestep to escape), hits the first hostile in 0.2 s ticks. */
+  private updateBeam(dt: number, t: Combatant) {
     const a = this.current!;
     const g = this.game;
-    const p = g.player;
-    const yawTo = yawOf(p.pos.x - this.pos.x, p.pos.z - this.pos.z);
+    const yawTo = yawOf(t.pos.x - this.pos.x, t.pos.z - this.pos.z);
     const maxTurn = 1.1 * dt;
     this.facing += clamp(angleDiff(this.facing, yawTo), -maxTurn, maxTurn);
     this.rig.telegraph[a.slot] = 1;
 
-    const from = new THREE.Vector3();
     this.rig.setArmAngle(a.slot, REST_ANGLE.beam);
-    this.rig.muzzleWorld(a.slot, from);
-    const dir = new THREE.Vector3(Math.sin(this.facing), 0, Math.cos(this.facing));
+    const from = this.rig.muzzleWorld(a.slot, _b);
+    const dir = _c.set(Math.sin(this.facing), 0, Math.cos(this.facing));
     let len = raycastBoxes(from.x, from.y, from.z, dir.x, dir.z, a.range, g.obstacles).dist;
-    // does the beam cross the player?
-    const rel = new THREE.Vector3(p.pos.x - from.x, 0, p.pos.z - from.z);
-    const along = rel.dot(dir);
-    const hitPlayer = p.alive && along > 0 && along < len && Math.abs(rel.x * dir.z - rel.z * dir.x) < p.radius + 0.1 && p.airborne < 1;
-    if (hitPlayer) len = along;
+    let hit: Combatant | null = null;
+    for (const r of g.robots()) {
+      if (r === this || !isHostile(this, r) || r.airborne >= 1) continue;
+      const rx = r.pos.x - from.x, rz = r.pos.z - from.z;
+      const along = rx * dir.x + rz * dir.z;
+      if (along <= 0 || along >= len) continue;
+      if (Math.abs(rx * dir.z - rz * dir.x) < r.radius + 0.1) { hit = r; len = along; }
+    }
     this.beamTick -= dt;
-    if (hitPlayer && this.beamTick <= 0) {
+    if (hit && this.beamTick <= 0) {
       this.beamTick = 0.2;
-      p.takeDamage(a.damage * 0.2, dir, 0.5);
-      g.effects.sparks(from.clone().addScaledVector(dir, len), 4, 0xff6090, 4);
+      hit.takeDamage(a.damage * 0.2, dir, 0.5, this);
+      _d.copy(from).addScaledVector(dir, len);
+      g.effects.sparks(_d, 4, 0xff6090, 4);
     }
     this.beam.visible = true;
     this.beam.position.copy(from).addScaledVector(dir, len / 2);
-    this.beam.lookAt(from.clone().addScaledVector(dir, len));
-    const w = 0.8 + Math.sin(this.stateT * 40) * 0.2;
+    this.beam.lookAt(_d.copy(from).addScaledVector(dir, len));
+    const w = 0.8 + Math.sin(this.actT * 40) * 0.2;
     this.beam.scale.set(w, w, Math.max(0.01, len));
-    g.audio.play('laser', 0.07, 0.6);
+    this.sfx('laser', 0.07, 0.6);
 
-    if (this.stateT >= (a.beamDuration ?? 1.2)) {
-      this.state = 'recover';
-      this.stateT = 0;
+    if (this.actT >= (a.beamDuration ?? 1.2)) {
+      this.act = 'recover';
+      this.actT = 0;
       this.sinceStrike[a.slot] = 0;
       this.beam.visible = false;
     }
   }
 
-  private fire(a: EnemyAttack) {
+  private fire(a: EnemyAttack, t: Combatant | null) {
     const g = this.game;
     this.burstLeft--;
     this.burstT = a.burstInterval ?? 0.15;
     this.sinceStrike[a.slot] = 0;
-    const from = new THREE.Vector3();
-    this.rig.muzzleWorld(a.slot, from);
-    const p = g.player.pos;
-    const dir = new THREE.Vector3(p.x - from.x, 0, p.z - from.z).normalize();
+    const from = this.rig.muzzleWorld(a.slot, _b);
+    const dir = _c;
+    if (t) dir.set(t.pos.x - from.x, 0, t.pos.z - from.z);
+    if (!t || dir.lengthSq() < 1e-6) dir.set(Math.sin(this.facing), 0, Math.cos(this.facing));
+    dir.normalize();
     // slight spread on bursts
-    if ((a.burst ?? 1) > 1) dir.applyAxisAngle(new THREE.Vector3(0, 1, 0), (Math.random() - 0.5) * 0.12);
+    if ((a.burst ?? 1) > 1) dir.applyAxisAngle(UP, (Math.random() - 0.5) * 0.12);
     from.y = Math.min(from.y, 1.6);
-    if (a.kind === 'blaster') this.spawnBlast(a, from, dir);
-    else g.projectiles.spawn('enemy', from, dir, a.projectileSpeed ?? 16, a.damage, a.range * 1.4, 2);
+    if (a.kind === 'blaster') {
+      g.projectiles.spawn('enemy', from, dir, a.projectileSpeed ?? 11, a.damage, a.range * 1.3, 4,
+        { blastRadius: a.blastRadius ?? 2.2, color: 0xff7040, look: 'orb', source: this });
+    } else {
+      g.projectiles.spawn('enemy', from, dir, a.projectileSpeed ?? 16, a.damage, a.range * 1.4, 2, { source: this });
+    }
     g.effects.flash(from, a.kind === 'blaster' ? 0xc080ff : 0xff9050, 0.3);
-    g.audio.play('shot', 0.05, 0.5);
+    this.sfx('shot', 0.05, 0.5);
   }
 
-  /** Enemy blaster orb: explodes on impact; a raised player shield still applies. */
-  private spawnBlast(a: EnemyAttack, from: THREE.Vector3, dir: THREE.Vector3) {
-    this.game.projectiles.spawn('enemy', from, dir, a.projectileSpeed ?? 11, a.damage, a.range * 1.3, 4,
-      { blastRadius: a.blastRadius ?? 2.2, color: 0xff7040, look: 'orb' });
+  // ====================================================================== movement + visuals
+  private move(dt: number) {
+    const g = this.game;
+    const legs = this.combat.legs;
+    if (this.wantMove.lengthSq() > 0) this.wantMove.normalize();
+    this.lastPos.copy(this.pos);
+    this.locoIn.ability = this.useAbility;
+    this.locoIn.speedMul = (this.combat.speed / legs.maxSpeed) * this.speedMul;
+    this.locoIn.aimYaw = this.facing;
+    const loco = stepLocomotion(legs, this.loco, this.pos, this.locoIn, this.locoEnv, dt);
+    if (this.knock.lengthSq() > 1e-4) {
+      this.pos.addScaledVector(this.knock, dt);
+      this.knock.multiplyScalar(Math.exp(-8 * dt));
+      if (this.loco.airborne <= 0) resolveCircle(this.pos, this.radius, g.obstacles, groundBlocks(legs));
+    }
+    // simple unstick: if pushing into a wall, slide sideways for a moment
+    const expected = this.combat.speed * this.speedMul * dt;
+    if (this.wantMove.lengthSq() > 0 && this.pos.distanceTo(this.lastPos) < expected * 0.25 && this.loco.airborne <= 0) {
+      this.stuckT += dt;
+      if (this.stuckT > 0.4) {
+        this.knock.set(-this.wantMove.z * this.strafeDir, 0, this.wantMove.x * this.strafeDir).multiplyScalar(3);
+        this.stuckT = 0;
+        this.strafeDir *= -1;
+      }
+    } else this.stuckT = 0;
+
+    this.rig.root.position.copy(this.pos);
+    const moveYaw = loco.speed < 0.3 && !loco.instantHeading ? this.facing : loco.heading;
+    this.ride = damp(this.ride, terrainRideHeight(legs, this.pos, this.radius, g.obstacles), 12, dt);
+    const crouch = this.mode === 'graft' ? 1 : this.mode === 'salvage' && this.job?.arrived ? 0.6 : this.mode === 'dormant' ? 0.5 : 0;
+    this.rig.crouch = damp(this.rig.crouch, crouch, 6, dt);
+    this.rig.update(dt, {
+      speed: loco.speed, speed01: clamp(loco.speed01, 0, 1.5), moveYaw, aimYaw: this.facing,
+      airborne: Math.max(this.loco.airborne, this.ride), ability: loco.abilityActive, instantLegs: loco.instantHeading,
+    });
+  }
+
+  private updateVisuals(dt: number) {
+    const engaged = this.engaged();
+    for (const slot of ARM_SLOTS) {
+      const style = PARTS[this.loadout[slot] ?? 'stub']?.weapon?.style ?? 'jab';
+      const winding = (this.act === 'windup' || this.act === 'beam') && this.current?.slot === slot;
+      if (!winding) this.rig.telegraph[slot] = Math.max(0, this.rig.telegraph[slot] - dt * 5);
+      let angle: number;
+      if (style === 'guard') angle = this.guarding && engaged && this.combat.guardSlot === slot ? GUARD_RAISED_ANGLE : REST_ANGLE.guard;
+      else if (style === 'beam') angle = REST_ANGLE.beam;
+      else {
+        const frac = winding && this.act === 'windup' ? clamp(this.actT / this.current!.windup, 0, 1) : null;
+        angle = frac !== null || this.sinceStrike[slot] < 2 ? armAngle(style, frac, this.sinceStrike[slot]) : REST_ANGLE[style];
+      }
+      this.rig.setArmAngle(slot, angle);
+    }
+    if (this.act !== 'windup') { this.teleCone.visible = false; this.teleLine.visible = false; }
+    if (this.act !== 'beam') this.beam.visible = false;
+  }
+
+  /** Camera shake scaled by distance to the player (far NPC fights don't shake the camera). */
+  private shake(amount: number) {
+    const k = falloff(this.pdist, NPC.shake.fullDist, NPC.shake.noneDist);
+    if (k > 0) this.game.camera.addShake(amount * k);
+  }
+
+  private sfx(name: SfxName, minGap: number, volume: number) {
+    const k = falloff(this.pdist, NPC.audio.fullDist, NPC.audio.noneDist);
+    if (k > 0.02) this.game.audio.play(name, minGap, volume * k);
   }
 
   dispose() {
+    this.abortJob();
     this.rig.dispose();
     this.disposeExtras();
   }
 
   private disposeExtras() {
-    for (const o of [this.teleCone, this.teleLine, this.beam, this.hpBar]) {
+    for (const o of [this.teleCone, this.teleLine, this.beam]) {
       o.removeFromParent();
-      o.traverse((c) => {
-        const m = c as THREE.Mesh;
-        m.geometry?.dispose();
-        (m.material as THREE.Material | undefined)?.dispose();
-      });
+      o.geometry.dispose();
+      (o.material as THREE.Material).dispose();
     }
   }
 }
