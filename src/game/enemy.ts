@@ -332,8 +332,8 @@ export class Enemy implements Combatant {
       this.lastAttacker = source;
       this.lastHitT = this.clock;
       if (source.isPlayer) this.aggroPlayer = true;
-      // NPC fights are audible (player hits on NPCs: the player's own hurt / kills make the noise)
-      if (!source.isPlayer) this.game.emitNoise(this.pos, 'combat', source);
+      // fights are audible to nearby NPCs (packs / scavengers), including the player's hits
+      this.game.emitNoise(this.pos, 'combat', source);
       this.packRef?.onMemberHit(this, source);
       if (this.archetype === 'scavenger') {
         if (this.clock - this.runHitsT > NPC.scavenger.cornerWindow) this.runHits = 0;

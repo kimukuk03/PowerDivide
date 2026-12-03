@@ -1,6 +1,6 @@
 # POWER DIVIDE (가제)
 
-OpenGame Game Jam #1 출품용 3D 쿼터뷰 액션 서바이벌 게임 — **Phase 3: Robot Ecosystem & Salvage**
+OpenGame Game Jam #1 출품용 3D 쿼터뷰 액션 서바이벌 게임 — **Phase 4: Ecosystem Expansion & Art Pre-production** (`main` = 항상 최신 통합 개발 버전)
 
 폐기장의 약한 로봇이 되어 다른 로봇의 배터리를 흡수하고, 그들의 팔과 하체를 뜯어 자신의 몸에 이식하며 성장합니다.
 강한 파츠일수록 강하지만 배터리를 더 빨리 소모합니다. 로봇들은 배터리로 살아가며 서로 싸우고, 쓰러진 로봇은 잔해로 남습니다.
@@ -8,6 +8,18 @@ OpenGame Game Jam #1 출품용 3D 쿼터뷰 액션 서바이벌 게임 — **Pha
 - 기술 스택: Three.js · TypeScript · Vite (물리 엔진 미사용 — 단순 원/AABB 충돌)
 - 플랫폼: PC 웹 브라우저 (정적 호스팅 가능)
 - 게임 내 UI: 한국어 (`src/i18n/` 문자열 표, 영어는 추후 `en.ts` 추가) / 개발 문서: 한국어
+
+## 최신 버전 플레이 (평소)
+
+```powershell
+git pull
+npm.cmd run dev    # → http://localhost:5173   (package.json이 바뀐 경우에만 먼저 npm.cmd install)
+```
+
+화면 우측 하단과 시작 화면에 `Phase 4 · Development Build · <커밋>`이 표시됩니다(`*` = 커밋되지 않은 변경 포함, 개발 서버 시작 시점 기준).
+외형 초안 검수 페이지: 개발 서버 실행 후 http://localhost:5173/art-preview.html
+
+Phase 백업은 Git 태그(`phase1-backup` ~ `phase3-backup`)로 보관합니다. 예전 상태 확인: `git checkout phase3-backup` (돌아오기: `git checkout main`).
 
 ## 실행 방법
 
@@ -29,9 +41,9 @@ PowerShell 실행 정책 때문에 `npm`이 막히면 `npm.cmd run dev`처럼 `n
 | 마우스 커서 | 조준 (이동 방향과 독립) |
 | 좌클릭 / 우클릭 | 왼팔 / 오른팔 사용 (누르고 있으면 연속 공격 · 레이저 조사 · 방패 들기) |
 | Shift | 하체 특수 이동 (보행: 대시 / 캐터필러: 돌진 / 추진: 점프 / 바퀴: 니트로) |
-| E | 바닥 파츠 → 이식 슬롯 선택 / 로봇 잔해 → 배터리·고철 즉시 회수 후 파츠 선택(이식 또는 떼어내기) |
+| E | 바닥 파츠 → 이식 슬롯 선택 / 로봇 잔해 → 배터리·고철 즉시 회수 후 파츠 선택(이식 또는 떼어내기) / 철판 → 들 팔 선택 |
 | 1 ~ 5 | 메뉴 항목 선택 |
-| X | 장착 파츠 제거 메뉴 |
+| X | 비상 분리 메뉴 → 번호 선택 즉시 파츠가 튕겨 나감 (이식 중에도 다른 슬롯 가능) / 들고 있는 철판 버리기 |
 | R | 고철로 내구도 수리 |
 | L | NPC 상태 표시 전환 (근처만 → 전체 → 끄기) |
 | V | 카메라 구도 후보 전환 (개발자용 비교 기능, 선택값은 브라우저에 저장) |
@@ -70,7 +82,8 @@ DEVELOPMENT_LOG.md  개발 단계 및 변경 이력
 - `npc.ts` — NPC 생존 AI (배터리 소모 배율, 사냥·도주·회수·이식 조건, 교체 파츠용 공격 프로필)
 - `level.ts` — 테스트 맵 배치, 세력, 생태계 테스트 구역, 사전 배치 잔해, 보급 지점
 
-UI 문구는 `src/i18n/ko.ts`에서 수정합니다.
+UI 문구는 `src/i18n/ko.ts`, 게임 버전 표시는 `src/version.ts`에서 수정합니다.
+NPC 무리·잔해 수집형 수치는 `src/config/npc.ts`의 `pack`, `scavenger` 항목, 소리 감지 거리는 `balance.ts`의 `noise`입니다.
 
 ## 보안
 
