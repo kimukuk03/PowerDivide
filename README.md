@@ -1,13 +1,13 @@
 # POWER DIVIDE (가제)
 
-OpenGame Game Jam #1 출품용 3D 쿼터뷰 액션 서바이벌 게임 — **Phase 2: Modular Combat & Mobility**
+OpenGame Game Jam #1 출품용 3D 쿼터뷰 액션 서바이벌 게임 — **Phase 3: Robot Ecosystem & Salvage**
 
 폐기장의 약한 로봇이 되어 다른 로봇의 배터리를 흡수하고, 그들의 팔과 하체를 뜯어 자신의 몸에 이식하며 성장합니다.
-강한 파츠일수록 강하지만 배터리를 더 빨리 소모합니다.
+강한 파츠일수록 강하지만 배터리를 더 빨리 소모합니다. 로봇들은 배터리로 살아가며 서로 싸우고, 쓰러진 로봇은 잔해로 남습니다.
 
 - 기술 스택: Three.js · TypeScript · Vite (물리 엔진 미사용 — 단순 원/AABB 충돌)
 - 플랫폼: PC 웹 브라우저 (정적 호스팅 가능)
-- 게임 내 UI: 영어 / 개발 문서: 한국어
+- 게임 내 UI: 한국어 (`src/i18n/` 문자열 표, 영어는 추후 `en.ts` 추가) / 개발 문서: 한국어
 
 ## 실행 방법
 
@@ -29,11 +29,12 @@ PowerShell 실행 정책 때문에 `npm`이 막히면 `npm.cmd run dev`처럼 `n
 | 마우스 커서 | 조준 (이동 방향과 독립) |
 | 좌클릭 / 우클릭 | 왼팔 / 오른팔 사용 (누르고 있으면 연속 공격 · 레이저 조사 · 방패 들기) |
 | Shift | 하체 특수 이동 (보행: 대시 / 캐터필러: 돌진 / 추진: 점프 / 바퀴: 니트로) |
-| E | 바닥의 파츠와 상호작용 → 슬롯 선택 메뉴 |
-| 1 / 2 / 3 | 메뉴에서 슬롯 선택 |
-| V | 카메라 구도 후보 전환 (개발자용 비교 기능, 선택값은 브라우저에 저장) |
+| E | 바닥 파츠 → 이식 슬롯 선택 / 로봇 잔해 → 배터리·고철 즉시 회수 후 파츠 선택(이식 또는 떼어내기) |
+| 1 ~ 5 | 메뉴 항목 선택 |
 | X | 장착 파츠 제거 메뉴 |
-| R | 강철로 내구도 수리 |
+| R | 고철로 내구도 수리 |
+| L | NPC 상태 표시 전환 (근처만 → 전체 → 끄기) |
+| V | 카메라 구도 후보 전환 (개발자용 비교 기능, 선택값은 브라우저에 저장) |
 | ESC | 이식/제거 취소, 메뉴 닫기 |
 | 마우스 휠 | 카메라 확대/축소 |
 | Enter | 시작 / 게임오버 후 재시작 |
@@ -42,14 +43,20 @@ PowerShell 실행 정책 때문에 `npm`이 막히면 `npm.cmd run dev`처럼 `n
 
 ```
 src/
-  config/      모든 수치 데이터 (balance, parts, enemies, level)
+  config/      모든 수치 데이터 (balance, parts, enemies, npc, level)
   core/        입력, 카메라(프리셋), 충돌(지형 종류), 효과음, 유틸
   robot/       모듈형 로봇 리그(rig.ts), 팔/보조 모델(partModels.ts), 하체 모델(legModels.ts)
-  game/        게임 루프, 플레이어, 적, 투사체, 픽업, 이펙트, 맵 생성, 지형(terrain.ts)
-  game/locomotion.ts  하체별 이동 로직 (플레이어·적 공용)
+  game/        게임 루프, 플레이어, NPC(enemy.ts), 투사체, 픽업, 이펙트, 맵 생성, 지형
+  game/combat.ts      공용 전투 대상(Combatant)·세력 규칙
+  game/wreck.ts       로봇 잔해 (자원·파츠 소유권, 붕괴 연출, 정리)
+  game/ecosystem.ts   테스트 맵 보충 (제한적 증원·보급 배터리)
+  game/npc/           NPC 파츠 기반 공격·점수 계산
+  game/locomotion.ts  하체별 이동 로직 (플레이어·NPC 공용)
   game/weapons/       무기 종류별 동작 모듈 (melee, projectile, laser, blaster, shield)
-  ui/          DOM HUD
+  i18n/        UI 문자열 표 (index.ts, ko.ts)
+  ui/          DOM HUD, NPC 상태 라벨(npcLabels.ts)
 GAME_DESIGN.md      전체 게임 기획
+ROADMAP.md          진행 상태와 우선순위
 DEVELOPMENT_LOG.md  개발 단계 및 변경 이력
 ```
 
@@ -57,14 +64,14 @@ DEVELOPMENT_LOG.md  개발 단계 및 변경 이력
 
 밸런스 조정은 코드 로직을 건드리지 않고 `src/config/` 파일만 수정하면 됩니다.
 
-- `balance.ts` — 배터리/내구도/강철/카메라 (이동·대시 수치는 하체 파츠로 이동)
+- `balance.ts` — 배터리/내구도/고철/카메라, 잔해(`wreck`), 생태계 보충(`ecosystem`)
 - `parts.ts` — 팔·보조·하체 파츠별 수치 (공격력, 속도, 사거리, 전력, 유지 전력, 이식/제거 시간, 하체 이동 특성)
+- `enemies.ts` — 적 체력, 공격, 배터리 용량, 파츠 보존 확률
+- `npc.ts` — NPC 생존 AI (배터리 소모 배율, 사냥·도주·회수·이식 조건, 교체 파츠용 공격 프로필)
+- `level.ts` — 테스트 맵 배치, 세력, 생태계 테스트 구역, 사전 배치 잔해, 보급 지점
 
-- `enemies.ts` — 적 체력, 공격, 드롭
-- `level.ts` — 테스트 맵 배치
-
-새 파츠 추가: `parts.ts`에 항목 추가 (+ 새 외형이면 모델 빌더). 새 무기 *동작*이 필요하면 `WeaponKind`에 종류를 추가하고 `src/game/weapons/`에 모듈 하나를 만든 뒤 `weapons/index.ts`에 등록합니다.
+UI 문구는 `src/i18n/ko.ts`에서 수정합니다.
 
 ## 보안
 
-클라이언트 코드에 API 키나 비밀 정보는 없습니다. Meshy API는 이번 Phase에서 사용하지 않습니다.
+클라이언트 코드에 API 키나 비밀 정보는 없습니다. Meshy API는 사용하지 않았습니다.
