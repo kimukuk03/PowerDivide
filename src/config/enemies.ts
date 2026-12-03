@@ -4,7 +4,7 @@
 import type { SlotId } from './parts';
 
 export interface EnemyAttack {
-  kind: 'melee' | 'ranged';
+  kind: 'melee' | 'ranged' | 'laser' | 'blaster';
   /** Which arm performs (and animates) the attack. */
   slot: 'armL' | 'armR';
   damage: number;
@@ -16,6 +16,12 @@ export interface EnemyAttack {
   projectileSpeed?: number;
   burst?: number;
   burstInterval?: number;
+  /** Melee: forward lunge speed (m/s) during the strike, so stepping back isn't a free dodge. */
+  lunge?: number;
+  /** Laser: beam duration (s); `damage` is damage per second. */
+  beamDuration?: number;
+  /** Blaster: explosion radius (m). */
+  blastRadius?: number;
 }
 
 export interface EnemyDef {
@@ -30,6 +36,8 @@ export interface EnemyDef {
   preferredRange?: [number, number];
   /** Enemy gives up and returns home past this distance from its spawn. */
   leashRadius?: number;
+  /** Shield-bearing enemies take reduced damage from the front (except while attacking). */
+  guard?: { arcDeg: number; reduction: number };
   bodyColor: number;
   eyeColor: number;
   parts: Partial<Record<SlotId, string>>;
@@ -95,5 +103,74 @@ export const ENEMIES: Record<string, EnemyDef> = {
       battery: 60, steel: 12,
       parts: [{ slot: 'armR', chance: 1.0 }, { slot: 'extra', chance: 1.0 }, { slot: 'armL', chance: 0.5 }],
     },
+  },
+  rover: {
+    id: 'rover',
+    name: 'Rover',
+    hp: 34,
+    radius: 0.6,
+    scale: 1.0,
+    speed: 6.5,
+    aggroRange: 16,
+    preferredRange: [6, 11],
+    bodyColor: 0x7a6a30,
+    eyeColor: 0xffd040,
+    parts: { armL: 'basic_arm', armR: 'gun_arm', legs: 'legs_wheeled' },
+    attacks: [
+      { kind: 'ranged', slot: 'armR', damage: 5, range: 13, arcDeg: 0, windup: 0.6, cooldown: 1.4, projectileSpeed: 18 },
+    ],
+    drops: { battery: 20, steel: 3, parts: [{ slot: 'legs', chance: 0.7 }, { slot: 'armR', chance: 0.3 }] },
+  },
+  lancer: {
+    id: 'lancer',
+    name: 'Lancer',
+    hp: 50,
+    radius: 0.55,
+    scale: 1.0,
+    speed: 2.8,
+    aggroRange: 15,
+    preferredRange: [7, 11],
+    bodyColor: 0x6a3048,
+    eyeColor: 0xff3a6a,
+    parts: { armL: 'basic_arm', armR: 'laser_arm' },
+    attacks: [
+      { kind: 'laser', slot: 'armR', damage: 9, range: 13, arcDeg: 0, windup: 0.9, cooldown: 3.2, beamDuration: 1.4 },
+    ],
+    drops: { battery: 24, steel: 3, parts: [{ slot: 'armR', chance: 1.0 }] },
+  },
+  hopper: {
+    id: 'hopper',
+    name: 'Hopper',
+    hp: 40,
+    radius: 0.6,
+    scale: 1.0,
+    speed: 3.6,
+    aggroRange: 15,
+    preferredRange: [8, 12],
+    bodyColor: 0x384a6a,
+    eyeColor: 0xb060ff,
+    parts: { armL: 'basic_arm', armR: 'blaster_arm', legs: 'legs_thruster' },
+    attacks: [
+      { kind: 'blaster', slot: 'armR', damage: 14, range: 15, arcDeg: 0, windup: 0.7, cooldown: 2.4, projectileSpeed: 11, blastRadius: 2.2 },
+    ],
+    drops: { battery: 24, steel: 3, parts: [{ slot: 'armR', chance: 1.0 }, { slot: 'legs', chance: 0.7 }] },
+  },
+  juggernaut: {
+    id: 'juggernaut',
+    name: 'Juggernaut',
+    hp: 170,
+    radius: 0.8,
+    scale: 1.25,
+    speed: 2.4,
+    aggroRange: 11,
+    leashRadius: 18,
+    bodyColor: 0x5a4a2a,
+    eyeColor: 0xff8020,
+    parts: { armL: 'shield_arm', armR: 'hammer_arm', legs: 'legs_tracked' },
+    guard: { arcDeg: 120, reduction: 0.6 },
+    attacks: [
+      { kind: 'melee', slot: 'armR', damage: 20, range: 3.0, arcDeg: 140, windup: 0.85, cooldown: 2.2, knockback: 8, lunge: 5 },
+    ],
+    drops: { battery: 45, steel: 10, parts: [{ slot: 'legs', chance: 1.0 }, { slot: 'armL', chance: 1.0 }, { slot: 'armR', chance: 0.4 }] },
   },
 };
