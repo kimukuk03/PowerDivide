@@ -7,3 +7,4 @@ Thumbs.db
 .env.*
 .vite/
 .claude/settings.local.json
+.claude/worktrees/
