@@ -1,6 +1,8 @@
 import * as THREE from 'three';
+import { BALANCE } from '../config/balance';
 import type { SlotId } from '../config/parts';
 import { RobotRig } from '../robot/rig';
+import { clamp, lerp } from '../core/utils';
 import type { Combatant } from './combat';
 import type { Game } from './game';
 
@@ -18,6 +20,7 @@ import type { Game } from './game';
  *
  * VISUALS: the wreck owns the dead robot's rig (collapsed pose, dark core). Removing a part
  * removes that part's model from the wreck; the empty frame always stays.
+ * Wrecks have NO colliders: they never block movement.
  */
 
 export interface WreckPart {
@@ -44,6 +47,68 @@ export interface WreckInit {
   settled?: boolean;
 }
 
+// ------------------------------------------------------------------ look / timing constants
+/** Topple duration (s) until the body hits the ground. */
+const FALL_TIME = 0.55;
+/** Small bounce after impact (s). Collapse is done at FALL_TIME + BOUNCE_TIME. */
+const BOUNCE_TIME = 0.25;
+const FALL_ANGLE = 1.35;
+const BOUNCE_ANGLE = 0.1;
+/** Arm pivot angle of a limp arm (lies along the body). */
+const LIMP_ARM = 0.15;
+/** Occasional sparks stop after this age (s). */
+const AFTER_SPARKS_END = 4;
+/** Darkening factors (colour multiplier). */
+const DARK_INTACT = 0.45;
+const DARK_DESTROYED = 0.2;
+const DARK_GLOW = 0.25;
+const DARK_BASIC = 0.12;
+/** The lowest point of the collapsed body may sink this far (m, before scale) into the ground. */
+const SINK = 0.06;
+const SLOTS: SlotId[] = ['armL', 'armR', 'extra', 'legs'];
+
+// ------------------------------------------------------------------ shared loot marker resources
+type MarkerKind = 'battery' | 'scrap';
+let markerGeo: THREE.RingGeometry | null = null;
+const markerMats = new Map<string, THREE.MeshBasicMaterial>();
+
+function markerMat(kind: MarkerKind, hi: boolean): THREE.MeshBasicMaterial {
+  const key = `${kind}:${hi ? 1 : 0}`;
+  let m = markerMats.get(key);
+  if (!m) {
+    const color = kind === 'battery' ? 0x40e0ff : 0xb4b8c0;
+    const opacity = kind === 'battery' ? (hi ? 0.65 : 0.26) : (hi ? 0.5 : 0.16);
+    m = new THREE.MeshBasicMaterial({
+      color, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+    });
+    markerMats.set(key, m);
+  }
+  return m;
+}
+
+function createMarker(scale: number): THREE.Mesh {
+  if (!markerGeo) markerGeo = new THREE.RingGeometry(0.8, 1, 40);
+  const m = new THREE.Mesh(markerGeo, markerMat('scrap', false));
+  m.rotation.x = -Math.PI / 2;
+  m.scale.setScalar(1.3 * scale);
+  m.castShadow = false;
+  m.receiveShadow = false;
+  m.renderOrder = 1;
+  // Geometry/materials are shared by all wrecks: disposeObject must skip them.
+  m.userData.sharedResources = true;
+  return m;
+}
+
+// ------------------------------------------------------------------ dead look bookkeeping
+interface StdRec { mat: THREE.MeshStandardMaterial; c0: THREE.Color; e0: THREE.Color; f: number }
+interface BasicRec { mat: THREE.MeshBasicMaterial; c0: THREE.Color; op0: number; additive: boolean }
+
+const isAdditiveGlow = (m: THREE.Material) => m.transparent && m.blending === THREE.AdditiveBlending;
+const tmpBox = new THREE.Box3();
+const tmpV = new THREE.Vector3();
+const tmpSphere = new THREE.Sphere();
+
 let nextWreckId = 1;
 
 export class Wreck {
@@ -61,6 +126,27 @@ export class Wreck {
   /** Seconds since death (drives the collapse animation). */
   age = 0;
   disposed = false;
+  /** Set by the game while the player is in interaction range: brightens the loot marker. */
+  highlighted = false;
+  /** Direction (yaw) the body toppled toward. */
+  readonly fallYaw: number;
+  /** True once the collapse animation is over (the rig is static from then on). */
+  settled = false;
+
+  private marker: THREE.Mesh;
+  private markerKey = '';
+  private roll: number;
+  private startBodyY: number;
+  private startArm = { armL: 0, armR: 0 };
+  /** Body lift (rig-local units) of the final pose so the wreck does not sink into the ground. */
+  private finalLift = 0;
+  private stdRecs = new Map<THREE.Material, StdRec>();
+  private basicRecs = new Map<THREE.Material, BasicRec>();
+  private glowMeshes: THREE.Mesh[] = [];
+  private impactDone = false;
+  private sparkTimer = 0;
+  /** Local points (rig space) the after-sparks come from. */
+  private sparkPoints: THREE.Vector3[] = [];
 
   constructor(private game: Game, init: WreckInit) {
     this.rig = init.rig;
@@ -76,6 +162,46 @@ export class Wreck {
     this.lastTouched = this.bornAt;
     if (this.rig.root.parent !== game.world) game.world.add(this.rig.root);
     this.rig.root.position.copy(this.pos);
+    this.rig.root.rotation.set(0, 0, 0);
+
+    this.fallYaw = init.fallYaw ?? Math.random() * Math.PI * 2;
+    this.roll = (Math.random() - 0.5) * 0.5;
+
+    // Body yaws toward the fall direction; legs/upper keep their world heading.
+    const { body, legs, upper } = this.rig;
+    body.rotation.order = 'YXZ';
+    body.rotation.set(0, this.fallYaw, 0);
+    legs.rotation.y -= this.fallYaw;
+    upper.rotation.y -= this.fallYaw;
+    this.startBodyY = body.position.y;
+    this.startArm.armL = this.rig.getArmAngle('armL');
+    this.startArm.armR = this.rig.getArmAngle('armR');
+
+    // Destroyed parts: broken / tilted.
+    for (const slot of SLOTS) {
+      const p = this.parts[slot];
+      if (p && !p.intact) this.breakSlot(slot);
+    }
+
+    this.collectLook();
+    this.computeFinalLift();
+
+    this.marker = createMarker(this.scale);
+    this.marker.position.set(this.pos.x, 0.03, this.pos.z);
+    game.world.add(this.marker);
+    this.updateMarker();
+
+    if (init.settled) {
+      this.age = FALL_TIME + BOUNCE_TIME + AFTER_SPARKS_END;
+      this.impactDone = true;
+      this.applyPose(1, 0);
+      this.applyLook(1);
+      this.settle();
+    } else {
+      // computeFinalLift froze the matrices; the collapse animates every frame until settle().
+      this.rig.root.traverse((o) => { o.matrixAutoUpdate = true; });
+      this.applyPose(0, 0);
+    }
   }
 
   /** Slots whose part is still on the wreck and salvageable. */
@@ -89,6 +215,12 @@ export class Wreck {
   }
 
   get empty() { return !this.hasLoot(); }
+
+  /** True if any part is currently reserved by a living salvager. */
+  hasReservation(): boolean {
+    for (const p of Object.values(this.parts)) if (p?.reservedBy && p.reservedBy.alive) return true;
+    return false;
+  }
 
   /** Removes up to `max` battery. Returns the amount removed. */
   takeBattery(max: number): number {
@@ -160,29 +292,269 @@ export class Wreck {
     this.lastTouched = this.game.stats.time;
   }
 
-  // ------------------------------------------------------------------ visuals (Agent A)
+  // ------------------------------------------------------------------ visuals
   protected onPartRemoved(slot: SlotId) {
-    this.rig.setPart(slot, null);
+    if (this.disposed) return;
+    this.rig.clearSlot(slot);
+    if (this.settled) this.refreshStatic();
+    this.updateMarker();
   }
 
   protected onPartStored(slot: SlotId, partId: string) {
+    if (this.disposed) return;
     this.rig.setPart(slot, partId);
+    // setPart resets the arm to its weapon rest angle: let it hang limp again.
+    if (slot === 'armL' || slot === 'armR') {
+      this.startArm[slot] = LIMP_ARM;
+      this.rig.setArmAngle(slot, LIMP_ARM);
+    }
+    const obj = this.rig.model(slot)?.object;
+    if (obj) this.darkenNow(obj, DARK_INTACT);
+    if (this.settled) this.refreshStatic();
+    this.updateMarker();
+  }
+
+  /** Tilts a destroyed part so it reads as broken. */
+  private breakSlot(slot: SlotId) {
+    const obj = this.rig.model(slot)?.object;
+    if (!obj) return;
+    const k = slot === 'legs' ? 0.35 : 1;
+    obj.rotation.x += (Math.random() - 0.5) * 0.6 * k;
+    obj.rotation.z += (Math.random() < 0.5 ? -1 : 1) * (0.25 + Math.random() * 0.25) * k;
+    obj.position.y -= 0.04 * k;
+  }
+
+  /** Records every material's original look (slot parts first, tagged with their dark factor). */
+  private collectLook() {
+    const visit = (root: THREE.Object3D, f: number) => {
+      root.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const m of mats) {
+          if ((m as THREE.MeshBasicMaterial).isMeshBasicMaterial && isAdditiveGlow(m)) {
+            if (!this.glowMeshes.includes(mesh)) this.glowMeshes.push(mesh);
+          }
+          if (this.stdRecs.has(m) || this.basicRecs.has(m)) continue;
+          if ((m as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
+            const sm = m as THREE.MeshStandardMaterial;
+            const e0 = sm.emissive.clone().multiplyScalar(sm.emissiveIntensity);
+            const glowing = e0.r + e0.g + e0.b > 0.05;
+            this.stdRecs.set(m, { mat: sm, c0: sm.color.clone(), e0, f: glowing ? Math.min(f, DARK_GLOW) : f });
+          } else if ((m as THREE.MeshBasicMaterial).isMeshBasicMaterial) {
+            const bm = m as THREE.MeshBasicMaterial;
+            this.basicRecs.set(m, { mat: bm, c0: bm.color.clone(), op0: bm.opacity, additive: isAdditiveGlow(bm) });
+          }
+        }
+      });
+    };
+    for (const slot of SLOTS) {
+      const obj = this.rig.model(slot)?.object;
+      if (obj) visit(obj, this.parts[slot] && !this.parts[slot]!.intact ? DARK_DESTROYED : DARK_INTACT);
+    }
+    visit(this.rig.root, DARK_INTACT);
+  }
+
+  /** k = 0 alive look .. 1 fully dead look. */
+  private applyLook(k: number) {
+    for (const r of this.stdRecs.values()) {
+      r.mat.color.copy(r.c0).multiplyScalar(lerp(1, r.f, k));
+      r.mat.emissive.copy(r.e0).multiplyScalar(1 - k);
+      r.mat.emissiveIntensity = 1;
+    }
+    for (const r of this.basicRecs.values()) {
+      if (r.additive) r.mat.opacity = r.op0 * (1 - k);
+      else r.mat.color.copy(r.c0).multiplyScalar(lerp(1, DARK_BASIC, k));
+    }
+    if (k >= 1) for (const m of this.glowMeshes) m.visible = false;
+  }
+
+  /** Immediately applies the dead look to a freshly added object (stored part). */
+  private darkenNow(root: THREE.Object3D, f: number) {
+    const done = new Set<THREE.Material>();
+    root.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const m of mats) {
+        if (isAdditiveGlow(m)) mesh.visible = false;
+        if (done.has(m)) continue;
+        done.add(m);
+        if ((m as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
+          const sm = m as THREE.MeshStandardMaterial;
+          const glowing = sm.emissive.r + sm.emissive.g + sm.emissive.b > 0.05 && sm.emissiveIntensity > 0;
+          sm.color.multiplyScalar(glowing ? Math.min(f, DARK_GLOW) : f);
+          sm.emissive.setRGB(0, 0, 0);
+        } else if ((m as THREE.MeshBasicMaterial).isMeshBasicMaterial && !isAdditiveGlow(m)) {
+          (m as THREE.MeshBasicMaterial).color.multiplyScalar(DARK_BASIC);
+        }
+      }
+    });
+  }
+
+  /**
+   * @param fall 0 upright .. 1 lying on the ground
+   * @param bounce 0..1 bounce progress after impact
+   */
+  private applyPose(fall: number, bounce: number) {
+    const { body } = this.rig;
+    const b = bounce > 0 && bounce < 1 ? Math.sin(Math.PI * bounce) : 0;
+    body.rotation.x = FALL_ANGLE * fall - BOUNCE_ANGLE * b;
+    body.rotation.z = this.roll * fall;
+    body.position.y = lerp(this.startBodyY, this.finalLift, fall) + 0.05 * b;
+    const limp = clamp(fall * 1.6, 0, 1);
+    this.rig.setArmAngle('armL', lerp(this.startArm.armL, LIMP_ARM, limp));
+    this.rig.setArmAngle('armR', lerp(this.startArm.armR, LIMP_ARM, limp));
+  }
+
+  /** Recomposes every local matrix of the rig (it is static: matrixAutoUpdate is off). */
+  private freezeMatrices() {
+    this.rig.root.traverse((o) => {
+      o.updateMatrix();
+      o.matrixAutoUpdate = false;
+    });
+  }
+
+  /**
+   * Computes the body lift of the final pose so the lowest visible point rests (almost) on the
+   * ground. Leaves the rig in the final pose with that lift applied.
+   */
+  private computeFinalLift() {
+    this.finalLift = 0;
+    this.applyPose(1, 0);
+    this.rig.body.position.y = 0;
+    this.freezeMatrices();
+    this.rig.root.updateMatrixWorld(true);
+    let minY = Infinity;
+    this.rig.root.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.visible || !mesh.geometry) return;
+      const mat = mesh.material as THREE.Material;
+      if (!Array.isArray(mat) && isAdditiveGlow(mat)) return;
+      if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+      tmpBox.copy(mesh.geometry.boundingBox!).applyMatrix4(mesh.matrixWorld);
+      if (tmpBox.min.y < minY) minY = tmpBox.min.y;
+    });
+    if (isFinite(minY)) {
+      const liftWorld = Math.max(0, -minY - SINK * this.scale);
+      this.finalLift = liftWorld / Math.max(0.01, this.scale);
+    }
+    this.rig.body.position.y = this.finalLift;
+  }
+
+  /** Collapse finished: final pose, no more per-frame transform work. */
+  private settle() {
+    this.settled = true;
+    this.applyPose(1, 0);
+    this.freezeMatrices();
+    this.rig.root.updateMatrixWorld(true);
+    // Points the after-sparks come from: broken parts first, else torso / sockets.
+    this.sparkPoints = [];
+    for (const slot of SLOTS) {
+      const p = this.parts[slot];
+      if (p && !p.intact) this.sparkPoints.push(this.rig.socketWorld(slot, new THREE.Vector3()));
+    }
+    if (!this.sparkPoints.length) {
+      this.sparkPoints.push(this.rig.upper.getWorldPosition(new THREE.Vector3()));
+      this.sparkPoints.push(this.rig.socketWorld('armL', new THREE.Vector3()));
+      this.sparkPoints.push(this.rig.socketWorld('armR', new THREE.Vector3()));
+    }
+    // Look records are no longer needed (stored parts are darkened directly).
+    this.stdRecs.clear();
+    this.basicRecs.clear();
+    this.glowMeshes = [];
+  }
+
+  /** After a part change on a settled wreck: re-rest the body and recompose matrices once. */
+  private refreshStatic() {
+    this.computeFinalLift();
+    this.applyPose(1, 0);
+    this.freezeMatrices();
+  }
+
+  private updateMarker() {
+    let key = '';
+    if (this.battery >= 0.5) key = 'battery';
+    else if (this.hasLoot()) key = 'scrap';
+    if (key) key += this.highlighted ? ':1' : ':0';
+    if (key === this.markerKey) return;
+    this.markerKey = key;
+    this.marker.visible = !!key;
+    if (key) this.marker.material = markerMat(this.battery >= 0.5 ? 'battery' : 'scrap', this.highlighted);
+  }
+
+  /** Approximate world bounding sphere (for visibility checks). */
+  boundingSphere(out: THREE.Sphere): THREE.Sphere {
+    out.center.set(this.pos.x, 0.6 * this.scale, this.pos.z);
+    out.radius = 2.5 * this.scale;
+    return out;
   }
 
   update(dt: number) {
+    if (this.disposed) return;
     this.age += dt;
+    this.updateMarker();
+    if (this.age > FALL_TIME + BOUNCE_TIME + AFTER_SPARKS_END) return;
+
+    if (!this.settled) {
+      const fx = this.game.effects;
+      if (this.age < FALL_TIME) {
+        const s = this.age / FALL_TIME;
+        this.applyPose(s * s, 0);
+      } else {
+        if (!this.impactDone) {
+          this.impactDone = true;
+          // Body hits the ground: metal debris, sparks, dust ring.
+          tmpV.set(0, 0.35 * this.scale, 0).add(this.pos);
+          tmpV.x += Math.sin(this.fallYaw) * 0.9 * this.scale;
+          tmpV.z += Math.cos(this.fallYaw) * 0.9 * this.scale;
+          fx.debris(tmpV, Math.round(3 + 3 * this.scale), 0x3a3c40, 4);
+          fx.sparks(tmpV, 10, 0xffd060, 5);
+          fx.flash(tmpV, 0xffc080, 0.35 * this.scale, 0.08);
+          fx.ringPulse(tmpV, 0x8a8478, 1.8 * this.scale, 0.45);
+        }
+        this.applyPose(1, (this.age - FALL_TIME) / BOUNCE_TIME);
+      }
+      this.applyLook(clamp(this.age / (FALL_TIME + BOUNCE_TIME * 0.5), 0, 1));
+      if (this.age >= FALL_TIME + BOUNCE_TIME) {
+        this.applyLook(1);
+        this.settle();
+        this.sparkTimer = 0.2;
+      }
+      return;
+    }
+
+    // Occasional dying sparks / glints for a few seconds.
+    this.sparkTimer -= dt;
+    if (this.sparkTimer <= 0 && this.sparkPoints.length) {
+      this.sparkTimer = 0.35 + Math.random() * 0.6;
+      const p = this.sparkPoints[(Math.random() * this.sparkPoints.length) | 0];
+      tmpV.copy(p);
+      tmpV.y += 0.1;
+      const fx = this.game.effects;
+      if (Math.random() < 0.7) fx.sparks(tmpV, 2 + ((Math.random() * 3) | 0), 0xffd060, 3);
+      else fx.glint(tmpV, 0xff9040, 0.12 * this.scale, 0.25);
+    }
   }
 
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.marker.removeFromParent();
     this.rig.dispose();
+    this.stdRecs.clear();
+    this.basicRecs.clear();
+    this.glowMeshes = [];
+    this.sparkPoints = [];
   }
 }
 
 /** All wrecks of the current run. */
 export class Wrecks {
   list: Wreck[] = [];
+  private cleanupTimer = 0;
+  private frustum = new THREE.Frustum();
+  private projView = new THREE.Matrix4();
 
   constructor(private game: Game) {}
 
@@ -195,18 +567,20 @@ export class Wrecks {
 
   /**
    * Pre-placed wreck for test scenes: builds its own rig wearing `loadout` and starts collapsed.
-   * Every listed part is intact.
+   * Every listed part is intact unless listed in `destroyed`.
    */
   spawnPrefab(opts: {
     pos: THREE.Vector3; typeId: string; bodyColor: number; eyeColor: number; scale?: number;
     loadout: Partial<Record<SlotId, string>>; battery: number; scrap: number; fallYaw?: number;
+    /** Slots whose part is shown destroyed (scorched, not salvageable). */
+    destroyed?: SlotId[];
   }): Wreck {
     const rig = new RobotRig({ bodyColor: opts.bodyColor, eyeColor: opts.eyeColor, scale: opts.scale ?? 1 });
     const parts: WreckInit['parts'] = {};
     for (const [slot, id] of Object.entries(opts.loadout) as [SlotId, string][]) {
       if (!id) continue;
       rig.setPart(slot, id);
-      parts[slot] = { partId: id, intact: true };
+      parts[slot] = { partId: id, intact: !opts.destroyed?.includes(slot) };
     }
     return this.fromRobot({
       rig, pos: opts.pos, typeId: opts.typeId, bodyColor: opts.bodyColor, scale: opts.scale ?? 1,
@@ -234,12 +608,52 @@ export class Wrecks {
     });
   }
 
+  /** Removes and disposes a wreck. */
+  remove(w: Wreck) {
+    const i = this.list.indexOf(w);
+    if (i >= 0) this.list.splice(i, 1);
+    w.dispose();
+  }
+
   update(dt: number) {
     for (const w of this.list) w.update(dt);
+    this.cleanupTimer -= dt;
+    if (this.cleanupTimer <= 0) {
+      this.cleanupTimer = 1;
+      if (this.list.length > BALANCE.wreck.softCap) this.cleanup();
+    }
+  }
+
+  /**
+   * Soft-cap cleanup: removes the OLDEST wrecks that are empty, untouched for minCleanupAge and
+   * not visible (outside the camera frustum and far from the player). Loot is never removed.
+   */
+  private cleanup() {
+    const g = this.game;
+    const cam = g.camera.camera;
+    cam.updateMatrixWorld();
+    this.projView.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    this.frustum.setFromProjectionMatrix(this.projView);
+    const now = g.stats.time;
+    const player = g.player?.pos;
+    const victims: Wreck[] = [];
+    let excess = this.list.length - BALANCE.wreck.softCap;
+    // list is in creation order: oldest first.
+    for (const w of this.list) {
+      if (excess <= 0) break;
+      if (w.hasLoot() || w.hasReservation()) continue;
+      if (now - w.lastTouched < BALANCE.wreck.minCleanupAge) continue;
+      if (player && Math.hypot(w.pos.x - player.x, w.pos.z - player.z) <= 25) continue;
+      if (this.frustum.intersectsSphere(w.boundingSphere(tmpSphere))) continue;
+      victims.push(w);
+      excess--;
+    }
+    for (const w of victims) this.remove(w);
   }
 
   clear() {
     for (const w of this.list) w.dispose();
     this.list = [];
+    this.cleanupTimer = 0;
   }
 }

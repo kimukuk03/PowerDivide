@@ -170,8 +170,28 @@ export class RobotRig {
     this.collectEmissives();
   }
 
+  /**
+   * Removes a slot's model WITHOUT putting the slot default back (no stub arm / biped legs).
+   * Used by wrecks when a part is salvaged; the torso/frame stays. hipHeight is kept so the
+   * upper body does not move.
+   */
+  clearSlot(slot: SlotId) {
+    const s = this.sockets[slot];
+    if (s.model) {
+      s.mount.remove(s.model.object);
+      disposeObject(s.model.object);
+      s.model = null;
+    }
+    s.partId = null;
+    this.collectEmissives();
+  }
+
   setArmAngle(slot: 'armL' | 'armR', angle: number) {
     this.sockets[slot].pivot.rotation.x = angle;
+  }
+
+  getArmAngle(slot: 'armL' | 'armR'): number {
+    return this.sockets[slot].pivot.rotation.x;
   }
 
   /** World position of the slot's muzzle (or tip if no muzzle). */
