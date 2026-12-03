@@ -1,0 +1,244 @@
+import * as THREE from 'three';
+import { BALANCE } from '../config/balance';
+import { LEVEL } from '../config/level';
+import { CameraRig } from '../core/cameraRig';
+import { Input } from '../core/input';
+import type { AABB } from '../core/collision';
+import { separateCircles } from '../core/collision';
+import { disposeObject } from '../core/utils';
+import { Hud, previewText } from '../ui/hud';
+import { Effects } from './effects';
+import { Enemy } from './enemy';
+import { buildLevel } from './level';
+import { Pickups } from './pickups';
+import { Player } from './player';
+import { Projectiles } from './projectiles';
+
+type State = 'title' | 'playing' | 'gameover';
+
+export class Game {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene = new THREE.Scene();
+  readonly camera: CameraRig;
+  readonly input: Input;
+  readonly hud = new Hud();
+  readonly effects: Effects;
+  readonly projectiles: Projectiles;
+  readonly pickups: Pickups;
+  /** Everything that belongs to one run; disposed on restart. */
+  world = new THREE.Group();
+  obstacles: AABB[] = [];
+  enemies: Enemy[] = [];
+  player!: Player;
+  readonly aimPoint = new THREE.Vector3();
+  stats = { kills: 0, time: 0 };
+
+  private state: State = 'title';
+  private sun: THREE.DirectionalLight;
+  private reticle: THREE.Group;
+  private raycaster = new THREE.Raycaster();
+  private aimPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -BALANCE.aimHeight);
+  private accumulator = 0;
+  private lastTime = 0;
+  private hitstopT = 0;
+  private deadT = 0;
+  private fpsT = 0;
+  private fpsFrames = 0;
+
+  constructor(private container: HTMLElement) {
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+    this.renderer.setSize(container.clientWidth, container.clientHeight);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    container.appendChild(this.renderer.domElement);
+
+    this.scene.background = new THREE.Color(0x15171a);
+    this.scene.fog = new THREE.Fog(0x15171a, 35, 70);
+    this.scene.add(new THREE.HemisphereLight(0xb8c4d0, 0x3a3020, 1.1));
+    this.sun = new THREE.DirectionalLight(0xfff0d8, 2.0);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(1024, 1024);
+    const sc = this.sun.shadow.camera;
+    sc.left = -22; sc.right = 22; sc.top = 22; sc.bottom = -22; sc.near = 1; sc.far = 80;
+    this.sun.shadow.bias = -0.0005;
+    this.scene.add(this.sun, this.sun.target);
+
+    this.camera = new CameraRig(container.clientWidth / container.clientHeight);
+    this.input = new Input(this.renderer.domElement);
+    this.effects = new Effects(this.scene);
+    this.projectiles = new Projectiles(this);
+    this.pickups = new Pickups(this);
+
+    // ground reticle at the aim point
+    this.reticle = new THREE.Group();
+    const rmat = new THREE.MeshBasicMaterial({ color: 0x9ff0ff, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide });
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.28, 0.36, 24), rmat);
+    const dot = new THREE.Mesh(new THREE.CircleGeometry(0.06, 8), rmat);
+    ring.rotation.x = dot.rotation.x = -Math.PI / 2;
+    this.reticle.add(ring, dot);
+    this.scene.add(this.reticle);
+
+    window.addEventListener('resize', () => this.onResize());
+    document.getElementById('restart-btn')!.addEventListener('click', () => this.beginRun());
+    document.getElementById('start-btn')!.addEventListener('click', () => this.beginRun());
+
+    this.setupRun();
+    this.showOverlay('title');
+    this.renderer.setAnimationLoop((t) => this.frame(t));
+  }
+
+  // ------------------------------------------------------------------ run lifecycle
+  private setupRun() {
+    this.world = new THREE.Group();
+    this.scene.add(this.world);
+    this.obstacles = buildLevel(this.world);
+    this.stats = { kills: 0, time: 0 };
+    this.player = new Player(this, LEVEL.playerStart.x, LEVEL.playerStart.z);
+    this.enemies = LEVEL.enemies.map((e) => new Enemy(this, e.type, e.x, e.z));
+    for (const p of LEVEL.parts) this.pickups.addPart(p.id, new THREE.Vector3(p.x, 0, p.z), false);
+    for (const b of LEVEL.batteries) this.pickups.addResource('battery', b.amount, new THREE.Vector3(b.x, 0, b.z), false, true);
+    for (const s of LEVEL.scrap) this.pickups.addResource('steel', s.amount, new THREE.Vector3(s.x, 0, s.z), false, true);
+    this.camera.snapTo(this.player.pos);
+    this.hud.reset();
+    this.deadT = 0;
+    this.hitstopT = 0;
+    this.accumulator = 0;
+  }
+
+  private teardownRun() {
+    for (const e of this.enemies) if (e.alive) e.dispose();
+    this.enemies = [];
+    this.pickups.clear();
+    this.projectiles.clear();
+    this.effects.clear();
+    this.player.dispose();
+    this.scene.remove(this.world);
+    disposeObject(this.world);
+  }
+
+  /** Start from the title, or restart after game over. Fully rebuilds the run state. */
+  beginRun() {
+    if (this.state === 'gameover') {
+      this.teardownRun();
+      this.setupRun();
+    }
+    this.state = 'playing';
+    this.input.clearHeld();
+    this.input.endStep();
+    this.showOverlay(null);
+  }
+
+  hitstop(t: number) {
+    this.hitstopT = Math.max(this.hitstopT, t);
+  }
+
+  // ------------------------------------------------------------------ loop
+  private frame(timeMs: number) {
+    const now = timeMs / 1000;
+    const dt = Math.min(0.1, this.lastTime ? now - this.lastTime : 0);
+    this.lastTime = now;
+
+    this.updateAim();
+    const wheel = this.input.consumeWheel();
+    if (wheel) this.camera.zoom(wheel);
+
+    if (this.state === 'title' || this.state === 'gameover') {
+      if (this.input.wasPressed('Enter') || this.input.wasPressed('Space')) this.beginRun();
+      this.input.endStep();
+    }
+
+    if (this.state === 'playing' || this.state === 'gameover') {
+      if (this.hitstopT > 0) {
+        this.hitstopT -= dt;
+      } else {
+        const step = BALANCE.fixedStep;
+        this.accumulator += dt;
+        let steps = 0;
+        while (this.accumulator >= step && steps < 8) {
+          this.step(step);
+          this.accumulator -= step;
+          steps++;
+        }
+        if (steps === 8) this.accumulator = 0;
+      }
+    }
+
+    this.camera.update(dt, this.player.pos, this.aimPoint);
+    this.sun.position.set(this.player.pos.x + 12, 25, this.player.pos.z + 8);
+    this.sun.target.position.set(this.player.pos.x, 0, this.player.pos.z);
+    this.reticle.position.set(this.aimPoint.x, 0.05, this.aimPoint.z);
+    this.reticle.visible = this.state === 'playing' && this.player.alive;
+
+    const near = this.player.alive ? this.pickups.nearestPart(this.player.pos, BALANCE.player.interactRadius) : null;
+    for (const p of this.pickups.parts) p.highlighted = p === near;
+    this.hud.update(this.player, near ? { name: `Install ${near.def.name}`, detail: previewText(near.partId) } : null);
+
+    this.renderer.render(this.scene, this.camera.camera);
+
+    // debug fps (cheap)
+    this.fpsFrames++;
+    this.fpsT += dt;
+    if (this.fpsT > 0.5) {
+      document.getElementById('fps')!.textContent = `${Math.round(this.fpsFrames / this.fpsT)} fps`;
+      this.fpsT = 0;
+      this.fpsFrames = 0;
+    }
+  }
+
+  private step(dt: number) {
+    const playing = this.state === 'playing';
+    if (playing && this.player.alive) this.stats.time += dt;
+    this.player.update(dt, this.input);
+    for (const e of this.enemies) e.update(dt);
+    // robots shouldn't overlap
+    const live = this.enemies.filter((e) => e.alive);
+    for (let i = 0; i < live.length; i++) {
+      for (let j = i + 1; j < live.length; j++) {
+        separateCircles(live[i].pos, live[i].radius, live[i].def.scale, live[j].pos, live[j].radius, live[j].def.scale);
+      }
+      if (this.player.alive) {
+        // Player is "heavier" so enemies can't shove it through walls; while installing/removing
+        // it is bolted down and cannot be pushed at all.
+        const w = this.player.isLocked ? 1000 : 2;
+        separateCircles(this.player.pos, this.player.radius, w, live[i].pos, live[i].radius, live[i].def.scale);
+      }
+    }
+    this.enemies = this.enemies.filter((e) => e.alive);
+    this.projectiles.update(dt);
+    this.pickups.update(dt);
+    this.effects.update(dt);
+    this.input.endStep();
+
+    if (playing && !this.player.alive) {
+      this.deadT += dt;
+      if (this.deadT > 1.3) {
+        this.state = 'gameover';
+        this.showOverlay('gameover');
+      }
+    }
+  }
+
+  private updateAim() {
+    this.raycaster.setFromCamera(this.input.mouseNdc, this.camera.camera);
+    const hit = this.raycaster.ray.intersectPlane(this.aimPlane, new THREE.Vector3());
+    if (hit) this.aimPoint.copy(hit);
+  }
+
+  private showOverlay(kind: 'title' | 'gameover' | null) {
+    document.getElementById('title')!.classList.toggle('hidden', kind !== 'title');
+    document.getElementById('gameover')!.classList.toggle('hidden', kind !== 'gameover');
+    if (kind === 'gameover') {
+      document.getElementById('go-reason')!.textContent = this.player.deathReason;
+      const t = Math.floor(this.stats.time);
+      document.getElementById('go-stats')!.textContent =
+        `Survived ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')} · Robots scrapped: ${this.stats.kills}`;
+    }
+  }
+
+  private onResize() {
+    const w = this.container.clientWidth, h = this.container.clientHeight;
+    this.renderer.setSize(w, h);
+    this.camera.resize(w / h);
+  }
+}

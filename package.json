@@ -1,0 +1,21 @@
+{
+  "name": "power-divide",
+  "version": "0.1.0",
+  "private": true,
+  "description": "POWER DIVIDE - 3D quarter-view action survival prototype (OpenGame Game Jam #1)",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1"
+  }
+}

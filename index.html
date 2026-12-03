@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>POWER DIVIDE — Prototype</title>
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <div id="app"></div>
+
+  <div id="hud">
+    <div id="vitals" class="panel">
+      <div class="row"><span class="label">BATTERY</span><span id="bat-text" class="val"></span></div>
+      <div class="bar"><div id="bat-fill" class="fill battery"></div></div>
+      <div class="sub">Upkeep <b id="upkeep"></b> · Actual drain <b id="drain"></b></div>
+      <div class="sub">Est. runtime <b id="runtime"></b> <span class="dim">(at current upkeep, idle)</span></div>
+      <div class="row gap"><span class="label">DURABILITY</span><span id="dur-text" class="val"></span></div>
+      <div class="bar"><div id="dur-fill" class="fill durability"></div></div>
+      <div class="row gap"><span class="label">STEEL</span><span id="steel" class="val"></span><span id="repair-hint" class="hint"></span></div>
+    </div>
+    <div id="low-power" class="hidden">⚠ LOW POWER — absorb batteries or remove parts [X]</div>
+
+    <div id="loadout" class="panel">
+      <div id="armL-row" class="slot"><span class="key">LMB</span><div class="slot-body"><div><span class="slot-label">L-ARM</span> <span id="armL-name"></span></div><div id="armL-stats" class="dim small"></div><div class="cd"><div id="armL-cd"></div></div></div></div>
+      <div id="armR-row" class="slot"><span class="key">RMB</span><div class="slot-body"><div><span class="slot-label">R-ARM</span> <span id="armR-name"></span></div><div id="armR-stats" class="dim small"></div><div class="cd"><div id="armR-cd"></div></div></div></div>
+      <div id="extra-row" class="slot"><span class="key">EXT</span><div class="slot-body"><div><span class="slot-label">EXTRA</span> <span id="extra-name"></span></div><div id="extra-stats" class="dim small"></div></div></div>
+    </div>
+
+    <div id="progress" class="hidden">
+      <div id="progress-label"></div>
+      <div class="bar big"><div id="progress-fill" class="fill"></div></div>
+    </div>
+    <div id="prompt" class="hidden"></div>
+    <div id="menu" class="panel hidden"></div>
+    <div id="toasts"></div>
+
+    <div id="controls" class="panel small">
+      <b>CONTROLS</b><br />
+      WASD move · Mouse aim<br />
+      LMB left arm · RMB right arm<br />
+      Shift dash · E install part<br />
+      X remove part · R repair (steel)<br />
+      ESC cancel · Wheel zoom
+    </div>
+    <div id="fps" class="dim small"></div>
+    <div id="vignette"></div>
+  </div>
+
+  <div id="title" class="overlay">
+    <div class="card">
+      <h1>POWER DIVIDE</h1>
+      <p class="tag">Phase 1 prototype — core gameplay test</p>
+      <p>You are a scrap robot in the junkyard. Your battery is always draining.<br />
+        Scrap other robots, absorb their batteries and <b>graft their arms onto your body</b>.<br />
+        Stronger parts hit harder — but drain power faster. Remove parts to survive longer.</p>
+      <div class="controls-grid">
+        <span>WASD</span><span>Move (screen relative)</span>
+        <span>Mouse</span><span>Aim</span>
+        <span>LMB / RMB</span><span>Left / right arm attack</span>
+        <span>Shift</span><span>Dash</span>
+        <span>E</span><span>Install a part on the ground</span>
+        <span>X</span><span>Remove an installed part</span>
+        <span>R</span><span>Repair durability with steel</span>
+        <span>ESC</span><span>Cancel install / close menu</span>
+        <span>Wheel</span><span>Zoom</span>
+      </div>
+      <button id="start-btn">START (Enter)</button>
+    </div>
+  </div>
+
+  <div id="gameover" class="overlay hidden">
+    <div class="card">
+      <h1 id="go-reason">SHUT DOWN</h1>
+      <p id="go-stats"></p>
+      <button id="restart-btn">RESTART (Enter)</button>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
