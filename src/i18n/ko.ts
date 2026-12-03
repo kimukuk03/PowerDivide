@@ -19,7 +19,6 @@ export const KO: Record<string, string> = {
   'toast.detaching': '{part} 떼어내는 중  [ESC] 취소',
   'toast.cancelled': '취소했습니다',
   'toast.installed': '{part} 이식 완료 ({slot})',
-  'toast.removed': '{part} 제거 완료 ({slot})',
   'toast.detached': '{part}을(를) 잔해에서 떼어내 바닥에 두었습니다',
   'toast.nothingToRemove': '제거할 파츠가 없습니다',
   'toast.wreckBattery': '잔해 배터리 회수 +{n}',
@@ -31,11 +30,18 @@ export const KO: Record<string, string> = {
   // Phase 4: emergency ejection / scrap plate
   'toast.ejected': '{part} 비상 분리! ({slot})',
   'toast.droppedHeld': '{part}을(를) 버렸습니다',
-  'toast.grabbed': '{part}을(를) {slot}으로 들었습니다',
-  'progress.grab': '{slot}으로 {part} 줍는 중 · 이동 불가 · [ESC] 취소',
+  'toast.grabbed': '{part}을(를) {slot}로 들었습니다',
+  'progress.grab': '{slot}로 {part} 줍는 중 · 이동 불가 · [ESC] 취소',
   'menu.grab.title': '<b>{part}</b> 줍기 — 들 팔 선택',
-  'menu.grab.opt': '{arm}(으)로 들기 (팔은 그대로 유지, 버튼을 누르면 방어)',
-  'menu.remove.held': '{part} 버리기 (팔은 유지)',
+  'menu.grab.opt': '{arm} 유지 · 이 팔의 버튼이 방어로 바뀜',
+  'menu.grab.desc': '{desc} · 줍는 시간 {time}s (이동 불가)',
+  'menu.grab.replaceNote': '(들고 있던 {part}은(는) 바닥에 떨어짐)',
+  'menu.remove.held': '{part} 버리기 (팔 유지)',
+  'menu.remove.heldNote': '즉시 손에서 놓음 · 팔은 그대로',
+  'menu.remove.partNote': '즉시 분리',
+  'menu.remove.dropsHeld': '(들고 있던 {part}도 함께 떨어짐)',
+  'menu.remove.legsNote': '(하체는 교체만 가능)',
+  'menu.foot.remove': '[1-{n}] 즉시 분리 · [X] 다시 누르면 닫기',
   'death.power': '전력 고갈',
   'death.frame': '기체 파괴',
 
@@ -83,12 +89,14 @@ export const KO: Record<string, string> = {
 
   // ---- static page text (index.html, applied by applyStaticText)
   'page.title': 'POWER DIVIDE — 프로토타입',
-  'title.tag': 'Phase 3 프로토타입 — 고철장 생태계',
+  'title.tag': '프로토타입 — 고철장 생태계 · 약탈꾼 무리',
   'title.intro':
     '당신은 고철장에 버려진 로봇입니다. 배터리는 쉬지 않고 닳아 갑니다.<br />' +
+    '시작 지점 옆의 <b>찌그러진 철판</b>을 [E]로 주워 한 팔로 들면 정면 공격을 막을 수 있습니다.<br />' +
     '로봇들은 서로 싸우고, 쓰러진 자리에 <b>잔해</b>를 남깁니다.<br />' +
     '잔해에서 <b>배터리와 고철</b>을 회수하고, 실제로 달려 있던 <b>팔과 하체를 떼어 몸에 이식</b>하세요.<br />' +
-    '강한 파츠일수록 강하지만 전력을 더 빨리 소모합니다. 오래 버티려면 파츠를 떼어내세요.',
+    '강한 파츠일수록 전력을 빨리 소모합니다. 위급할 땐 [X]로 파츠를 <b>즉시 비상 분리</b>하세요.<br />' +
+    '<b>약탈꾼 무리</b>는 싸움 소리를 듣고 몰려옵니다. 화면 가장자리의 경고 표시를 주시하세요.',
   'title.start': '시작 (Enter)',
   'go.title': '기체 정지',
   'go.restart': '다시 시작 (Enter)',
@@ -112,8 +120,8 @@ export const KO: Record<string, string> = {
   'ctl.arms': '왼팔 / 오른팔 공격',
   'ctl.ability': '하체 능력 (대시 · 돌진 · 추진 점프 · 니트로)',
   'ctl.abilityShort': '하체 능력',
-  'ctl.interact': '파츠 이식 / 잔해 조사 · 회수',
-  'ctl.remove': '파츠 제거',
+  'ctl.interact': '파츠 이식 / 잔해 조사 / 철판 줍기',
+  'ctl.remove': '파츠 비상 분리 (즉시)',
   'ctl.repair': '고철로 수리',
   'ctl.cancel': '취소 · 닫기',
   'ctl.zoom': '확대 / 축소',
@@ -130,20 +138,23 @@ export const KO: Record<string, string> = {
   'hud.runtimeNote': '(현재 유지 전력, 정지 기준)',
   'hud.perSec': '{n}/s',
   'hud.repairHint': '[R] 수리 (고철 -{n})',
-  'hud.lowPower': '⚠ 전력 부족 — 배터리를 흡수하거나 파츠를 제거하세요 [X]',
+  'hud.lowPower': '⚠ 전력 부족 — 배터리를 흡수하거나 파츠를 비상 분리하세요 [X]',
 
   // ---- loadout panel
   'key.lmb': '좌클릭',
   'key.rmb': '우클릭',
   'key.extra': '보조',
   'tag.installing': '[이식 중]',
-  'tag.removing': '[제거 중]',
+  'tag.held': '[들고 있음]',
+  'tag.guarding': '[방어 중]',
   'tag.working': '[작업 중]',
+  'tag.grabbing': '[줍는 중]',
   'tag.raised': '[방패 전개]',
   'tag.ability': '[{name}]',
   'hud.extraEmpty': '(비어 있음)',
   'hud.extraHint': '바닥이나 잔해에서 보조 파츠를 이식하세요',
   'hud.upkeepShort': '유지 {n}/s',
+  'hud.heldName': '{arm} + {item}',
 
   // weapon kinds + one-line summaries
   'wkind.melee': '근접',
@@ -156,6 +167,7 @@ export const KO: Record<string, string> = {
   'wsum.blaster': '{kind} · 피해 {dmg} (반경 {radius}m) · 초당 {rate}회 · 사거리 {range}m · 발당 {e}E',
   'wsum.laser': '{kind} · 초당 피해 {min}→{max} (한 대상 {ramp}초 조사 시 증가) · 사거리 {range}m · 발사 중 {e}E/s',
   'wsum.shield': '{kind} · 정면 피해 -{red}% ({arc}°) · 이동 x{move} · 전개 중 {e}E/s',
+  'wsum.held': '방어 -{red}% 정면 {arc}° · 이동 x{move} · 방어 중 {e}E/s',
 
   // legs traits
   'legs.speed': '최고 {n} m/s',
@@ -180,13 +192,14 @@ export const KO: Record<string, string> = {
   'preview.arm': '{kind} 팔 · 유지 전력 +{up}/s',
   'preview.extra': '{mods} · 유지 전력 +{up}/s',
 
-  // ---- install / remove / detach progress bar
+  // ---- install / grab / detach progress bar (removal is instant since Phase 4: no bar)
   'progress.install': '{part} → {slot} 이식 중 · 이동 불가 · [ESC] 취소',
-  'progress.remove': '{part} 제거 중 ({slot}) · 이동 불가 · [ESC] 취소',
   'progress.detach': '잔해에서 {part} 떼어내는 중 · 이동 불가 · [ESC] 취소',
 
   // ---- interaction prompt
   'prompt.part': '{part} 이식',
+  'prompt.held': '{part} 줍기 — 한 팔로 들고 정면 방어',
+  'prompt.heldStats': '방어 -{red}% 정면 {arc}° · 이동 x{move}',
   'prompt.wreck': '잔해 조사 — {name}',
   'loot.battery': '배터리 {n}',
   'loot.scrap': '고철 {n}',
@@ -209,7 +222,6 @@ export const KO: Record<string, string> = {
   'menu.detachNote': '(설치하지 않고 회수, {time}s)',
   'menu.remove.title': '비상 분리 — 슬롯 선택 (즉시)',
   'menu.remove.desc': '선택 즉시 파츠가 튕겨 나갑니다. 능력과 유지 전력도 즉시 사라집니다. 다시 장착하려면 이식 시간이 필요합니다.',
-  'menu.remove.time': '({time}s)',
   'menu.wreck.title': '<b>{name}</b> 잔해 — 회수할 파츠 선택',
   'menu.wreck.desc': '배터리와 고철은 열 때 자동으로 회수했습니다.',
   'menu.wreck.reserved': '(다른 로봇이 회수 중)',
@@ -229,7 +241,16 @@ export const KO: Record<string, string> = {
   'npc.state.graft': '이식',
   'npc.state.dormant': '절전',
   'npc.state.return': '귀환',
+  'npc.state.stalk': '관찰',
+  'npc.state.regroup': '집결',
   'npc.targetsPlayer': '!',
+  'npc.tag.pack': '무리',
+  'npc.tag.scavenger': '수집',
+  'npc.role.leader': '우두머리',
+  'npc.role.striker': '돌격',
+  'npc.role.flanker': '측면',
+  'npc.approach.pack': '{name} 무리 접근 중',
+  'npc.approach.dist': '{n}m',
 };
 
 /** Part names and descriptions by part id (config/parts.ts). */

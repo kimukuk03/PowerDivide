@@ -5,6 +5,7 @@ import type { Wreck } from '../game/wreck';
 import { formatTime } from '../core/utils';
 import { abilityReady01 } from '../game/locomotion';
 import { abilityName, applyStaticText, enemyName, partDesc, partName, slotLabel, t } from '../i18n';
+import { versionLine } from '../version';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -20,6 +21,12 @@ export class Hud {
 
   constructor() {
     applyStaticText();
+    // Phase 4: build label (single source: src/version.ts). Title card + bottom-right corner.
+    const v = versionLine();
+    for (const id of ['title-version', 'version-tag']) {
+      const el = document.getElementById(id);
+      if (el) el.textContent = v;
+    }
   }
 
   private set(id: string, text: string, html = false) {
@@ -91,19 +98,26 @@ export class Hud {
     this.set('steel', `${p.steel}`);
     this.set('repair-hint', p.steel >= BALANCE.steel.repairCost && p.durability < D.max ? t('hud.repairHint', { n: BALANCE.steel.repairCost }) : '');
 
-    // the slot being worked on (install / remove). Detaching from a wreck keeps every slot free.
+    // the slot being worked on (install / grab). Detaching from a wreck keeps every slot free.
+    // (Phase 4: removal is an instant ejection, so it never shows as a busy slot.)
     const busySlot: SlotId | null = p.action && p.action.kind !== 'detach' ? p.action.slot : null;
-    const busyTag = p.action?.kind === 'grab' ? t('tag.working') : t('tag.installing');
+    const busyTag = p.action?.kind === 'grab' ? t('tag.grabbing') : t('tag.installing');
 
     // loadout: arms (live weapon state), extra, legs
     for (const slot of ['armL', 'armR'] as const) {
-      const w = effectiveWeapon(p.loadout, slot);
+      const w = p.weaponOf(slot);
       const id = p.loadout[slot] ?? 'stub';
+      const heldId = p.held[slot];
       const busy = busySlot === slot;
       const a = p.arms[slot];
       let live = '';
       let bar: number;
-      if (w.kind === 'laser') {
+      if (heldId) {
+        // Phase 4: held item (scrap plate) — the arm stays installed underneath, the button guards.
+        live = `  ${t('tag.held')}${a.active ? `  ${t('tag.guarding')}` : ''}`;
+        bar = busy ? 0 : a.active ? 1 : 0;
+        $(`${slot}-cd`).className = 'shield';
+      } else if (w.kind === 'laser') {
         const mul = typeof a.state.mul === 'number' ? (a.state.mul as number) : 1;
         live = a.active ? `  [x${mul.toFixed(1)}]` : '';
         bar = busy ? 0 : (mul - 1) / Math.max(0.01, (w.laser?.maxMul ?? 2) - 1);
@@ -116,10 +130,16 @@ export class Hud {
         bar = busy ? 0 : 1 - Math.max(0, a.cooldown) / Math.max(0.01, w.cooldown);
         $(`${slot}-cd`).className = '';
       }
-      this.set(`${slot}-name`, partName(id) + (busy ? `  ${busyTag}` : live));
-      this.set(`${slot}-stats`, `${weaponSummary(p.loadout, slot)} · ${upkeepShort(id)}`);
+      const name = heldId ? t('hud.heldName', { arm: partName(id), item: partName(heldId) }) : partName(id);
+      this.set(`${slot}-name`, name + (busy ? `  ${busyTag}` : live));
+      const stats = heldId
+        ? `${heldSummary(heldId)} · ${t('hud.upkeepShort', { n: (PARTS[id].upkeep + PARTS[heldId].upkeep).toFixed(2) })}`
+        : `${weaponSummary(p.loadout, slot)} · ${upkeepShort(id)}`;
+      this.set(`${slot}-stats`, stats);
       $(`${slot}-cd`).style.width = `${clamp01(bar) * 100}%`;
       $(`${slot}-row`).classList.toggle('busy', busy);
+      $(`${slot}-row`).classList.toggle('held', !!heldId && !busy);
+      $(`${slot}-row`).classList.toggle('guarding', !!heldId && !busy && a.active);
     }
     const ex = p.loadout.extra;
     this.set('extra-name', ex ? partName(ex) + (busySlot === 'extra' ? `  ${t('tag.working')}` : '') : t('hud.extraEmpty'));
@@ -135,7 +155,7 @@ export class Hud {
     $('legs-cd').style.width = `${clamp01(abilityReady01(legs, p.loco)) * 100}%`;
     $('legs-row').classList.toggle('busy', busySlot === 'legs');
 
-    // install / remove / detach progress
+    // install / grab / detach progress (ejection is instant: no bar)
     if (p.action) {
       const a = p.action;
       let label: string;
@@ -172,6 +192,11 @@ const upkeepShort = (id: string) => t('hud.upkeepShort', { n: PARTS[id].upkeep.t
 function promptHtml(target: InteractTarget): string {
   if (target.kind === 'part') {
     const id = target.pickup.partId;
+    if (target.pickup.def.held) {
+      const sh = PARTS[id].weapon?.shield;
+      const stats = sh ? t('prompt.heldStats', { red: Math.round(sh.reduction * 100), arc: sh.arcDeg, move: sh.moveMul }) : '';
+      return `<b>[E]</b> ${esc(t('prompt.held', { part: partName(id) }))} <span class="dim">${esc(stats)}</span>`;
+    }
     return `<b>[E]</b> ${esc(t('prompt.part', { part: partName(id) }))} <span class="dim">${esc(previewText(id))}</span>`;
   }
   const w = target.wreck;
@@ -206,6 +231,21 @@ function weaponLine(w: ReturnType<typeof effectiveWeapon>): string {
     default:
       return t('wsum.melee', { kind, dmg: w.damage.toFixed(0), rate, range: w.range, e: w.energy });
   }
+}
+
+/** Phase 4: held item (scrap plate) guard line: "방어 -45% 정면 75° · 이동 x0.85 · ...". */
+function heldSummary(id: string): string {
+  const w = PARTS[id].weapon;
+  const sh = w?.shield;
+  if (!sh) return partDesc(id);
+  return t('wsum.held', { red: Math.round(sh.reduction * 100), arc: sh.arcDeg, move: sh.moveMul, e: w.energyPerSec ?? 0 });
+}
+
+/** Battery upkeep of a loadout plus held items. */
+function totalUpkeep(lo: Loadout, held: Record<'armL' | 'armR', string | null>): number {
+  let u = loadoutUpkeep(lo);
+  for (const id of Object.values(held)) if (id) u += PARTS[id].upkeep;
+  return u;
 }
 
 /** One-line weapon description for HUD / menus (with extra-slot modifiers applied). */
@@ -253,7 +293,11 @@ function armLine(lo: Loadout, slot: 'armL' | 'armR') {
 }
 
 function upkeepLine(p: Player, before: Loadout, after: Loadout) {
-  const u0 = loadoutUpkeep(before), u1 = loadoutUpkeep(after);
+  return upkeepLineN(p, totalUpkeep(before, p.held), totalUpkeep(after, p.held));
+}
+
+/** "유지 전력 a → b/s (±d) · 예상 가동 시간 a → b" for raw upkeep values. */
+function upkeepLineN(p: Player, u0: number, u1: number) {
   const cls = u1 > u0 ? 'worse' : 'better';
   const upk = t('menu.upkeepCmp', { a: u0.toFixed(2), b: `\u0001${u1.toFixed(2)}`, d: fmtDelta(u1 - u0) });
   const run = t('menu.runtimeCmp', { a: formatTime(p.battery / u0), b: `\u0001${formatTime(p.battery / u1)}` });
@@ -316,28 +360,53 @@ function renderMenu(p: Player, menu: Menu): string {
       rows.push(`<div class="opt"><b>[${count}] ${esc(t('menu.detach'))}</b> <span class="dim">${esc(t('menu.detachNote', { time: Math.max(0.6, def.removeTime) }))}</span></div>`);
     }
   } else if (menu.kind === 'grab') {
-    rows.push(`<div class="menu-title">${t('menu.grab.title', { part: esc(partName(menu.partId)) })}</div>`);
-    rows.push(`<div class="menu-desc">${esc(partDesc(menu.partId))}</div>`);
+    const item = menu.partId;
+    rows.push(`<div class="menu-title">${t('menu.grab.title', { part: esc(partName(item)) })}</div>`);
+    rows.push(`<div class="menu-desc">${esc(t('menu.grab.desc', { desc: partDesc(item), time: PARTS[item].installTime }))}</div>`);
     menu.options.forEach((slot, i) => {
-      const cur = p.held[slot] ? partName(p.held[slot]!) : partName(p.loadout[slot] ?? 'stub');
-      rows.push(`<div class="opt"><b>[${i + 1}] ${esc(slotLabel(slot))}</b>: ${esc(t('menu.grab.opt', { arm: cur }))}</div>`);
+      const armId = p.loadout[slot] ?? 'stub';
+      const old = p.held[slot];
+      const replace = old ? ` <span class="dim">${esc(t('menu.grab.replaceNote', { part: partName(old) }))}</span>` : '';
+      const nowLine = old
+        ? `${esc(t('hud.heldName', { arm: partName(armId), item: partName(old) }))}: ${esc(heldSummary(old))}`
+        : armLine(p.loadout, slot);
+      const heldAfter = { ...p.held, [slot]: item };
+      rows.push(`<div class="opt"><b>[${i + 1}] ${esc(slotLabel(slot))}</b>: ${esc(t('menu.grab.opt', { arm: partName(armId) }))}${replace}` +
+        `<div class="cmp dim">${t('menu.now')}: ${nowLine}</div>` +
+        `<div class="cmp">${t('menu.new')}: ${esc(t('hud.heldName', { arm: partName(armId), item: partName(item) }))}: ${esc(heldSummary(item))}</div>` +
+        `${upkeepLineN(p, totalUpkeep(p.loadout, p.held), totalUpkeep(p.loadout, heldAfter))}</div>`);
     });
   } else {
     rows.push(`<div class="menu-title">${t('menu.remove.title')}</div>`);
     rows.push(`<div class="menu-desc">${esc(t('menu.remove.desc'))}</div>`);
+    const u0 = totalUpkeep(p.loadout, p.held);
     menu.options.forEach((opt: RemoveOption, i) => {
       const slot = opt.slot;
       if (opt.kind === 'held') {
-        rows.push(`<div class="opt"><b>[${i + 1}] ${esc(slotLabel(slot))}</b>: ${esc(t('menu.remove.held', { part: partName(p.held[opt.slot] ?? '') }))}</div>`);
+        const id = p.held[opt.slot] ?? '';
+        const heldAfter = { ...p.held, [opt.slot]: null };
+        rows.push(`<div class="opt held"><b>[${i + 1}] ${esc(slotLabel(slot))}</b>: ${esc(t('menu.remove.held', { part: partName(id) }))}` +
+          ` <span class="dim">${esc(t('menu.remove.heldNote'))}</span>${upkeepLineN(p, u0, totalUpkeep(p.loadout, heldAfter))}</div>`);
         return;
       }
       const cur = p.loadout[slot]!;
+      if (slot === 'legs') {
+        rows.push(`<div class="opt taken"><b>[${i + 1}] ${esc(slotLabel(slot))}</b>: ${esc(partName(cur))} <span class="dim">${esc(t('menu.remove.legsNote'))}</span></div>`);
+        return;
+      }
       const after: Loadout = { ...p.loadout, [slot]: null };
+      const isArm = slot === 'armL' || slot === 'armR';
+      const heldHere = isArm ? p.held[slot as 'armL' | 'armR'] : null;
+      const heldAfter = heldHere ? { ...p.held, [slot]: null } : p.held;
       const result = slot === 'extra' ? t('menu.empty') : partName('stub');
-      rows.push(`<div class="opt"><b>[${i + 1}] ${esc(slotLabel(slot))}</b>: ${esc(partName(cur))} → ${esc(result)}${upkeepLine(p, p.loadout, after)}</div>`);
+      const dropsHeld = heldHere ? ` <span class="worse">${esc(t('menu.remove.dropsHeld', { part: partName(heldHere) }))}</span>` : '';
+      rows.push(`<div class="opt"><b>[${i + 1}] ${esc(slotLabel(slot))}</b>: ${esc(partName(cur))} → ${esc(result)}` +
+        ` <span class="eject-tag">${esc(t('menu.remove.partNote'))}</span>${dropsHeld}` +
+        `${upkeepLineN(p, u0, totalUpkeep(after, heldAfter))}</div>`);
     });
   }
-  rows.push(`<div class="menu-foot">${esc(t('menu.foot', { n: count }))}</div>`);
+  const foot = menu.kind === 'remove' ? t('menu.foot.remove', { n: count }) : t('menu.foot', { n: count });
+  rows.push(`<div class="menu-foot">${esc(foot)}</div>`);
   return rows.join('');
 }
 
