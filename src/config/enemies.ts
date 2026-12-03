@@ -41,8 +41,17 @@ export interface EnemyDef {
   bodyColor: number;
   eyeColor: number;
   parts: Partial<Record<SlotId, string>>;
+  /** Hand-tuned attacks, used while the ORIGINAL part is still in that arm (grafted parts: config/npc.ts). */
   attacks: EnemyAttack[];
+  /**
+   * Phase 3 NPC battery: capacity and the random starting fraction range. A wreck keeps the
+   * remaining battery x BALANCE.wreck.batteryRecovery (0.5), so ~avg start x max x 0.5 ~= drops.battery.
+   */
+  battery: { max: number; start: [number, number] };
+  /** Never flees (heavies). */
+  fearless?: boolean;
   drops: {
+    /** Reference only (Phase 1/2 drop value). Wrecks now hold the NPC's real remaining battery. */
     battery: number;
     steel: number;
     parts: { slot: SlotId; chance: number }[];
@@ -61,6 +70,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
     bodyColor: 0x8a5a3a,
     eyeColor: 0xff5030,
     parts: { armL: 'basic_arm', armR: 'basic_arm' },
+    battery: { max: 40, start: [0.65, 0.85] },
     attacks: [
       { kind: 'melee', slot: 'armR', damage: 6, range: 1.7, arcDeg: 90, windup: 0.55, cooldown: 1.3, knockback: 3, lunge: 4 },
     ],
@@ -78,6 +88,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
     bodyColor: 0x4f6b5a,
     eyeColor: 0x40d0ff,
     parts: { armL: 'basic_arm', armR: 'gun_arm' },
+    battery: { max: 48, start: [0.65, 0.85] },
     attacks: [
       { kind: 'ranged', slot: 'armR', damage: 6, range: 15, arcDeg: 0, windup: 0.75, cooldown: 1.8, projectileSpeed: 16 },
     ],
@@ -95,6 +106,8 @@ export const ENEMIES: Record<string, EnemyDef> = {
     bodyColor: 0x5b5f8a,
     eyeColor: 0xff2040,
     parts: { armL: 'gun_arm', armR: 'hammer_arm', extra: 'overclock_coil' },
+    battery: { max: 150, start: [0.7, 0.9] },
+    fearless: true,
     attacks: [
       { kind: 'melee', slot: 'armR', damage: 24, range: 3.3, arcDeg: 150, windup: 0.9, cooldown: 2.0, knockback: 9, lunge: 3 },
       { kind: 'ranged', slot: 'armL', damage: 6, range: 16, arcDeg: 0, windup: 0.6, cooldown: 3.0, projectileSpeed: 18, burst: 3, burstInterval: 0.15 },
@@ -116,6 +129,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
     bodyColor: 0x7a6a30,
     eyeColor: 0xffd040,
     parts: { armL: 'basic_arm', armR: 'gun_arm', legs: 'legs_wheeled' },
+    battery: { max: 54, start: [0.65, 0.85] },
     attacks: [
       { kind: 'ranged', slot: 'armR', damage: 5, range: 13, arcDeg: 0, windup: 0.6, cooldown: 1.4, projectileSpeed: 18 },
     ],
@@ -133,6 +147,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
     bodyColor: 0x6a3048,
     eyeColor: 0xff3a6a,
     parts: { armL: 'basic_arm', armR: 'laser_arm' },
+    battery: { max: 64, start: [0.65, 0.85] },
     attacks: [
       { kind: 'laser', slot: 'armR', damage: 9, range: 13, arcDeg: 0, windup: 0.9, cooldown: 3.2, beamDuration: 1.4 },
     ],
@@ -150,6 +165,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
     bodyColor: 0x384a6a,
     eyeColor: 0xb060ff,
     parts: { armL: 'basic_arm', armR: 'blaster_arm', legs: 'legs_thruster' },
+    battery: { max: 64, start: [0.65, 0.85] },
     attacks: [
       { kind: 'blaster', slot: 'armR', damage: 14, range: 15, arcDeg: 0, windup: 0.7, cooldown: 2.4, projectileSpeed: 11, blastRadius: 2.2 },
     ],
@@ -168,6 +184,8 @@ export const ENEMIES: Record<string, EnemyDef> = {
     eyeColor: 0xff8020,
     parts: { armL: 'shield_arm', armR: 'hammer_arm', legs: 'legs_tracked' },
     guard: { arcDeg: 120, reduction: 0.6 },
+    battery: { max: 115, start: [0.7, 0.9] },
+    fearless: true,
     attacks: [
       { kind: 'melee', slot: 'armR', damage: 20, range: 3.0, arcDeg: 140, windup: 0.85, cooldown: 2.2, knockback: 8, lunge: 5 },
     ],
