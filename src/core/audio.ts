@@ -2,7 +2,9 @@
  * Tiny synthesized SFX (WebAudio, no asset files). The context is created lazily on the first
  * user gesture (browsers block audio before that).
  */
-export type SfxName = 'hit' | 'heavyHit' | 'shot' | 'block' | 'explosion' | 'laser' | 'boost' | 'crush' | 'install' | 'pickup';
+export type SfxName =
+  | 'hit' | 'heavyHit' | 'shot' | 'block' | 'explosion' | 'laser' | 'boost' | 'crush' | 'install' | 'pickup'
+  | 'sizzle' | 'plasmaShot' | 'plasmaBoom' | 'shieldUp';
 
 interface Voice { type: OscillatorType; f0: number; f1: number; dur: number; gain: number; noise?: boolean }
 
@@ -10,9 +12,25 @@ const PRESETS: Record<SfxName, Voice[]> = {
   hit: [{ type: 'square', f0: 220, f1: 90, dur: 0.07, gain: 0.12 }, { type: 'square', f0: 0, f1: 0, dur: 0.05, gain: 0.08, noise: true }],
   heavyHit: [{ type: 'sawtooth', f0: 120, f1: 40, dur: 0.22, gain: 0.2 }, { type: 'square', f0: 0, f1: 0, dur: 0.15, gain: 0.15, noise: true }],
   shot: [{ type: 'square', f0: 900, f1: 300, dur: 0.05, gain: 0.05 }],
-  block: [{ type: 'triangle', f0: 1400, f1: 1100, dur: 0.12, gain: 0.12 }, { type: 'square', f0: 700, f1: 650, dur: 0.08, gain: 0.05 }],
+  // metallic clang: two inharmonic tones + a short noise tick
+  block: [
+    { type: 'triangle', f0: 1400, f1: 1100, dur: 0.16, gain: 0.13 },
+    { type: 'square', f0: 2270, f1: 2050, dur: 0.07, gain: 0.04 },
+    { type: 'square', f0: 0, f1: 0, dur: 0.03, gain: 0.08, noise: true },
+  ],
   explosion: [{ type: 'sawtooth', f0: 90, f1: 30, dur: 0.35, gain: 0.18 }, { type: 'square', f0: 0, f1: 0, dur: 0.3, gain: 0.18, noise: true }],
-  laser: [{ type: 'sawtooth', f0: 520, f1: 560, dur: 0.06, gain: 0.025 }],
+  // continuous beam hum (re-triggered every ~0.08 s while firing; pitch follows the ramp)
+  laser: [{ type: 'sawtooth', f0: 380, f1: 400, dur: 0.1, gain: 0.03 }, { type: 'sine', f0: 760, f1: 800, dur: 0.1, gain: 0.025 }],
+  // beam burning into a target
+  sizzle: [{ type: 'square', f0: 0, f1: 0, dur: 0.09, gain: 0.06, noise: true }, { type: 'sawtooth', f0: 1800, f1: 1200, dur: 0.05, gain: 0.015 }],
+  // blaster: low "thoomp" with a rising wobble, very different from the rivet's click
+  plasmaShot: [{ type: 'sine', f0: 140, f1: 420, dur: 0.16, gain: 0.16 }, { type: 'triangle', f0: 600, f1: 180, dur: 0.12, gain: 0.06 }],
+  plasmaBoom: [
+    { type: 'sine', f0: 180, f1: 40, dur: 0.4, gain: 0.22 },
+    { type: 'square', f0: 0, f1: 0, dur: 0.25, gain: 0.16, noise: true },
+    { type: 'triangle', f0: 900, f1: 200, dur: 0.18, gain: 0.05 },
+  ],
+  shieldUp: [{ type: 'triangle', f0: 300, f1: 620, dur: 0.1, gain: 0.07 }],
   boost: [{ type: 'square', f0: 0, f1: 0, dur: 0.35, gain: 0.12, noise: true }, { type: 'sawtooth', f0: 160, f1: 320, dur: 0.3, gain: 0.06 }],
   crush: [{ type: 'square', f0: 0, f1: 0, dur: 0.2, gain: 0.14, noise: true }, { type: 'square', f0: 140, f1: 60, dur: 0.15, gain: 0.08 }],
   install: [{ type: 'sine', f0: 500, f1: 900, dur: 0.18, gain: 0.08 }],
@@ -37,8 +55,8 @@ export class Audio {
     } catch { this.ctx = null; }
   }
 
-  /** Plays a preset. `minGap` throttles rapid repeats (seconds). */
-  play(name: SfxName, minGap = 0.03, volume = 1) {
+  /** Plays a preset. `minGap` throttles rapid repeats (seconds); `pitch` scales all frequencies. */
+  play(name: SfxName, minGap = 0.03, volume = 1, pitch = 1) {
     const ctx = this.ctx;
     if (!ctx || this.muted) return;
     const now = ctx.currentTime;
@@ -58,8 +76,8 @@ export class Audio {
       } else {
         const o = ctx.createOscillator();
         o.type = v.type;
-        o.frequency.setValueAtTime(Math.max(1, v.f0), now);
-        o.frequency.exponentialRampToValueAtTime(Math.max(1, v.f1), now + v.dur);
+        o.frequency.setValueAtTime(Math.max(1, v.f0 * pitch), now);
+        o.frequency.exponentialRampToValueAtTime(Math.max(1, v.f1 * pitch), now + v.dur);
         o.connect(g);
         o.start(now);
         o.stop(now + v.dur);

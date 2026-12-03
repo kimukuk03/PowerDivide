@@ -19,6 +19,11 @@ export interface PartModel {
   hipHeight?: number;
   /** Per-frame procedural animation. Legs return an optional vertical body bob (m). */
   animate?: (a: LegsAnim) => number | void;
+  /**
+   * Named effect nodes weapon behaviours may animate (MeshBasicMaterial, so the rig's emissive
+   * flash/telegraph logic leaves them alone): laser `lens`, blaster `core`, shield `field`.
+   */
+  fx?: Record<string, THREE.Object3D>;
 }
 
 /** Animation inputs for legs/chassis models (filled by the rig every frame). */
@@ -131,6 +136,156 @@ const BUILDERS: Record<string, Builder> = {
     tip.position.set(0, 0.8, -0.25);
     g.add(tip);
     return { object: g, tip, glow: [glow] };
+  },
+
+  // Focus Laser: slim arm, finned emitter housing with three glowing coil rings and a prism lens.
+  laser_arm(def) {
+    const g = new THREE.Group();
+    const body = stdMat(def.visual.color, { metalness: 0.65, roughness: 0.35 });
+    const dark = stdMat(0x1e2026, { metalness: 0.5 });
+    const coil = stdMat(def.visual.accent, { emissive: def.visual.accent, emissiveIntensity: 1.1 });
+    const lensMat = new THREE.MeshBasicMaterial({ color: 0xff7aa0 });
+    const haloMat = new THREE.MeshBasicMaterial({ color: def.visual.accent, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false });
+    g.add(mesh(new THREE.SphereGeometry(0.16, 10, 8), dark, 0, 0, 0));
+    g.add(mesh(new THREE.CylinderGeometry(0.08, 0.09, 0.4, 10), body, 0, -0.22, 0));
+    // power cell on the side
+    g.add(mesh(new THREE.BoxGeometry(0.1, 0.3, 0.16), coil, 0.13, -0.3, 0));
+    // emitter housing
+    g.add(mesh(new THREE.CylinderGeometry(0.15, 0.12, 0.6, 12), body, 0, -0.7, 0));
+    // cooling fins (flat plates crossing the barrel: reads as a "+" from above)
+    g.add(mesh(new THREE.BoxGeometry(0.46, 0.34, 0.03), dark, 0, -0.68, 0));
+    g.add(mesh(new THREE.BoxGeometry(0.03, 0.34, 0.46), dark, 0, -0.68, 0));
+    for (let i = 0; i < 3; i++) {
+      const r = mesh(new THREE.TorusGeometry(0.155 - i * 0.012, 0.03, 6, 16), coil, 0, -0.88 - i * 0.12, 0);
+      r.rotation.x = Math.PI / 2;
+      g.add(r);
+    }
+    g.add(mesh(new THREE.CylinderGeometry(0.06, 0.1, 0.22, 10), dark, 0, -1.22, 0));
+    // prism lens + additive halo
+    const lens = new THREE.Group();
+    lens.position.set(0, -1.38, 0);
+    const prism = mesh(new THREE.OctahedronGeometry(0.1), lensMat, 0, 0, 0, false);
+    prism.scale.set(1, 1.5, 1);
+    const halo = mesh(new THREE.SphereGeometry(0.16, 10, 8), haloMat, 0, 0, 0, false);
+    halo.name = 'halo';
+    lens.add(prism, halo);
+    g.add(lens);
+    const muzzle = new THREE.Object3D();
+    muzzle.position.set(0, -1.5, 0);
+    g.add(muzzle);
+    return { object: g, muzzle, tip: muzzle, glow: [coil], fx: { lens } };
+  },
+
+  // Plasma Blaster: short forearm into a wide bulbous chamber with a purple core and a flared mouth.
+  blaster_arm(def) {
+    const g = new THREE.Group();
+    const body = stdMat(def.visual.color, { metalness: 0.55, roughness: 0.4 });
+    const dark = stdMat(0x24202a, { metalness: 0.4 });
+    const accent = stdMat(def.visual.accent, { emissive: def.visual.accent, emissiveIntensity: 0.9 });
+    const coreMat = new THREE.MeshBasicMaterial({ color: 0xd8a0ff });
+    const coreGlow = new THREE.MeshBasicMaterial({ color: def.visual.accent, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false });
+    g.add(mesh(new THREE.SphereGeometry(0.18, 10, 8), dark, 0, 0, 0));
+    g.add(mesh(new THREE.CylinderGeometry(0.12, 0.14, 0.3, 10), body, 0, -0.18, 0));
+    // bulbous chamber (wide, squashed sphere)
+    const bulb = mesh(new THREE.SphereGeometry(0.34, 14, 10), body, 0, -0.62, 0);
+    bulb.scale.set(1, 1.15, 1);
+    g.add(bulb);
+    // ring bands around the bulb, slits that show the core
+    for (const y of [-0.48, -0.76]) {
+      const r = mesh(new THREE.TorusGeometry(0.33, 0.04, 6, 18), dark, 0, y, 0);
+      r.rotation.x = Math.PI / 2;
+      g.add(r);
+    }
+    const core = new THREE.Group();
+    core.position.set(0, -0.62, 0);
+    core.add(mesh(new THREE.SphereGeometry(0.2, 12, 8), coreMat, 0, 0, 0, false));
+    core.add(mesh(new THREE.SphereGeometry(0.37, 12, 8), coreGlow, 0, 0, 0, false));
+    g.add(core);
+    // four side vents glowing purple
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+      const v = mesh(new THREE.BoxGeometry(0.08, 0.22, 0.08), accent, Math.cos(a) * 0.33, -0.62, Math.sin(a) * 0.33);
+      g.add(v);
+    }
+    // wide flared mouth
+    g.add(mesh(new THREE.CylinderGeometry(0.2, 0.3, 0.26, 14), dark, 0, -0.98, 0));
+    const lip = mesh(new THREE.TorusGeometry(0.29, 0.05, 6, 18), accent, 0, -1.11, 0);
+    lip.rotation.x = Math.PI / 2;
+    g.add(lip);
+    const muzzle = new THREE.Object3D();
+    muzzle.position.set(0, -1.2, 0);
+    g.add(muzzle);
+    return { object: g, muzzle, tip: muzzle, glow: [accent], fx: { core } };
+  },
+
+  // Bulwark Shield: a short arm carrying a big flat plate. At rest the plate hangs vertically
+  // against the outer side; as the arm swings up to GUARD_RAISED_ANGLE the plate turns and slides
+  // inward until it squarely covers the robot's front. The plate pose is derived from the pivot
+  // angle inside updateMatrixWorld, so it works for any wielder (player or enemy) with no lag.
+  shield_arm(def) {
+    const g = new THREE.Group();
+    const body = stdMat(def.visual.color, { metalness: 0.6, roughness: 0.45 });
+    const dark = stdMat(0x2a2e34, { metalness: 0.5 });
+    const edge = stdMat(def.visual.accent, { emissive: def.visual.accent, emissiveIntensity: 0.7 });
+    g.add(mesh(new THREE.SphereGeometry(0.17, 10, 8), dark, 0, 0, 0));
+    g.add(mesh(new THREE.BoxGeometry(0.2, 0.55, 0.2), body, 0, -0.3, 0));
+    g.add(mesh(new THREE.BoxGeometry(0.26, 0.14, 0.26), dark, 0, -0.6, 0));
+
+    // plate frame: normal +Z, width X, height Y (built facing world-forward)
+    const W = 1.15, H = 1.2;
+    const plateHolder = new THREE.Group();
+    const plate = new THREE.Group();
+    plate.add(mesh(new THREE.BoxGeometry(W, H, 0.08), body, 0, 0, 0));
+    plate.add(mesh(new THREE.BoxGeometry(W * 0.7, H * 0.7, 0.05), dark, 0, 0, 0.05));
+    // glowing rim (top / bottom / sides) and a vertical spine
+    plate.add(mesh(new THREE.BoxGeometry(W + 0.04, 0.06, 0.1), edge, 0, H / 2, 0));
+    plate.add(mesh(new THREE.BoxGeometry(W + 0.04, 0.06, 0.1), edge, 0, -H / 2, 0));
+    plate.add(mesh(new THREE.BoxGeometry(0.06, H, 0.1), edge, W / 2, 0, 0));
+    plate.add(mesh(new THREE.BoxGeometry(0.06, H, 0.1), edge, -W / 2, 0, 0));
+    plate.add(mesh(new THREE.BoxGeometry(0.1, H * 0.8, 0.1), edge, 0, 0, 0.07));
+    // energy field in front of the plate, shown while raised
+    const fieldMat = new THREE.MeshBasicMaterial({ color: def.visual.accent, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    const field = mesh(new THREE.PlaneGeometry(W + 0.3, H + 0.25), fieldMat, 0, 0, 0.16, false);
+    field.visible = false;
+    plate.add(field);
+    // handle back to the arm
+    plate.add(mesh(new THREE.BoxGeometry(0.16, 0.3, 0.2), dark, 0, 0, -0.12));
+    plateHolder.add(plate);
+    g.add(plateHolder);
+
+    // side: +1 on the robot's left (armL, socket x > 0), -1 on the right
+    let side = 1;
+    g.addEventListener('added', () => {
+      const socket = g.parent?.parent?.parent;
+      if (socket && Math.abs(socket.position.x) > 1e-3) side = Math.sign(socket.position.x);
+    });
+    const REST = -0.55, RAISED = -1.35;
+    const qRest = new THREE.Quaternion(), qRaised = new THREE.Quaternion(), qTmp = new THREE.Quaternion();
+    const eul = new THREE.Euler();
+    const pRest = new THREE.Vector3(), pRaised = new THREE.Vector3();
+    const holderUpdate = plateHolder.updateMatrixWorld.bind(plateHolder);
+    plateHolder.updateMatrixWorld = (force?: boolean) => {
+      const pivotAngle = g.parent?.parent?.rotation.x ?? REST;
+      const k = THREE.MathUtils.clamp((REST - pivotAngle) / (REST - RAISED), 0, 1);
+      const s = k * k * (3 - 2 * k);
+      // raised: world orientation = identity  -> local = Rx(-RAISED)
+      qRaised.setFromEuler(eul.set(-RAISED, 0, 0));
+      // rest: plate hanging at the side, normal pointing outward (world = Rz*Ry(side*90deg)) -> local = Rx(-REST)*Rz*Ry
+      // (top leaning outward ~30deg so the plate still reads from the high camera)
+      qRest.setFromEuler(eul.set(-REST, 0, -side * 0.5)).multiply(qTmp.setFromEuler(eul.set(0, side * Math.PI / 2, 0)));
+      plateHolder.quaternion.slerpQuaternions(qRest, qRaised, s);
+      // rest: hanging at the side slightly outboard; raised: slid inward to centre on the torso
+      pRest.set(side * 0.2, -0.72, 0.05);
+      pRaised.set(-side * 0.52, -0.8, 0.12);
+      plateHolder.position.lerpVectors(pRest, pRaised, s);
+      field.visible = k > 0.9;
+      holderUpdate(force);
+    };
+
+    const tip = new THREE.Object3D();
+    tip.position.set(0, -0.8, 0.2);
+    g.add(tip);
+    return { object: g, tip, glow: [edge], fx: { field, plate } };
   },
 };
 

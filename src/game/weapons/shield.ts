@@ -1,29 +1,89 @@
-import type * as THREE from 'three';
-import { armAngle } from '../../robot/rig';
+import * as THREE from 'three';
+import { GUARD_RAISED_ANGLE, REST_ANGLE } from '../../robot/rig';
+import { angleDiff, easeOut, yawOf } from '../../core/utils';
 import type { Game } from '../game';
-import type { ArmRuntime, ArmSlot, Loadout, WeaponBehavior, WeaponCtx, WeaponOwner } from './types';
+import { effectiveWeapon, type ArmRuntime, type ArmSlot, type Loadout, type WeaponBehavior, type WeaponCtx, type WeaponOwner } from './types';
 
-/** TODO(Agent B): implement. Stub keeps the arm idle. */
+/** Seconds for a full raise / lower. */
+const RAISE_TIME = 0.12;
+/** Never block 100%, whatever the config says. */
+const MAX_REDUCTION = 0.95;
+const SLOTS: ArmSlot[] = ['armL', 'armR'];
+
+/**
+ * Bulwark Shield: hold its arm's button to raise a frontal shield.
+ * arm.active = raised (button held); arm.state.raise = 0..1 visual raise progress.
+ */
 export const shield: WeaponBehavior = {
   update(ctx: WeaponCtx) {
+    const { arm, w, dt } = ctx;
+    const wasActive = arm.active;
+    arm.active = ctx.trigger;
+    if (arm.active) {
+      ctx.owner.spend((w.energyPerSec ?? 0) * dt);
+      if (!wasActive) ctx.game.audio.play('shieldUp', 0.08);
+    }
+    let raise = (arm.state.raise as number | undefined) ?? 0;
+    raise = THREE.MathUtils.clamp(raise + (arm.active ? 1 : -1) * dt / RAISE_TIME, 0, 1);
+    arm.state.raise = raise;
+    return THREE.MathUtils.lerp(REST_ANGLE.guard, GUARD_RAISED_ANGLE, easeOut(raise));
+  },
+  stop(ctx) {
     ctx.arm.active = false;
-    return armAngle(ctx.w.style, null, 9);
+    ctx.arm.state.raise = 0;
   },
 };
 
 /**
  * Called by Player.takeDamage BEFORE damage is applied.
  * @param hitDir direction the hit travels (attacker -> player), horizontal unit vector
- * @returns the damage that gets through (play block feedback here if reduced)
- * Rules: only raised shields count; only the attacker in the frontal arc is blocked;
- * multiple shields do NOT stack (use the best single reduction).
+ * @returns the damage that gets through (plays block feedback here if reduced)
+ * Rules: only raised shields count; only an attacker inside the frontal arc (centred on
+ * owner.aimYaw) is blocked; multiple shields do NOT stack (best single reduction, < 100%).
  */
-export function applyShield(_game: Game, _owner: WeaponOwner, _loadout: Loadout, _arms: Record<ArmSlot, ArmRuntime>, _hitDir: THREE.Vector3, amount: number): number {
-  return amount;
+export function applyShield(game: Game, owner: WeaponOwner, loadout: Loadout, arms: Record<ArmSlot, ArmRuntime>, hitDir: THREE.Vector3, amount: number): number {
+  if (amount <= 0) return amount;
+  const hx = hitDir.x, hz = hitDir.z;
+  if (hx * hx + hz * hz < 1e-8) return amount; // no direction (e.g. blast centred on us)
+  const attackerYaw = yawOf(-hx, -hz);
+  let best = 0;
+  let bestSlot: ArmSlot | null = null;
+  for (const slot of SLOTS) {
+    if (!arms[slot].active) continue;
+    const w = effectiveWeapon(loadout, slot);
+    if (w.kind !== 'shield' || !w.shield) continue;
+    const half = THREE.MathUtils.degToRad(w.shield.arcDeg) / 2;
+    if (Math.abs(angleDiff(owner.aimYaw, attackerYaw)) > half) continue;
+    const red = THREE.MathUtils.clamp(w.shield.reduction, 0, MAX_REDUCTION);
+    if (red > best) { best = red; bestSlot = slot; }
+  }
+  if (!bestSlot || best <= 0) return amount;
+
+  // --- block feedback at the plate, facing the attacker ---
+  const p = new THREE.Vector3();
+  const plate = owner.rig.model(bestSlot)?.fx?.plate;
+  if (plate) plate.getWorldPosition(p);
+  else p.set(owner.pos.x + Math.sin(owner.aimYaw) * 0.8, 1.5, owner.pos.z + Math.cos(owner.aimYaw) * 0.8);
+  // nudge toward the attacker so sparks appear on the outer face
+  p.x -= hx * 0.15;
+  p.z -= hz * 0.15;
+  const big = amount >= 15;
+  game.effects.sparks(p, big ? 16 : 9, 0x80ffe0, big ? 8 : 6);
+  game.effects.sparks(p, 4, 0xffffff, 5);
+  game.effects.flash(p, 0xb0fff0, big ? 0.55 : 0.35, 0.07);
+  game.effects.glowBurst(p, 0x50ffd0, 0.3, big ? 1.0 : 0.7, 0.14);
+  game.audio.play('block', 0.05, big ? 1.2 : 0.9, big ? 0.85 : 1);
+  game.camera.addShake(big ? 0.06 : 0.03);
+  return amount * (1 - best);
 }
 
 /** Movement multiplier from raised shields (min of raised shields' moveMul, 1 if none). */
 export function shieldMoveMul(loadout: Loadout, arms: Record<ArmSlot, ArmRuntime>): number {
-  void loadout; void arms;
-  return 1;
+  let mul = 1;
+  for (const slot of SLOTS) {
+    if (!arms[slot].active) continue;
+    const w = effectiveWeapon(loadout, slot);
+    if (w.kind === 'shield' && w.shield) mul = Math.min(mul, w.shield.moveMul);
+  }
+  return mul;
 }
