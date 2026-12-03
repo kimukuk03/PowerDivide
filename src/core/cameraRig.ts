@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { BALANCE } from '../config/balance';
 import { clamp, damp } from './utils';
+import { t } from '../i18n';
 
 /**
  * Fixed-direction quarter-view camera. It never rotates around the player; it only follows,
@@ -11,7 +12,8 @@ import { clamp, damp } from './utils';
  * Phase 1 framing until the developer picks one.
  */
 export interface CameraPreset {
-  name: string;
+  /** Translated display name. */
+  readonly name: string;
   type: 'persp' | 'ortho';
   /** Downward angle in degrees. */
   pitchDeg: number;
@@ -21,12 +23,18 @@ export interface CameraPreset {
   distance: number;
 }
 
+/** Display names come from the i18n table (`camera.<key>`), resolved when read. */
+const preset = (key: string, p: Omit<CameraPreset, 'name'>): CameraPreset => ({
+  ...p,
+  get name() { return t(`camera.${key}`); },
+});
+
 export const CAMERA_PRESETS: CameraPreset[] = [
-  { name: 'Perspective 52° (Phase 1)', type: 'persp', pitchDeg: 52, fov: 40, distance: 20 },
-  { name: 'Perspective 60°', type: 'persp', pitchDeg: 60, fov: 36, distance: 22 },
-  { name: 'Perspective 65°', type: 'persp', pitchDeg: 65, fov: 34, distance: 23 },
-  { name: 'Perspective 70°', type: 'persp', pitchDeg: 70, fov: 32, distance: 24 },
-  { name: 'Orthographic 60°', type: 'ortho', pitchDeg: 60, fov: 0, distance: 22 },
+  preset('persp52', { type: 'persp', pitchDeg: 52, fov: 40, distance: 20 }),
+  preset('persp60', { type: 'persp', pitchDeg: 60, fov: 36, distance: 22 }),
+  preset('persp65', { type: 'persp', pitchDeg: 65, fov: 34, distance: 23 }),
+  preset('persp70', { type: 'persp', pitchDeg: 70, fov: 32, distance: 24 }),
+  preset('ortho60', { type: 'ortho', pitchDeg: 60, fov: 0, distance: 22 }),
 ];
 
 const ORTHO_SCALE = 0.72;
