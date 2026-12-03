@@ -245,7 +245,7 @@ export const LEVEL = {
     { type: 'raider', x: -17, z: 8.5, faction: 'packB', archetype: 'packHunter', pack: 'B' },
     { type: 'raider', x: -21, z: 9, faction: 'packB', archetype: 'packHunter', pack: 'B' },
     // Phase 4: a lone scavenger near the start, waiting for the player's first fights
-    { type: 'scavenger', x: 13, z: 33, faction: 'scavS', archetype: 'scavenger' },
+    { type: 'scavenger', x: -5, z: 35, faction: 'scavS', archetype: 'scavenger' },
     // Combat zone: two rival gangs share the maze
     { type: 'scrapper', x: 23, z: -29.5, faction: 'czA' },
     { type: 'scrapper', x: 29, z: -36, faction: 'czA' },

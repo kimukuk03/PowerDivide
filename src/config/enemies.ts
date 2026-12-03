@@ -88,7 +88,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
     bodyColor: 0x9a7a3a,
     eyeColor: 0xffc020,
     parts: { armL: 'basic_arm', armR: 'basic_arm' },
-    battery: { max: 40, start: [0.6, 0.8] },
+    battery: { max: 48, start: [0.65, 0.85] },
     attacks: [
       { kind: 'melee', slot: 'armR', damage: 5, range: 1.7, arcDeg: 90, windup: 0.5, cooldown: 1.25, knockback: 2.5, lunge: 4.5 },
     ],
