@@ -8,6 +8,15 @@
 // - Part / enemy / slot names go through partName(), partDesc(), enemyName(), slotLabel()
 //   (falls back to the English names in config/ when a translation is missing).
 // - Source code identifiers, part ids and config keys stay English.
+// - Static page text in index.html uses data-i18n / data-i18n-html attributes (applyStaticText).
+//
+// How to add English later:
+//   1. Create src/i18n/en.ts exporting EN / EN_PARTS / EN_ENEMIES with the same keys as ko.ts
+//      (EN_PARTS / EN_ENEMIES may stay empty: names fall back to config/ English names).
+//   2. Extend `Lang` with 'en' and add `en: { strings: EN, parts: EN_PARTS, enemies: EN_ENEMIES }`
+//      to PACKS.
+//   3. setLang('en') then applyStaticText(); the HUD re-reads strings every frame (Hud.reset()
+//      clears its cache so cached panels re-render).
 
 import { PARTS, type SlotId } from '../config/parts';
 import { ENEMIES } from '../config/enemies';
@@ -66,4 +75,27 @@ export function enemyName(typeId: string): string {
 
 export function slotLabel(slot: SlotId): string {
   return t(`slot.${slot}`);
+}
+
+/** Legs ability display name ('dash' | 'ram' | 'boost' | 'nitro'). */
+export function abilityName(kind: string): string {
+  return t(`ability.${kind}`);
+}
+
+/**
+ * Fills static page text from the table: `data-i18n="key"` sets textContent,
+ * `data-i18n-html="key"` sets innerHTML (trusted table strings only). Also sets <html lang> and
+ * the document title. Idempotent: call once at startup (Hud's constructor does) and again after
+ * setLang().
+ */
+export function applyStaticText(root: ParentNode = document) {
+  if (typeof document === 'undefined') return;
+  document.documentElement.lang = lang;
+  document.title = t('page.title');
+  root.querySelectorAll<HTMLElement>('[data-i18n]').forEach((el) => {
+    el.textContent = t(el.dataset.i18n!);
+  });
+  root.querySelectorAll<HTMLElement>('[data-i18n-html]').forEach((el) => {
+    el.innerHTML = t(el.dataset.i18nHtml!);
+  });
 }

@@ -1,32 +1,35 @@
 <!doctype html>
-<html lang="en">
+<html lang="ko">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" href="data:," />
-  <title>POWER DIVIDE — Prototype</title>
+  <title>POWER DIVIDE</title>
   <link rel="stylesheet" href="/src/style.css" />
 </head>
 <body>
   <div id="app"></div>
 
+  <!-- All visible text comes from src/i18n (data-i18n = textContent, data-i18n-html = innerHTML). -->
   <div id="hud">
+    <div id="npc-labels"></div>
+
     <div id="vitals" class="panel">
-      <div class="row"><span class="label">BATTERY</span><span id="bat-text" class="val"></span></div>
+      <div class="row"><span class="label" data-i18n="hud.battery"></span><span id="bat-text" class="val"></span></div>
       <div class="bar"><div id="bat-fill" class="fill battery"></div></div>
-      <div class="sub">Upkeep <b id="upkeep"></b> · Actual drain <b id="drain"></b></div>
-      <div class="sub">Est. runtime <b id="runtime"></b> <span class="dim">(at current upkeep, idle)</span></div>
-      <div class="row gap"><span class="label">DURABILITY</span><span id="dur-text" class="val"></span></div>
+      <div class="sub"><span data-i18n="hud.upkeep"></span> <b id="upkeep"></b> · <span data-i18n="hud.drain"></span> <b id="drain"></b></div>
+      <div class="sub"><span data-i18n="hud.runtime"></span> <b id="runtime"></b> <span class="dim" data-i18n="hud.runtimeNote"></span></div>
+      <div class="row gap"><span class="label" data-i18n="hud.durability"></span><span id="dur-text" class="val"></span></div>
       <div class="bar"><div id="dur-fill" class="fill durability"></div></div>
-      <div class="row gap"><span class="label">STEEL</span><span id="steel" class="val"></span><span id="repair-hint" class="hint"></span></div>
+      <div class="row gap"><span class="label" data-i18n="hud.scrap"></span><span id="steel" class="val"></span><span id="repair-hint" class="hint"></span></div>
     </div>
-    <div id="low-power" class="hidden">⚠ LOW POWER — absorb batteries or remove parts [X]</div>
+    <div id="low-power" class="hidden" data-i18n="hud.lowPower"></div>
 
     <div id="loadout" class="panel">
-      <div id="armL-row" class="slot"><span class="key">LMB</span><div class="slot-body"><div><span class="slot-label">L-ARM</span> <span id="armL-name"></span></div><div id="armL-stats" class="dim small"></div><div class="cd"><div id="armL-cd"></div></div></div></div>
-      <div id="armR-row" class="slot"><span class="key">RMB</span><div class="slot-body"><div><span class="slot-label">R-ARM</span> <span id="armR-name"></span></div><div id="armR-stats" class="dim small"></div><div class="cd"><div id="armR-cd"></div></div></div></div>
-      <div id="legs-row" class="slot"><span class="key">SHIFT</span><div class="slot-body"><div><span class="slot-label">LEGS</span> <span id="legs-name"></span></div><div id="legs-stats" class="dim small"></div><div class="cd"><div id="legs-cd"></div></div></div></div>
-      <div id="extra-row" class="slot"><span class="key">EXT</span><div class="slot-body"><div><span class="slot-label">EXTRA</span> <span id="extra-name"></span></div><div id="extra-stats" class="dim small"></div></div></div>
+      <div id="armL-row" class="slot"><span class="key" data-i18n="key.lmb"></span><div class="slot-body"><div><span class="slot-label" data-i18n="slot.armL"></span> <span id="armL-name"></span></div><div id="armL-stats" class="dim small"></div><div class="cd"><div id="armL-cd"></div></div></div></div>
+      <div id="armR-row" class="slot"><span class="key" data-i18n="key.rmb"></span><div class="slot-body"><div><span class="slot-label" data-i18n="slot.armR"></span> <span id="armR-name"></span></div><div id="armR-stats" class="dim small"></div><div class="cd"><div id="armR-cd"></div></div></div></div>
+      <div id="legs-row" class="slot"><span class="key" data-i18n="key.shift"></span><div class="slot-body"><div><span class="slot-label" data-i18n="slot.legs"></span> <span id="legs-name"></span></div><div id="legs-stats" class="dim small"></div><div class="cd"><div id="legs-cd"></div></div></div></div>
+      <div id="extra-row" class="slot"><span class="key" data-i18n="key.extra"></span><div class="slot-body"><div><span class="slot-label" data-i18n="slot.extra"></span> <span id="extra-name"></span></div><div id="extra-stats" class="dim small"></div></div></div>
     </div>
 
     <div id="progress" class="hidden">
@@ -38,13 +41,20 @@
     <div id="toasts"></div>
 
     <div id="controls" class="panel small">
-      <b>CONTROLS</b><br />
-      WASD move · Mouse aim<br />
-      LMB left arm · RMB right arm<br />
-      Shift legs ability · E install part<br />
-      X remove part · R repair (steel)<br />
-      ESC cancel · Wheel zoom<br />
-      <span class="dim">V camera view (dev)</span>
+      <div class="ctl-title" data-i18n="ctl.title"></div>
+      <div class="ctl-grid">
+        <span data-i18n="key.wasd"></span><span data-i18n="ctl.moveShort"></span>
+        <span data-i18n="key.mouse"></span><span data-i18n="ctl.aim"></span>
+        <span data-i18n="key.lmbRmb"></span><span data-i18n="ctl.arms"></span>
+        <span data-i18n="key.shift"></span><span data-i18n="ctl.abilityShort"></span>
+        <span data-i18n="key.e"></span><span data-i18n="ctl.interact"></span>
+        <span data-i18n="key.x"></span><span data-i18n="ctl.remove"></span>
+        <span data-i18n="key.r"></span><span data-i18n="ctl.repair"></span>
+        <span data-i18n="key.esc"></span><span data-i18n="ctl.cancel"></span>
+        <span data-i18n="key.wheel"></span><span data-i18n="ctl.zoom"></span>
+        <span data-i18n="key.l"></span><span data-i18n="ctl.labels"></span>
+        <span class="dim" data-i18n="key.v"></span><span class="dim" data-i18n="ctl.camera"></span>
+      </div>
     </div>
     <div id="fps" class="dim small"></div>
     <div id="vignette"></div>
@@ -53,31 +63,30 @@
   <div id="title" class="overlay">
     <div class="card">
       <h1>POWER DIVIDE</h1>
-      <p class="tag">Phase 1 prototype — core gameplay test</p>
-      <p>You are a scrap robot in the junkyard. Your battery is always draining.<br />
-        Scrap other robots, absorb their batteries and <b>graft their arms and legs onto your body</b>.<br />
-        Stronger parts hit harder — but drain power faster. Remove parts to survive longer.</p>
+      <p class="tag" data-i18n="title.tag"></p>
+      <p class="intro" data-i18n-html="title.intro"></p>
       <div class="controls-grid">
-        <span>WASD</span><span>Move (screen relative)</span>
-        <span>Mouse</span><span>Aim</span>
-        <span>LMB / RMB</span><span>Left / right arm attack</span>
-        <span>Shift</span><span>Legs ability (dash / ram / boost jump / nitro)</span>
-        <span>E</span><span>Install a part on the ground</span>
-        <span>X</span><span>Remove an installed part</span>
-        <span>R</span><span>Repair durability with steel</span>
-        <span>ESC</span><span>Cancel install / close menu</span>
-        <span>Wheel</span><span>Zoom</span>
-        <span>V</span><span>Cycle camera view (dev comparison)</span>
+        <span data-i18n="key.wasd"></span><span data-i18n="ctl.move"></span>
+        <span data-i18n="key.mouse"></span><span data-i18n="ctl.aim"></span>
+        <span data-i18n="key.lmbRmb"></span><span data-i18n="ctl.arms"></span>
+        <span data-i18n="key.shift"></span><span data-i18n="ctl.ability"></span>
+        <span data-i18n="key.e"></span><span data-i18n="ctl.interact"></span>
+        <span data-i18n="key.x"></span><span data-i18n="ctl.remove"></span>
+        <span data-i18n="key.r"></span><span data-i18n="ctl.repair"></span>
+        <span data-i18n="key.esc"></span><span data-i18n="ctl.cancel"></span>
+        <span data-i18n="key.wheel"></span><span data-i18n="ctl.zoom"></span>
+        <span data-i18n="key.v"></span><span data-i18n="ctl.camera"></span>
+        <span data-i18n="key.l"></span><span data-i18n="ctl.labels"></span>
       </div>
-      <button id="start-btn">START (Enter)</button>
+      <button id="start-btn" data-i18n="title.start"></button>
     </div>
   </div>
 
   <div id="gameover" class="overlay hidden">
     <div class="card">
-      <h1 id="go-reason">SHUT DOWN</h1>
+      <h1 id="go-reason" data-i18n="go.title"></h1>
       <p id="go-stats"></p>
-      <button id="restart-btn">RESTART (Enter)</button>
+      <button id="restart-btn" data-i18n="go.restart"></button>
     </div>
   </div>
 
