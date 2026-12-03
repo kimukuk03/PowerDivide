@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { boxAtPoint } from '../core/collision';
 import type { TerrainBox } from './terrain';
 import type { Game } from './game';
+import { isHostile, type Combatant } from './combat';
 
 export type Team = 'player' | 'enemy';
 
@@ -32,6 +33,12 @@ export interface ProjectileOpts {
   gravity?: number;
   /** Camera shake when the explosion goes off (default 0.15). */
   shake?: number;
+  /**
+   * Phase 3: the robot that fired. Hits every robot hostile to it (see combat.isHostile), so NPC
+   * shots can hit other factions and the player. Omitted: team 'player' = the player fired;
+   * team 'enemy' = hits the player only (legacy behaviour).
+   */
+  source?: Combatant | null;
 }
 
 interface Projectile {
@@ -51,6 +58,7 @@ interface Projectile {
   shake: number;
   age: number;
   size: number;
+  source: Combatant | null;
 }
 
 const RADIUS = 0.18;
@@ -102,6 +110,7 @@ export class Projectiles {
       gravity: opts.gravity ?? 0,
       shake: opts.shake ?? 0.15,
       age: 0,
+      source: opts.source ?? (team === 'player' ? this.game.player : null),
     });
   }
 
@@ -136,39 +145,32 @@ export class Projectiles {
         if (p.blastRadius > 0) {
           // explosive orb: blow up at the last free position on any contact
           if (wall || ground || p.travelled > p.range) {
-            this.explode(p.team, wall ? prev : p.pos, p.blastRadius, p.damage, p.knockback, p.color, p.shake, p.vel);
+            this.explode(p.team, wall ? prev : p.pos, p.blastRadius, p.damage, p.knockback, p.color, p.shake, p.vel, p.source);
             dead = true;
             break;
           }
           if (this.touchesTarget(p)) {
-            this.explode(p.team, p.pos, p.blastRadius, p.damage, p.knockback, p.color, p.shake, p.vel);
+            this.explode(p.team, p.pos, p.blastRadius, p.damage, p.knockback, p.color, p.shake, p.vel, p.source);
             dead = true;
             break;
           }
           continue;
         }
-        if (wall && p.team === 'player') g.terrain.damage(wall as TerrainBox, p.damage);
+        if (wall && p.source?.isPlayer) g.terrain.damage(wall as TerrainBox, p.damage);
         if (p.travelled > p.range || wall || ground) {
           g.effects.sparks(p.pos, 4, p.team === 'player' ? 0x9ff0ff : 0xffa070, 4);
           dead = true;
           break;
         }
-        if (p.team === 'player') {
-          for (const e of g.enemies) {
-            if (!e.alive) continue;
-            if (p.orb ? this.orbHitsEnemy(p, e) : e.hitTest(p.pos, p.hitRadius)) {
-              const dir = p.vel.clone().setY(0).normalize();
-              e.takeDamage(p.damage, dir, p.knockback);
-              g.effects.sparks(p.pos, 8, 0xffe080, 6);
-              g.effects.flash(p.pos, 0xffffff, 0.25);
-              dead = true;
-              break;
-            }
-          }
-        } else if (g.player.alive && g.player.hitTest(p.pos, p.hitRadius)) {
+        const victim = this.firstVictim(p);
+        if (victim) {
           const dir = p.vel.clone().setY(0).normalize();
-          g.player.takeDamage(p.damage, dir, p.knockback);
-          g.effects.sparks(p.pos, 8, 0xff8040, 6);
+          victim.takeDamage(p.damage, dir, p.knockback, p.source);
+          if (victim.isPlayer) g.effects.sparks(p.pos, 8, 0xff8040, 6);
+          else {
+            g.effects.sparks(p.pos, 8, 0xffe080, 6);
+            g.effects.flash(p.pos, 0xffffff, 0.25);
+          }
           dead = true;
         }
       }
@@ -187,17 +189,29 @@ export class Projectiles {
     }
   }
 
+  /** Robots this projectile may hurt. */
+  private targets(p: Projectile): Combatant[] {
+    const g = this.game;
+    if (p.source) return g.robots().filter((r) => isHostile(p.source, r));
+    return p.team === 'enemy' && g.player.alive ? [g.player] : [];
+  }
+
+  private firstVictim(p: Projectile): Combatant | null {
+    for (const r of this.targets(p)) {
+      if (p.orb ? this.orbHitsEnemy(p, r) : r.hitTest(p.pos, p.hitRadius)) return r;
+    }
+    return null;
+  }
+
   /** Orbs test horizontally (generous for small robots) with a loose height check. */
-  private orbHitsEnemy(p: Projectile, e: Game['enemies'][number]) {
+  private orbHitsEnemy(p: Projectile, e: Combatant) {
     const dx = p.pos.x - e.pos.x, dz = p.pos.z - e.pos.z;
     const rr = e.radius + p.hitRadius;
-    return dx * dx + dz * dz < rr * rr && p.pos.y <= e.height + 0.3;
+    return dx * dx + dz * dz < rr * rr && p.pos.y <= e.height + e.airborne + 0.3;
   }
 
   private touchesTarget(p: Projectile) {
-    const g = this.game;
-    if (p.team === 'player') return g.enemies.some((e) => e.alive && this.orbHitsEnemy(p, e));
-    return g.player.alive && g.player.hitTest(p.pos, p.hitRadius);
+    return this.firstVictim(p) !== null;
   }
 
   /**
@@ -206,35 +220,36 @@ export class Projectiles {
    * blasts directly (e.g. self-destructing enemies). `fallbackDir` is used when a robot sits
    * exactly on the centre.
    */
-  explode(team: Team, pos: THREE.Vector3, radius: number, damage: number, knockback: number, color = ORB_COLOR[team], shake = 0.15, fallbackDir?: THREE.Vector3) {
+  explode(team: Team, pos: THREE.Vector3, radius: number, damage: number, knockback: number, color = ORB_COLOR[team], shake = 0.15, fallbackDir?: THREE.Vector3, source?: Combatant | null) {
     const g = this.game;
+    const src = source === undefined ? (team === 'player' ? g.player : null) : source;
     const c = pos.clone();
     const dirTo = (x: number, z: number) => {
       const d = new THREE.Vector3(x - c.x, 0, z - c.z);
       if (d.lengthSq() < 1e-6) d.set(fallbackDir?.x ?? 0, 0, fallbackDir?.z ?? 1);
       return d.lengthSq() < 1e-6 ? d.set(0, 0, 1) : d.normalize();
     };
+    const victims: Combatant[] = src ? g.robots().filter((r) => isHostile(src, r)) : (g.player.alive ? [g.player] : []);
     let hits = 0;
-    if (team === 'player') {
-      for (const e of g.enemies) {
-        if (!e.alive) continue;
-        if (Math.hypot(e.pos.x - c.x, e.pos.z - c.z) > radius) continue;
-        const dir = dirTo(e.pos.x, e.pos.z);
-        e.takeDamage(damage, dir, knockback);
-        const hp = e.pos.clone().setY(1.2 * e.def.scale);
+    let hitNpc = false;
+    for (const r of victims) {
+      if (Math.hypot(r.pos.x - c.x, r.pos.z - c.z) > radius) continue;
+      r.takeDamage(damage, dirTo(r.pos.x, r.pos.z), knockback, src);
+      if (!r.isPlayer) {
+        const hp = r.pos.clone().setY(r.height * 0.5);
         g.effects.sparks(hp, 10, 0xe0b0ff, 7);
         g.effects.flash(hp, 0xffffff, 0.35, 0.07);
-        hits++;
+        hitNpc = true;
       }
-      g.terrain.damageRadius(c.x, c.z, radius, damage);
-    } else if (g.player.alive && Math.hypot(g.player.pos.x - c.x, g.player.pos.z - c.z) <= radius) {
-      g.player.takeDamage(damage, dirTo(g.player.pos.x, g.player.pos.z), knockback);
       hits++;
     }
+    if (src?.isPlayer) g.terrain.damageRadius(c.x, c.z, radius, damage);
     g.effects.explosion(c, radius, color);
-    g.camera.addShake(shake + (hits ? 0.05 : 0));
+    // NPC-vs-NPC blasts far away shouldn't shake the player's camera much
+    const far = Math.hypot(c.x - g.player.pos.x, c.z - g.player.pos.z) > 18;
+    g.camera.addShake(far ? 0.02 : shake + (hits ? 0.05 : 0));
     g.audio.play('plasmaBoom', 0.05);
-    if (hits && team === 'player') g.hitstop(0.03);
+    if (hitNpc && src?.isPlayer) g.hitstop(0.03);
   }
 
   clear() {

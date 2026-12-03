@@ -1,6 +1,6 @@
 import { BALANCE } from '../config/balance';
 import { PARTS, SLOT_LABEL, type SlotId } from '../config/parts';
-import { effectiveWeapon, loadoutUpkeep, type Loadout, type Menu, type Player } from '../game/player';
+import { effectiveWeapon, loadoutUpkeep, type InteractTarget, type Loadout, type Menu, type Player } from '../game/player';
 import { formatTime } from '../core/utils';
 import { abilityReady01 } from '../game/locomotion';
 
@@ -64,7 +64,8 @@ export class Hud {
     this.vignette.classList.add('hit');
   }
 
-  update(p: Player, nearPartName: { name: string; detail: string } | null) {
+  update(p: Player, target: InteractTarget | null) {
+    const nearPartName = target?.kind === 'part' ? { name: `Install ${target.pickup.def.name}`, detail: previewText(target.pickup.partId) } : target ? { name: 'Salvage wreck', detail: '' } : null;
     const B = BALANCE.battery;
     const batFrac = Math.max(0, p.battery / B.max);
     $('bat-fill').style.width = `${batFrac * 100}%`;
@@ -124,7 +125,7 @@ export class Hud {
     // install / remove progress
     if (p.action) {
       const a = p.action;
-      const name = a.kind === 'install' ? a.pickup.def.name : PARTS[p.loadout[a.slot]!].name;
+      const name = a.kind === 'remove' ? PARTS[p.loadout[a.slot]!].name : PARTS[a.partId].name;
       this.set('progress-label', `${a.kind === 'install' ? 'INSTALLING' : 'REMOVING'} ${name} — ${SLOT_LABEL[a.slot]}  ·  immobile  ·  [ESC] cancel`);
       $('progress-fill').style.width = `${Math.min(1, a.t / a.total) * 100}%`;
       $('progress-fill').classList.toggle('remove', a.kind === 'remove');
@@ -216,8 +217,10 @@ export function previewText(partId: string): string {
 
 function renderMenu(p: Player, menu: Menu): string {
   const rows: string[] = [];
-  if (menu.kind === 'install') {
-    const newId = menu.pickup.partId;
+  if (menu.kind === 'wreck') {
+    rows.push('<div class="menu-title">WRECK</div>');
+  } else if (menu.kind === 'install') {
+    const newId = menu.partId;
     const def = PARTS[newId];
     rows.push(`<div class="menu-title">INSTALL <b>${def.name}</b> — choose slot</div>`);
     rows.push(`<div class="menu-desc">${def.description} · install time ${def.installTime}s (${def.slotType === 'legs' ? "you can't move; both arms still work" : "you can't move; that slot can't attack"})</div>`);

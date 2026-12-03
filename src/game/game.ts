@@ -5,7 +5,10 @@ import { CameraRig } from '../core/cameraRig';
 import { Input } from '../core/input';
 import { separateCircles } from '../core/collision';
 import { disposeObject } from '../core/utils';
-import { Hud, previewText } from '../ui/hud';
+import { Hud } from '../ui/hud';
+import { t } from '../i18n';
+import type { Combatant } from './combat';
+import { Wrecks } from './wreck';
 import { Effects } from './effects';
 import { Enemy } from './enemy';
 import { buildLevel } from './level';
@@ -26,6 +29,7 @@ export class Game {
   readonly effects: Effects;
   readonly projectiles: Projectiles;
   readonly pickups: Pickups;
+  readonly wrecks: Wrecks;
   /** Everything that belongs to one run; disposed on restart. */
   world = new THREE.Group();
   terrain!: Terrain;
@@ -37,6 +41,8 @@ export class Game {
   /** All terrain colliders of the current run (alias kept from Phase 1). */
   get obstacles() { return this.terrain.boxes; }
   stats = { kills: 0, time: 0 };
+  /** Alive robots (player first), rebuilt once per simulation step. Do not mutate. */
+  private robotCache: Combatant[] = [];
 
   private state: State = 'title';
   private sun: THREE.DirectionalLight;
@@ -74,6 +80,7 @@ export class Game {
     this.effects = new Effects(this.scene);
     this.projectiles = new Projectiles(this);
     this.pickups = new Pickups(this);
+    this.wrecks = new Wrecks(this);
 
     // ground reticle at the aim point
     this.reticle = new THREE.Group();
@@ -102,6 +109,7 @@ export class Game {
     this.stats = { kills: 0, time: 0 };
     this.player = new Player(this, LEVEL.playerStart.x, LEVEL.playerStart.z);
     this.enemies = LEVEL.enemies.map((e) => new Enemy(this, e.type, e.x, e.z));
+    this.refreshRobots();
     for (const p of LEVEL.parts) this.pickups.addPart(p.id, new THREE.Vector3(p.x, 0, p.z), false);
     for (const b of LEVEL.batteries) this.pickups.addResource('battery', b.amount, new THREE.Vector3(b.x, 0, b.z), false, true);
     for (const s of LEVEL.scrap) this.pickups.addResource('steel', s.amount, new THREE.Vector3(s.x, 0, s.z), false, true);
@@ -116,6 +124,7 @@ export class Game {
     for (const e of this.enemies) if (e.alive) e.dispose();
     this.enemies = [];
     this.pickups.clear();
+    this.wrecks.clear();
     this.projectiles.clear();
     this.effects.clear();
     this.player.dispose();
@@ -151,7 +160,7 @@ export class Game {
     if (wheel) this.camera.zoom(wheel);
     // Dev: cycle camera framing presets for comparison (V)
     if (this.input.consume('KeyV')) {
-      this.hud.toast(`Camera: ${this.camera.cyclePreset()}  [V]`);
+      this.hud.toast(t('toast.camera', { name: this.camera.cyclePreset() }));
       this.updateAim();
     }
 
@@ -184,9 +193,9 @@ export class Game {
     this.reticle.position.set(this.aimPoint.x, 0.05, this.aimPoint.z);
     this.reticle.visible = this.state === 'playing' && this.player.alive;
 
-    const near = this.player.alive ? this.pickups.nearestPart(this.player.pos, BALANCE.player.interactRadius) : null;
-    for (const p of this.pickups.parts) p.highlighted = p === near;
-    this.hud.update(this.player, near ? { name: `Install ${near.def.name}`, detail: previewText(near.partId) } : null);
+    const near = this.player.interactTarget();
+    for (const p of this.pickups.parts) p.highlighted = near?.kind === 'part' && near.pickup === p;
+    this.hud.update(this.player, near);
 
     this.renderer.render(this.scene, this.camera.camera);
 
@@ -194,7 +203,7 @@ export class Game {
     this.fpsFrames++;
     this.fpsT += dt;
     if (this.fpsT > 0.5) {
-      document.getElementById('fps')!.textContent = `${Math.round(this.fpsFrames / this.fpsT)} fps · View: ${this.camera.preset.name} [V]`;
+      document.getElementById('fps')!.textContent = t('hud.fps', { fps: Math.round(this.fpsFrames / this.fpsT), name: this.camera.preset.name });
       this.fpsT = 0;
       this.fpsFrames = 0;
     }
@@ -203,6 +212,7 @@ export class Game {
   private step(dt: number) {
     const playing = this.state === 'playing';
     if (playing && this.player.alive) this.stats.time += dt;
+    this.refreshRobots();
     this.player.update(dt, this.input);
     for (const e of this.enemies) e.update(dt);
     // robots shouldn't overlap
@@ -219,7 +229,9 @@ export class Game {
       }
     }
     this.enemies = this.enemies.filter((e) => e.alive);
+    this.refreshRobots();
     this.projectiles.update(dt);
+    this.wrecks.update(dt);
     this.pickups.update(dt);
     this.effects.update(dt);
     this.input.endStep();
@@ -233,6 +245,22 @@ export class Game {
     }
   }
 
+  /** Alive robots (player + NPCs). Cached per step; safe to iterate, don't mutate. */
+  robots(): readonly Combatant[] {
+    return this.robotCache;
+  }
+
+  private refreshRobots() {
+    this.robotCache = [];
+    if (this.player?.alive) this.robotCache.push(this.player);
+    for (const e of this.enemies) if (e.alive) this.robotCache.push(e);
+  }
+
+  /** Called by an NPC when it dies (after it has left its wreck). `killer` null = power loss / unknown. */
+  onRobotDeath(_victim: Combatant, killer: Combatant | null) {
+    if (killer?.isPlayer) this.stats.kills++;
+  }
+
   private updateAim() {
     this.raycaster.setFromCamera(this.input.mouseNdc, this.camera.camera);
     const hit = this.raycaster.ray.intersectPlane(this.aimPlane, new THREE.Vector3());
@@ -244,9 +272,9 @@ export class Game {
     document.getElementById('gameover')!.classList.toggle('hidden', kind !== 'gameover');
     if (kind === 'gameover') {
       document.getElementById('go-reason')!.textContent = this.player.deathReason;
-      const t = Math.floor(this.stats.time);
+      const sec = Math.floor(this.stats.time);
       document.getElementById('go-stats')!.textContent =
-        `Survived ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')} · Robots scrapped: ${this.stats.kills}`;
+        t('go.stats', { time: `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`, kills: this.stats.kills });
     }
   }
 

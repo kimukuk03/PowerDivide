@@ -70,7 +70,7 @@ export class PartPickup {
 }
 
 /** Battery cells and steel scrap: absorbed automatically by walking near. */
-class Resource {
+export class Resource {
   readonly group = new THREE.Group();
   vel = new THREE.Vector3();
   t = Math.random() * 10;
@@ -130,6 +130,40 @@ export class Pickups {
     }
     this.game.world.add(r.group);
     this.resources.push(r);
+  }
+
+  /** Nearest ground resource of `kind` (for NPC foraging). */
+  nearestResource(pos: THREE.Vector3, radius: number, kind: 'battery' | 'steel'): Resource | null {
+    let best: Resource | null = null;
+    let bestD = radius * radius;
+    for (const r of this.resources) {
+      if (r.kind !== kind || r.vel.y > 0) continue;
+      const dx = r.group.position.x - pos.x, dz = r.group.position.z - pos.z;
+      const d = dx * dx + dz * dz;
+      if (d < bestD) { bestD = d; best = r; }
+    }
+    return best;
+  }
+
+  /** True while `r` still lies on the map. */
+  hasResource(r: Resource) {
+    return this.resources.includes(r);
+  }
+
+  /** NPC absorbs a ground resource: removes it atomically and returns its amount (0 if already gone). */
+  claimResource(r: Resource): number {
+    const i = this.resources.indexOf(r);
+    if (i < 0) return 0;
+    this.resources.splice(i, 1);
+    this.game.effects.ringPulse(r.group.position, r.kind === 'battery' ? 0x40e0ff : 0xc0c8d0, 1.5);
+    r.group.removeFromParent();
+    disposeObject(r.group);
+    return r.amount;
+  }
+
+  /** Number of ground resources of a kind (ecosystem supply cap). */
+  countResources(kind: 'battery' | 'steel') {
+    return this.resources.reduce((n, r) => n + (r.kind === kind ? 1 : 0), 0);
   }
 
   nearestPart(pos: THREE.Vector3, radius: number): PartPickup | null {

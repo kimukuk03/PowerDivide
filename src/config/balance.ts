@@ -47,6 +47,31 @@ export const BALANCE = {
     /** Shake intensity cap (0..1). */
     maxShake: 0.5,
   },
+  /** Phase 3: robot wrecks. */
+  wreck: {
+    /** Fraction of a dead NPC's remaining battery that stays salvageable in its wreck. */
+    batteryRecovery: 0.5,
+    /** Player interaction radius for wrecks (m). */
+    interactRadius: 2.4,
+    /** Scrap added to a wreck for each part destroyed in the fight. */
+    destroyedPartScrap: 2,
+    /** Soft cap: above this, old EMPTY off-screen wrecks are cleaned up. Wrecks with loot stay. */
+    softCap: 30,
+    /** Empty wrecks younger than this (s) are never cleaned up. */
+    minCleanupAge: 60,
+  },
+  /** Phase 3: limited test-map ecosystem upkeep (not the final respawn design). */
+  ecosystem: {
+    /** Spawn a reinforcement when live NPCs < this fraction of the initial count. */
+    reinforceBelow: 0.7,
+    reinforceInterval: 45,
+    /** Hard cap on reinforcements per run (no infinite respawn). */
+    maxReinforcements: 10,
+    /** Battery supply drop every N seconds at a random supply point, max `supplyMaxActive` lying around. */
+    supplyInterval: 70,
+    supplyMaxActive: 3,
+    supplyAmount: 25,
+  },
   /** Aim plane height (m) - mouse rays are intersected with this plane. */
   aimHeight: 1.3,
   /** Fixed simulation step. */

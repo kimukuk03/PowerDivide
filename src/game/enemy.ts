@@ -6,16 +6,35 @@ import { raycastBoxes, resolveCircle } from '../core/collision';
 import { angleDiff, clamp, damp, yawOf } from '../core/utils';
 import { createLocoState, groundBlocks, stepLocomotion, terrainRideHeight, type LocoState } from './locomotion';
 import type { Game } from './game';
+import { newUid, type Combatant, type NpcStatus } from './combat';
+import type { Loadout } from './weapons/types';
+import { BALANCE } from '../config/balance';
+
+/** Spawn options (Phase 3). */
+export interface EnemySpawnOpts {
+  /** Faction id; same-faction robots don't fight each other. Default: the enemy type id. */
+  faction?: string;
+  /** Starting battery fraction 0..1 (default: random within the type's range). */
+  battery01?: number;
+  /** Override worn parts (slot -> part id, null = empty) for test scenes. */
+  loadout?: Partial<Loadout>;
+}
 
 type State = 'idle' | 'chase' | 'windup' | 'beam' | 'recover' | 'return';
 
-const tmp = new THREE.Vector3();
+
 
 /**
  * Enemy robot. Wears real parts (= its drops) and moves with the same chassis code as the player,
  * so a wheeled Rover really corners like a car and a tracked Juggernaut crushes scrap.
  */
-export class Enemy {
+export class Enemy implements Combatant {
+  readonly uid = newUid();
+  readonly isPlayer = false;
+  faction: string;
+  loadout: Loadout;
+  battery = 50;
+  batteryMax = 100;
   readonly def: EnemyDef;
   readonly rig: RobotRig;
   readonly pos: THREE.Vector3;
@@ -51,9 +70,15 @@ export class Enemy {
   /** Seconds of immunity to repeated tracked-ram hits. */
   ramImmune = 0;
 
-  constructor(private game: Game, type: string, x: number, z: number) {
+  constructor(private game: Game, type: string, x: number, z: number, opts: EnemySpawnOpts = {}) {
     this.def = ENEMIES[type];
     if (!this.def) throw new Error(`Unknown enemy type: ${type}`);
+    this.faction = opts.faction ?? type;
+    this.loadout = {
+      armL: this.def.parts.armL ?? null, armR: this.def.parts.armR ?? null,
+      extra: this.def.parts.extra ?? null, legs: this.def.parts.legs ?? null, ...opts.loadout,
+    };
+    this.battery = this.batteryMax * (opts.battery01 ?? 0.6);
     this.hp = this.def.hp;
     this.pos = new THREE.Vector3(x, 0, z);
     this.home = this.pos.clone();
@@ -95,6 +120,21 @@ export class Enemy {
   get radius() { return this.def.radius; }
   get height() { return 2.3 * this.def.scale; }
   get airborne() { return this.loco.airborne; }
+  hp01() { return clamp(this.hp / this.def.hp, 0, 1); }
+  battery01() { return clamp(this.battery / this.batteryMax, 0, 1); }
+  combatPower() {
+    let dps = 0;
+    for (const a of this.def.attacks) dps += a.kind === 'laser' ? a.damage * (a.beamDuration ?? 1) / a.cooldown : a.damage * (a.burst ?? 1) / a.cooldown;
+    return Math.max(1, this.hp) * dps;
+  }
+
+  statusInfo(): NpcStatus {
+    return {
+      uid: this.uid, typeId: this.def.id, faction: this.faction, state: this.aggro ? 'fight' : 'wander',
+      anchor: new THREE.Vector3(this.pos.x, this.height + 0.6 + this.loco.airborne, this.pos.z),
+      hp01: this.hp01(), battery01: this.battery01(), targetIsPlayer: this.aggro, recentlyHurt: this.hpShowT > 0, graft01: null,
+    };
+  }
 
   hitTest(p: THREE.Vector3, r: number) {
     const dx = p.x - this.pos.x, dz = p.z - this.pos.z;
@@ -109,7 +149,7 @@ export class Enemy {
   }
 
   /** @param dir direction the hit travels (attacker -> this enemy). */
-  takeDamage(amount: number, dir: THREE.Vector3, knockback: number) {
+  takeDamage(amount: number, dir: THREE.Vector3, knockback: number, source: Combatant | null = this.game.player) {
     if (!this.alive) return;
     const guard = this.def.guard;
     if (guard && this.guarding && dir.lengthSq() > 0) {
@@ -129,10 +169,10 @@ export class Enemy {
     this.hpShowT = 4;
     // heavier robots get pushed less
     this.knock.addScaledVector(dir, knockback / this.def.scale);
-    if (this.hp <= 0) this.die();
+    if (this.hp <= 0) this.die(source);
   }
 
-  private die() {
+  private die(killer: Combatant | null) {
     this.alive = false;
     const g = this.game;
     const center = this.pos.clone().setY(1.2 * this.def.scale);
@@ -143,20 +183,22 @@ export class Enemy {
     g.effects.ringPulse(this.pos, 0xffa040, 3 * this.def.scale, 0.5);
     g.camera.addShake(0.25 * this.def.scale);
     g.audio.play('explosion', 0.05, 0.6);
-    g.stats.kills++;
-
-    // Drops: battery cells, steel, and the parts it was actually wearing.
-    const d = this.def.drops;
-    const cells = Math.max(1, Math.round(d.battery / 15));
-    for (let i = 0; i < cells; i++) g.pickups.addResource('battery', d.battery / cells, this.pos);
-    if (d.steel > 0) g.pickups.addResource('steel', d.steel, this.pos);
-    for (const drop of d.parts) {
-      const id = this.def.parts[drop.slot];
-      if (!id || !PARTS[id]?.droppable || Math.random() > drop.chance) continue;
-      const a = Math.random() * Math.PI * 2;
-      g.pickups.addPart(id, tmp.set(this.pos.x + Math.cos(a) * 1.2, 0, this.pos.z + Math.sin(a) * 1.2));
+    // Phase 3: leave a wreck holding the remaining battery, scrap and the parts it wore.
+    const parts: Partial<Record<SlotId, { partId: string; intact: boolean }>> = {};
+    for (const slot of ['armL', 'armR', 'extra', 'legs'] as SlotId[]) {
+      const id = this.loadout[slot];
+      if (!id || !PARTS[id]?.droppable) continue;
+      const rule = this.def.drops.parts.find((d) => d.slot === slot);
+      const original = this.def.parts[slot] === id;
+      parts[slot] = { partId: id, intact: !original || (rule ? Math.random() <= rule.chance : false) };
     }
-    this.dispose();
+    g.wrecks.fromRobot({
+      rig: this.rig, pos: this.pos, typeId: this.def.id, bodyColor: this.def.bodyColor, scale: this.def.scale,
+      battery: Math.max(0, this.battery) * BALANCE.wreck.batteryRecovery, scrap: this.def.drops.steel, parts,
+      fallYaw: this.facing + Math.PI,
+    });
+    this.disposeExtras();
+    g.onRobotDeath(this, killer);
   }
 
   update(dt: number) {
@@ -483,6 +525,10 @@ export class Enemy {
 
   dispose() {
     this.rig.dispose();
+    this.disposeExtras();
+  }
+
+  private disposeExtras() {
     for (const o of [this.teleCone, this.teleLine, this.beam, this.hpBar]) {
       o.removeFromParent();
       o.traverse((c) => {
