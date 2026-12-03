@@ -41,6 +41,12 @@ export interface EnemySpawnDef {
   faction?: string;
   /** Start battery fraction (default: type's random range). */
   battery01?: number;
+  /** Phase 4: behaviour archetype (default 'standard'). */
+  archetype?: 'standard' | 'packHunter' | 'scavenger';
+  /** Phase 4: same key = same pack. */
+  pack?: string;
+  /** Phase 4: start hp fraction (pre-wounded test robots). */
+  hp01?: number;
   loadout?: Partial<Record<'armL' | 'armR' | 'extra' | 'legs', string | null>>;
 }
 
@@ -78,6 +84,13 @@ export const LEVEL = {
     { id: 'ecoStarve', x: 22, z: 41, w: 8, d: 4, color: 0, small: true },
     { id: 'ecoGraft', x: 35, z: 41, w: 8, d: 4, color: 0, small: true },
     { id: 'ecoGrave', x: 28, z: 48.5, w: 8, d: 4, color: 0, small: true },
+    // Phase 4: scrap plate next to the start, pack-raid test area in the north-west (old west junk)
+    { id: 'startPlate', x: 4.5, z: 41.2, w: 8, d: 2, color: 0, small: true },
+    { id: 'pack', x: -34.5, z: -37.5, w: 41, d: 35, color: 0x2f2a22 },
+    { id: 'packHome', x: -46, z: -22.5, w: 8, d: 4, color: 0, small: true },
+    { id: 'packHeavy', x: -22, z: -24.5, w: 8, d: 4, color: 0, small: true },
+    { id: 'packScav', x: -48, z: -45, w: 8, d: 4, color: 0, small: true },
+    { id: 'packPrey', x: -30, z: -40, w: 8, d: 4, color: 0, small: true },
   ] as ZoneDef[],
 
   /** Straight asphalt strip (drawn with lane markings). Keep it free of obstacles. */
@@ -212,9 +225,27 @@ export const LEVEL = {
     // Central junk
     { type: 'scrapper', x: -6, z: -3, faction: 'central' },
     { type: 'gunner', x: 6, z: -12, faction: 'central' },
-    // West junk
+    // West junk = Phase 4 pack-raid test area (these two are the pack's natural prey)
     { type: 'scrapper', x: -34, z: -34, faction: 'west' },
-    { type: 'gunner', x: -26, z: -40, faction: 'west' },
+    { type: 'gunner', x: -27, z: -42, faction: 'west' },
+    // Phase 4 ① raider pack A (hyena-like pack hunters)
+    { type: 'raider', x: -46, z: -26, faction: 'packA', archetype: 'packHunter', pack: 'A' },
+    { type: 'raider', x: -44, z: -27.5, faction: 'packA', archetype: 'packHunter', pack: 'A' },
+    { type: 'raider', x: -47.5, z: -28, faction: 'packA', archetype: 'packHunter', pack: 'A' },
+    { type: 'raider', x: -45, z: -29.5, faction: 'packA', archetype: 'packHunter', pack: 'A' },
+    // ② a wounded heavy: kill it and watch who comes for the wreck
+    { type: 'enforcer', x: -21, z: -29, faction: 'loner', hp01: 0.3, battery01: 0.8 },
+    // ③ scavengers picking over old wrecks
+    { type: 'scavenger', x: -50, z: -48, faction: 'scavW', archetype: 'scavenger' },
+    { type: 'scavenger', x: -46, z: -52, faction: 'scavW2', archetype: 'scavenger' },
+    // ④ a strong robot the pack should not charge blindly
+    { type: 'juggernaut', x: -21, z: -50, faction: 'loner2', battery01: 0.8 },
+    // Phase 4: raider pack B roams between the scrap yard and the central junk (natural encounters)
+    { type: 'raider', x: -19, z: 6, faction: 'packB', archetype: 'packHunter', pack: 'B' },
+    { type: 'raider', x: -17, z: 8.5, faction: 'packB', archetype: 'packHunter', pack: 'B' },
+    { type: 'raider', x: -21, z: 9, faction: 'packB', archetype: 'packHunter', pack: 'B' },
+    // Phase 4: a lone scavenger near the start, waiting for the player's first fights
+    { type: 'scavenger', x: 13, z: 33, faction: 'scavS', archetype: 'scavenger' },
     // Combat zone: two rival gangs share the maze
     { type: 'scrapper', x: 23, z: -29.5, faction: 'czA' },
     { type: 'scrapper', x: 29, z: -36, faction: 'czA' },
@@ -260,6 +291,9 @@ export const LEVEL = {
     { type: 'hopper', x: 31, z: 50, loadout: { armR: 'blaster_arm', legs: 'legs_thruster' }, battery: 10, scrap: 3 },
     { type: 'juggernaut', x: 27.5, z: 47, loadout: { armL: 'shield_arm', armR: 'hammer_arm', legs: 'legs_tracked' }, battery: 20, scrap: 8 },
     { type: 'scrapper', x: 23, z: 53, loadout: { armL: 'basic_arm' }, battery: 0, scrap: 2 },
+    // Phase 4 pack-raid area: old wrecks for the scavengers
+    { type: 'gunner', x: -40, z: -47, loadout: { armL: 'basic_arm', armR: 'gun_arm' }, battery: 14, scrap: 3 },
+    { type: 'scrapper', x: -33, z: -51, loadout: { armR: 'basic_arm' }, battery: 9, scrap: 2 },
   ] as WreckSpawnDef[],
 
   /** Ecosystem supply drops land at one of these (limited, see BALANCE.ecosystem). */
@@ -278,6 +312,9 @@ export const LEVEL = {
 
   /** Parts lying on the ground at start: the PART DEPOT (3.5 m grid). */
   parts: [
+    // Phase 4: the scrap plate lying next to the start (grab it with E)
+    { id: 'scrap_plate', x: 4.5, z: 43 },
+    { id: 'scrap_plate', x: -18.5, z: 45 },
     { id: 'basic_arm', x: -29, z: 41.5 },
     { id: 'hammer_arm', x: -25.5, z: 41.5 },
     { id: 'gun_arm', x: -22, z: 41.5 },

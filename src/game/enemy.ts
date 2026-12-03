@@ -13,6 +13,7 @@ import { isHostile, newUid, type Combatant, type NpcStateKey, type NpcStatus } f
 import type { Loadout } from './weapons/types';
 import type { Wreck } from './wreck';
 import type { Resource } from './pickups';
+import type { NpcArchetype } from './combat';
 import { deriveCombat, legsScore, npcUpkeep, weaponScore, type NpcCombat } from './npc/loadout';
 
 /** Spawn options (Phase 3). */
@@ -23,6 +24,12 @@ export interface EnemySpawnOpts {
   battery01?: number;
   /** Override worn parts (slot -> part id, null = empty) for test scenes. */
   loadout?: Partial<Loadout>;
+  /** Phase 4 behaviour archetype (default 'standard'). */
+  archetype?: NpcArchetype;
+  /** Phase 4: robots spawned with the same pack key form one pack (see game/npc/pack.ts). */
+  pack?: string;
+  /** Starting hp fraction (test scenes: a pre-wounded heavy). */
+  hp01?: number;
 }
 
 /** Attack execution sub-state (runs inside fight / hunt, and with the free arm while grafting). */
@@ -165,6 +172,10 @@ export class Enemy implements Combatant {
   private teleLine: THREE.Mesh;
   private beam: THREE.Mesh;
   private status: NpcStatus;
+  /** Phase 4 behaviour archetype. */
+  readonly archetype: NpcArchetype;
+  /** Pack key from the spawn (Packs.register groups by it). */
+  readonly packKey: string | null;
 
   constructor(private game: Game, type: string, x: number, z: number, opts: EnemySpawnOpts = {}) {
     this.def = ENEMIES[type];
@@ -177,7 +188,9 @@ export class Enemy implements Combatant {
     };
     this.batteryMax = def.battery.max;
     this.battery = this.batteryMax * clamp(opts.battery01 ?? rand(def.battery.start[0], def.battery.start[1]), 0, 1);
-    this.hp = def.hp;
+    this.hp = def.hp * clamp(opts.hp01 ?? 1, 0.05, 1);
+    this.archetype = opts.archetype ?? 'standard';
+    this.packKey = opts.pack ?? null;
     this.pos = new THREE.Vector3(x, 0, z);
     this.home = this.pos.clone();
     this.combat = deriveCombat(def, this.loadout);
@@ -209,6 +222,7 @@ export class Enemy implements Combatant {
     this.status = {
       uid: this.uid, typeId: def.id, faction: this.faction, state: this.mode, anchor: new THREE.Vector3(),
       hp01: 1, battery01: this.battery01(), targetIsPlayer: false, recentlyHurt: false, graft01: null,
+      archetype: this.archetype, packId: null, packRole: null, approaching: false,
     };
     // stagger decision ticks by uid
     this.thinkT = ((this.uid * 0.618034) % 1) * NPC.think.near;
@@ -306,15 +320,16 @@ export class Enemy implements Combatant {
       this.shake(0.25 * this.def.scale);
       this.sfx('explosion', 0.05, 0.6);
     }
-    // Leave a wreck holding the remaining battery, scrap and the parts it wore. Original parts
-    // survive with the def's drop chance; grafted parts are always intact.
+    // Leave a wreck holding the remaining battery, scrap and the parts it wore. Phase 4: original
+    // parts survive with BALANCE.wreck.originalPartSurvival (1 = always); grafted parts always.
     const parts: Partial<Record<SlotId, { partId: string; intact: boolean }>> = {};
     for (const slot of ALL_SLOTS) {
       const id = this.loadout[slot];
       if (!id || !PARTS[id]?.droppable) continue;
       const rule = this.def.drops.parts.find((d) => d.slot === slot);
       const original = this.def.parts[slot] === id && !this.grafted.has(slot);
-      parts[slot] = { partId: id, intact: !original || (rule ? Math.random() <= rule.chance : false) };
+      const survive = BALANCE.wreck.originalPartSurvival < 1 ? (rule?.chance ?? 0) : 1;
+      parts[slot] = { partId: id, intact: !original || Math.random() <= survive };
     }
     g.wrecks.fromRobot({
       rig: this.rig, pos: this.pos, typeId: this.def.id, bodyColor: this.def.bodyColor, scale: this.def.scale,

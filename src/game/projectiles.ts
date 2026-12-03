@@ -245,6 +245,7 @@ export class Projectiles {
     }
     if (src?.isPlayer) g.terrain.damageRadius(c.x, c.z, radius, damage);
     g.effects.explosion(c, radius, color);
+    g.emitNoise(c, 'explosion', src);
     // NPC-vs-NPC blasts far away shouldn't shake the player's camera much
     const far = Math.hypot(c.x - g.player.pos.x, c.z - g.player.pos.z) > 18;
     g.camera.addShake(far ? 0.02 : shake + (hits ? 0.05 : 0));

@@ -34,8 +34,19 @@ export interface WeaponOwner {
 
 export type EffectiveWeapon = WeaponStats & { partId: string; partName: string };
 
-/** Weapon stats for a slot given a loadout, with extra-slot modifiers applied. */
-export function effectiveWeapon(loadout: Loadout, slot: ArmSlot): EffectiveWeapon {
+/** Phase 4: what each arm holds (scrap plate) on top of its installed part. */
+export type HeldItems = Record<ArmSlot, string | null>;
+
+/**
+ * Weapon stats for a slot given a loadout, with extra-slot modifiers applied.
+ * Phase 4: if `held` has an item for the slot, the held item's weapon is used instead.
+ */
+export function effectiveWeapon(loadout: Loadout, slot: ArmSlot, held?: HeldItems | null): EffectiveWeapon {
+  const hid = held?.[slot];
+  if (hid) {
+    const hd = PARTS[hid];
+    return { ...hd.weapon!, partId: hid, partName: hd.name };
+  }
   const id = loadout[slot] ?? 'stub';
   const def = PARTS[id];
   const w = def.weapon!;

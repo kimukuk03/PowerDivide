@@ -44,6 +44,36 @@ export interface LegsAnim {
 type Builder = (def: PartDef) => PartModel;
 
 const BUILDERS: Record<string, Builder> = {
+  /**
+   * Phase 4 held scrap plate. Centred on the origin; thin along Y so that, mounted at the hand of
+   * an arm (rig.setHeld), its face looks along the arm: forward when the arm is raised to guard.
+   */
+  scrap_plate(def) {
+    const g = new THREE.Group();
+    const metal = stdMat(def.visual.color, { metalness: 0.55, roughness: 0.8 });
+    const rust = stdMat(def.visual.accent, { metalness: 0.2, roughness: 0.95 });
+    const dark = stdMat(0x2c2a28, { metalness: 0.4 });
+    const W = 0.95, D = 0.85;
+    const main = mesh(new THREE.BoxGeometry(W, 0.06, D), metal, 0, 0, 0);
+    main.rotation.set(0.05, 0, -0.04);
+    g.add(main);
+    // dents / bent corner / rust patches / rivets
+    const bent = mesh(new THREE.BoxGeometry(0.32, 0.06, 0.3), metal, W / 2 - 0.12, 0.04, D / 2 - 0.1);
+    bent.rotation.set(0.35, 0.2, 0.25);
+    g.add(bent);
+    g.add(mesh(new THREE.BoxGeometry(0.34, 0.07, 0.22), rust, -0.2, -0.005, 0.18));
+    g.add(mesh(new THREE.BoxGeometry(0.2, 0.07, 0.3), rust, 0.22, -0.005, -0.22));
+    for (const [x, z] of [[-0.38, -0.33], [0.38, -0.33], [-0.38, 0.33], [0.05, 0.35]]) {
+      g.add(mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.09, 6), dark, x, 0, z));
+    }
+    // strap the hand grips (behind the face, toward the arm)
+    g.add(mesh(new THREE.BoxGeometry(0.4, 0.1, 0.1), dark, 0, 0.07, 0));
+    const tip = new THREE.Object3D();
+    const plate = new THREE.Object3D();
+    plate.position.set(0, -0.1, 0);
+    g.add(tip, plate);
+    return { object: g, tip, glow: [], fx: { plate } };
+  },
   stub(def) {
     const g = new THREE.Group();
     const metal = stdMat(def.visual.color);

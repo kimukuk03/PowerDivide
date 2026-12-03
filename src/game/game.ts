@@ -8,7 +8,8 @@ import { disposeObject } from '../core/utils';
 import { Hud } from '../ui/hud';
 import { NpcLabels } from '../ui/npcLabels';
 import { t } from '../i18n';
-import type { Combatant } from './combat';
+import type { Combatant, NoiseEvent } from './combat';
+import { Packs } from './npc/pack';
 import { Wrecks } from './wreck';
 import { Ecosystem } from './ecosystem';
 import { ENEMIES } from '../config/enemies';
@@ -35,6 +36,9 @@ export class Game {
   readonly pickups: Pickups;
   readonly wrecks: Wrecks;
   readonly ecosystem: Ecosystem;
+  readonly packs: Packs;
+  /** Phase 4: recent noises (fights, deaths, explosions) NPCs can hear. Oldest first. */
+  noises: NoiseEvent[] = [];
   /** Everything that belongs to one run; disposed on restart. */
   world = new THREE.Group();
   terrain!: Terrain;
@@ -87,6 +91,7 @@ export class Game {
     this.pickups = new Pickups(this);
     this.wrecks = new Wrecks(this);
     this.ecosystem = new Ecosystem(this);
+    this.packs = new Packs(this);
 
     // ground reticle at the aim point
     this.reticle = new THREE.Group();
@@ -114,7 +119,11 @@ export class Game {
     buildLevel(this.world, this.terrain);
     this.stats = { kills: 0, time: 0 };
     this.player = new Player(this, LEVEL.playerStart.x, LEVEL.playerStart.z);
-    this.enemies = LEVEL.enemies.map((e) => new Enemy(this, e.type, e.x, e.z, { faction: e.faction, battery01: e.battery01, loadout: e.loadout }));
+    this.noises = [];
+    this.enemies = LEVEL.enemies.map((e) => new Enemy(this, e.type, e.x, e.z, {
+      faction: e.faction, battery01: e.battery01, loadout: e.loadout, archetype: e.archetype, pack: e.pack, hp01: e.hp01,
+    }));
+    for (const e of this.enemies) if (e.packKey) this.packs.register(e, e.packKey);
     this.refreshRobots();
     for (const w of LEVEL.wrecks) {
       const def = ENEMIES[w.type];
@@ -139,6 +148,8 @@ export class Game {
     this.enemies = [];
     this.pickups.clear();
     this.wrecks.clear();
+    this.packs.clear();
+    this.noises = [];
     this.projectiles.clear();
     this.effects.clear();
     this.player.dispose();
@@ -257,6 +268,8 @@ export class Game {
     this.projectiles.update(dt);
     this.wrecks.update(dt);
     if (playing) this.ecosystem.update(dt);
+    this.packs.update(dt);
+    this.pruneNoises();
     this.pickups.update(dt);
     this.effects.update(dt);
     this.input.endStep();
@@ -283,7 +296,42 @@ export class Game {
   }
 
   /** Called by an NPC when it dies (after it has left its wreck). `killer` null = power loss / unknown. */
-  onRobotDeath(_victim: Combatant, killer: Combatant | null) {
+  /**
+   * Phase 4: something audible happened at `pos`. Nearby noises of the same kind within
+   * BALANCE.noise.mergeDist / mergeTime are merged (keeps the list tiny during long fights).
+   * Radius defaults per kind from BALANCE.noise.
+   */
+  emitNoise(pos: THREE.Vector3, kind: NoiseEvent['kind'], source: Combatant | null = null, radius = BALANCE.noise.radius[kind]) {
+    const N = BALANCE.noise;
+    const now = this.stats.time;
+    for (let i = this.noises.length - 1; i >= 0; i--) {
+      const n = this.noises[i];
+      if (now - n.time > N.mergeTime) break;
+      if (n.kind === kind && Math.hypot(n.pos.x - pos.x, n.pos.z - pos.z) < N.mergeDist) {
+        n.time = now;
+        n.radius = Math.max(n.radius, radius);
+        n.source = source ?? n.source;
+        return;
+      }
+    }
+    this.noises.push({ pos: new THREE.Vector3(pos.x, 0, pos.z), radius, kind, time: now, source });
+  }
+
+  /** Noises audible at `pos` (inside their radius) not older than `maxAge` seconds. */
+  noisesHeardAt(pos: THREE.Vector3, maxAge: number = BALANCE.noise.memory): NoiseEvent[] {
+    const now = this.stats.time;
+    return this.noises.filter((n) => now - n.time <= maxAge && Math.hypot(n.pos.x - pos.x, n.pos.z - pos.z) <= n.radius);
+  }
+
+  private pruneNoises() {
+    const now = this.stats.time;
+    if (this.noises.length && now - this.noises[0].time > BALANCE.noise.memory) {
+      this.noises = this.noises.filter((n) => now - n.time <= BALANCE.noise.memory);
+    }
+  }
+
+  onRobotDeath(victim: Combatant, killer: Combatant | null) {
+    this.emitNoise(victim.pos, 'death', killer);
     if (killer?.isPlayer) this.stats.kills++;
   }
 

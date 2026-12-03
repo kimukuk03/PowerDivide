@@ -53,12 +53,30 @@ export const BALANCE = {
     batteryRecovery: 0.5,
     /** Player interaction radius for wrecks (m). */
     interactRadius: 2.4,
+    /**
+     * Phase 4: 1 = every part a robot actually wore survives in its wreck (user request: hunting a
+     * robot for its visible parts is core). < 1 = Phase 3 behaviour (per-enemy drop chances).
+     * Real part-destruction (break a specific limb in combat) is a future design.
+     */
+    originalPartSurvival: 1,
     /** Scrap added to a wreck for each part destroyed in the fight. */
     destroyedPartScrap: 2,
     /** Soft cap: above this, old EMPTY off-screen wrecks are cleaned up. Wrecks with loot stay. */
     softCap: 30,
     /** Empty wrecks younger than this (s) are never cleaned up. */
     minCleanupAge: 60,
+  },
+  /**
+   * Phase 4: noises NPCs can hear (packs / scavengers react). Hearing is distance-limited: a kill is
+   * NOT broadcast map-wide. Each fight hit / death / explosion emits one (merged) noise.
+   */
+  noise: {
+    radius: { combat: 22, death: 30, explosion: 28 },
+    /** Noises are remembered this long (s). */
+    memory: 12,
+    /** Same-kind noises closer than this (m) within mergeTime (s) are merged into one. */
+    mergeDist: 6,
+    mergeTime: 1.5,
   },
   /** Phase 3: limited test-map ecosystem upkeep (not the final respawn design). */
   ecosystem: {

@@ -13,7 +13,7 @@ import type { Wreck } from './wreck';
 import { createLocoState, groundBlocks, stepLocomotion, terrainRideHeight, type LocoResult, type LocoState } from './locomotion';
 import {
   WEAPON_BEHAVIORS, applyShield, effectiveWeapon, newArmRuntime, shieldMoveMul,
-  type ArmRuntime, type ArmSlot, type Loadout, type WeaponCtx, type WeaponOwner,
+  type ArmRuntime, type ArmSlot, type HeldItems, type Loadout, type WeaponCtx, type WeaponOwner,
 } from './weapons';
 
 export type { ArmSlot, Loadout } from './weapons';
@@ -27,7 +27,8 @@ export type WreckSource = Extract<PartSource, { kind: 'wreck' }>;
 
 export type Action =
   | { kind: 'install'; slot: SlotId; source: PartSource; partId: string; t: number; total: number }
-  | { kind: 'remove'; slot: SlotId; t: number; total: number }
+  /** Phase 4: an arm picks up a held item (scrap plate) from the ground. Short, immobile. */
+  | { kind: 'grab'; slot: ArmSlot; pickup: PartPickup; partId: string; t: number; total: number }
   /** Pull a part off a wreck and lay it on the ground (no install). `slot` = the wreck's slot. */
   | { kind: 'detach'; slot: SlotId; source: WreckSource; partId: string; t: number; total: number };
 
@@ -38,8 +39,14 @@ export type Action =
  */
 export type Menu =
   | { kind: 'install'; source: PartSource; partId: string; options: SlotId[]; allowDetach: boolean }
-  | { kind: 'remove'; options: SlotId[] }
-  | { kind: 'wreck'; wreck: Wreck; options: SlotId[] };
+  /** Phase 4: instant ejection. Options are installed parts or held items; selecting one ejects it NOW. */
+  | { kind: 'remove'; options: RemoveOption[] }
+  | { kind: 'wreck'; wreck: Wreck; options: SlotId[] }
+  /** Phase 4: pick which arm grabs a held item (scrap plate). */
+  | { kind: 'grab'; pickup: PartPickup; partId: string; options: ArmSlot[] };
+
+/** Phase 4: an entry of the eject menu. 'held' = drop what the arm holds (the arm stays). */
+export type RemoveOption = { kind: 'part'; slot: SlotId } | { kind: 'held'; slot: ArmSlot };
 
 /** What [E] would interact with right now (also drives the HUD prompt). */
 export type InteractTarget =
@@ -73,6 +80,8 @@ export class Player implements WeaponOwner, Combatant {
   durability: number = BALANCE.durability.start;
   steel: number = BALANCE.steel.start;
   loadout: Loadout = { armL: 'basic_arm', armR: 'basic_arm', extra: null, legs: 'legs_biped' };
+  /** Phase 4: items held in each hand (scrap plate). The arm part stays installed underneath. */
+  held: HeldItems = { armL: null, armR: null };
   arms: Record<ArmSlot, ArmRuntime> = { armL: newArmRuntime(), armR: newArmRuntime() };
   loco: LocoState;
   lastLoco: LocoResult | null = null;
@@ -99,7 +108,13 @@ export class Player implements WeaponOwner, Combatant {
     game.world.add(this.rig.root);
   }
 
-  get upkeep() { return loadoutUpkeep(this.loadout); }
+  get upkeep() {
+    let u = loadoutUpkeep(this.loadout);
+    for (const id of Object.values(this.held)) if (id) u += PARTS[id].upkeep;
+    return u;
+  }
+  /** Weapon an arm currently fights with (held item overrides the arm part). */
+  weaponOf(slot: ArmSlot) { return effectiveWeapon(this.loadout, slot, this.held); }
   get isLocked() { return this.action !== null; }
   get legs() { return legsOf(this.loadout); }
   get airborne() { return this.loco.airborne; }
@@ -110,7 +125,7 @@ export class Player implements WeaponOwner, Combatant {
   combatPower() {
     let dps = 0;
     for (const s of ['armL', 'armR'] as ArmSlot[]) {
-      const w = effectiveWeapon(this.loadout, s);
+      const w = this.weaponOf(s);
       if (w.kind === 'shield') continue;
       dps += w.kind === 'laser' ? w.damage * 1.5 : w.damage / Math.max(0.1, w.cooldown);
     }
@@ -144,7 +159,8 @@ export class Player implements WeaponOwner, Combatant {
   /** @param dir direction the hit travels (attacker -> player). */
   takeDamage(amount: number, dir: THREE.Vector3, knockback: number, _source?: Combatant | null) {
     if (!this.alive || this.iFrames > 0) return;
-    const through = applyShield(this.game, this, this.loadout, this.arms, dir, amount);
+    if (_source) this.game.emitNoise(this.pos, 'combat', _source);
+    const through = applyShield(this.game, this, this.loadout, this.arms, dir, amount, this.held);
     const blockedMost = through < amount * 0.5;
     this.durability -= through;
     this.iFrames = BALANCE.player.hurtIFrames;
@@ -185,7 +201,7 @@ export class Player implements WeaponOwner, Combatant {
       move: mv,
       ability: input.wasPressed('ShiftLeft') || input.wasPressed('ShiftRight'),
       locked: !!this.action,
-      speedMul: shieldMoveMul(this.loadout, this.arms),
+      speedMul: shieldMoveMul(this.loadout, this.arms, this.held),
       aimYaw: this.aimYaw,
     }, {
       terrain: this.game.terrain,
@@ -269,10 +285,10 @@ export class Player implements WeaponOwner, Combatant {
   }
 
   private weaponCtx(slot: ArmSlot, dt: number, trigger: boolean): WeaponCtx {
-    return { game: this.game, owner: this, slot, w: effectiveWeapon(this.loadout, slot), arm: this.arms[slot], dt, trigger };
+    return { game: this.game, owner: this, slot, w: this.weaponOf(slot), arm: this.arms[slot], dt, trigger };
   }
 
-  /** The arm slot currently being worked on (install / remove), if any. Detaching keeps both arms free. */
+  /** The arm slot currently being worked on (install / grab), if any. Detaching keeps both arms free. */
   private get busySlot(): SlotId | null {
     return this.action && this.action.kind !== 'detach' ? this.action.slot : null;
   }
@@ -316,6 +332,7 @@ export class Player implements WeaponOwner, Combatant {
   private menuAnchor(m: Menu): THREE.Vector3 | null {
     if (m.kind === 'wreck') return m.wreck.pos;
     if (m.kind === 'install') return m.source.kind === 'ground' ? m.source.pickup.group.position : m.source.wreck.pos;
+    if (m.kind === 'grab') return m.pickup.group.position;
     return null;
   }
 
@@ -323,10 +340,19 @@ export class Player implements WeaponOwner, Combatant {
     const hud = this.game.hud;
     // ESC: cancel action first, then close menu.
     if (input.wasPressed('Escape')) {
-      if (this.action) { this.cancelAction(); return; }
       if (this.menu) { this.menu = null; return; }
+      if (this.action) { this.cancelAction(); return; }
     }
-    if (this.action) return;
+    // Phase 4: the eject menu works even mid-install (emergency ejection of another slot).
+    if (this.action) {
+      if (input.wasPressed('KeyX')) this.toggleEjectMenu();
+      const n = input.digitPressed();
+      if (n && this.menu?.kind === 'remove' && n <= this.menu.options.length) {
+        this.eject(this.menu.options[n - 1]);
+        this.menu = null;
+      }
+      return;
+    }
 
     // Auto-close menus whose object is out of reach (or a wreck that got emptied meanwhile).
     if (this.menu) {
@@ -344,7 +370,10 @@ export class Player implements WeaponOwner, Combatant {
       if (this.menu) { this.menu = null; return; }
       if (this.loco.airborne > 0) return;
       const target = this.interactTarget();
-      if (target?.kind === 'part') {
+      if (target?.kind === 'part' && target.pickup.def.held) {
+        const p = target.pickup;
+        this.menu = { kind: 'grab', pickup: p, partId: p.partId, options: ['armL', 'armR'] };
+      } else if (target?.kind === 'part') {
         const p = target.pickup;
         this.menu = { kind: 'install', source: { kind: 'ground', pickup: p }, partId: p.partId, options: slotsForType(p.def.slotType), allowDetach: false };
       } else if (target?.kind === 'wreck') {
@@ -353,11 +382,7 @@ export class Player implements WeaponOwner, Combatant {
       return;
     }
     if (input.wasPressed('KeyX')) {
-      if (this.menu?.kind === 'remove') { this.menu = null; return; }
-      // Legs can only be swapped, never removed on their own.
-      const options = ALL_SLOTS.filter((s) => this.loadout[s] !== null && PARTS[this.loadout[s]!].removable);
-      if (options.length === 0) { hud.toast(t('toast.nothingToRemove'), 'warn'); return; }
-      this.menu = { kind: 'remove', options };
+      this.toggleEjectMenu();
       return;
     }
 
@@ -376,6 +401,12 @@ export class Player implements WeaponOwner, Combatant {
       };
       return;
     }
+    if (m.kind === 'grab') {
+      if (n > m.options.length) return;
+      this.startGrab(m.pickup, m.options[n - 1]);
+      this.menu = null;
+      return;
+    }
     if (m.kind === 'install') {
       if (n <= m.options.length) this.startInstall(m.source, m.partId, m.options[n - 1]);
       else if (m.allowDetach && n === m.options.length + 1 && m.source.kind === 'wreck') this.startDetach(m.source, m.partId);
@@ -384,9 +415,95 @@ export class Player implements WeaponOwner, Combatant {
       return;
     }
     if (n <= m.options.length) {
-      this.startRemove(m.options[n - 1]);
+      this.eject(m.options[n - 1]);
       this.menu = null;
     }
+  }
+
+  /** Eject menu: installed removable parts (legs: swap only) + held items. The slot being worked on is excluded. */
+  private ejectOptions(): RemoveOption[] {
+    const busy = this.busySlot;
+    const opts: RemoveOption[] = [];
+    for (const s of ['armL', 'armR'] as ArmSlot[]) if (this.held[s] && s !== busy) opts.push({ kind: 'held', slot: s });
+    for (const s of ALL_SLOTS) {
+      if (s === busy || this.loadout[s] === null || !PARTS[this.loadout[s]!].removable) continue;
+      opts.push({ kind: 'part', slot: s });
+    }
+    return opts;
+  }
+
+  private toggleEjectMenu() {
+    if (this.menu?.kind === 'remove') { this.menu = null; return; }
+    const options = this.ejectOptions();
+    if (options.length === 0) { this.game.hud.toast(t('toast.nothingToRemove'), 'warn'); return; }
+    this.menu = { kind: 'remove', options };
+  }
+
+  /** Launch direction for an ejected part: out of the arm's side (back for extra), plus a little forward. */
+  private ejectVelocity(slot: SlotId): THREE.Vector3 {
+    const side = slot === 'armL' ? 1 : slot === 'armR' ? -1 : 0;
+    const yaw = this.aimYaw + (side === 0 ? Math.PI : side * Math.PI * 0.42) + (Math.random() - 0.5) * 0.3;
+    const speed = side === 0 ? 4.5 : 6;
+    return new THREE.Vector3(Math.sin(yaw) * speed, 0, Math.cos(yaw) * speed);
+  }
+
+  /**
+   * Phase 4 emergency ejection: the part (or held item) blows off INSTANTLY. Its ability and
+   * upkeep are gone this step; the robot can move and fight with the rest right away. The part
+   * flies out, lands and stays in the world as a normal pickup (re-installing takes the usual time).
+   */
+  eject(opt: RemoveOption) {
+    const g = this.game;
+    const slot = opt.slot;
+    if (this.busySlot === slot) return;
+    const from = new THREE.Vector3();
+    if (slot === 'legs') return; // legs: swap only
+    if (slot === 'extra') from.copy(this.pos).setY(1.6);
+    else this.rig.socketWorld(slot, from);
+    if (opt.kind === 'held') {
+      const id = this.held[opt.slot];
+      if (!id) return;
+      this.dropHeld(opt.slot, true);
+    } else {
+      const id = this.loadout[slot];
+      if (!id || !PARTS[id].removable) return;
+      if (slot === 'armL' || slot === 'armR') {
+        this.stopArm(slot);
+        if (this.held[slot]) this.dropHeld(slot, true); // the hand lets go of the plate too
+      }
+      this.loadout[slot] = null;
+      this.rig.setPart(slot, null);
+      if (slot === 'armL' || slot === 'armR') this.arms[slot] = newArmRuntime(0.15);
+      g.pickups.addPart(id, from, true, this.ejectVelocity(slot), Math.max(0.6, from.y));
+      g.hud.toast(t('toast.ejected', { part: partName(id), slot: slotLabel(slot) }));
+    }
+    // bolt-cutter burst at the socket
+    g.effects.sparks(from, 18, 0xffc060, 8);
+    g.effects.sparks(from, 6, 0xffffff, 10);
+    g.effects.flash(from, 0xfff0c0, 0.5, 0.06);
+    g.effects.debris(from, 3, 0x55585e, 5);
+    g.audio.play('eject');
+    g.camera.addShake(0.08);
+  }
+
+  /** Drops what an arm holds (the arm part stays). `launch` throws it off like an ejection. */
+  private dropHeld(slot: ArmSlot, launch: boolean) {
+    const id = this.held[slot];
+    if (!id) return;
+    this.stopArm(slot);
+    this.held[slot] = null;
+    this.rig.setHeld(slot, null);
+    this.arms[slot] = newArmRuntime(0.1);
+    const from = new THREE.Vector3();
+    this.rig.socketWorld(slot, from);
+    this.game.pickups.addPart(id, from, true, launch ? this.ejectVelocity(slot).multiplyScalar(0.6) : undefined, Math.max(0.5, from.y - 0.4));
+    this.game.hud.toast(t('toast.droppedHeld', { part: partName(id) }));
+  }
+
+  private startGrab(pickup: PartPickup, slot: ArmSlot) {
+    if (!this.game.pickups.reservePart(pickup, this)) { this.game.hud.toast(t('toast.partGone'), 'warn'); return; }
+    this.action = { kind: 'grab', slot, pickup, partId: pickup.partId, t: 0, total: PARTS[pickup.partId].installTime };
+    this.loco.vel.set(0, 0, 0);
   }
 
   /**
@@ -423,11 +540,7 @@ export class Player implements WeaponOwner, Combatant {
   }
 
   private claimSource(src: PartSource): boolean {
-    if (src.kind === 'ground') {
-      if (!this.game.pickups.parts.includes(src.pickup) || src.pickup.reserved) return false;
-      src.pickup.reserved = true;
-      return true;
-    }
+    if (src.kind === 'ground') return this.game.pickups.reservePart(src.pickup, this);
     if (!src.wreck.reservePart(src.slot, this)) {
       this.game.hud.toast(t('toast.partTaken'), 'warn');
       return false;
@@ -436,17 +549,13 @@ export class Player implements WeaponOwner, Combatant {
   }
 
   private releaseSource(src: PartSource) {
-    if (src.kind === 'ground') src.pickup.reserved = false;
+    if (src.kind === 'ground') this.game.pickups.releasePart(src.pickup, this);
     else src.wreck.releasePart(src.slot, this);
   }
 
   /** Removes the part from its source. Returns false if it vanished meanwhile. */
   private consumeSource(src: PartSource): boolean {
-    if (src.kind === 'ground') {
-      if (!this.game.pickups.parts.includes(src.pickup)) return false;
-      this.game.pickups.removePart(src.pickup);
-      return true;
-    }
+    if (src.kind === 'ground') return this.game.pickups.takePart(src.pickup, this);
     return src.wreck.takePart(src.slot, this) !== null;
   }
 
@@ -464,17 +573,11 @@ export class Player implements WeaponOwner, Combatant {
     this.game.hud.toast(t('toast.detaching', { part: partName(partId) }));
   }
 
-  private startRemove(slot: SlotId) {
-    const id = this.loadout[slot];
-    if (!id || !PARTS[id].removable) return;
-    this.action = { kind: 'remove', slot, t: 0, total: PARTS[id].removeTime };
-    this.loco.vel.set(0, 0, 0);
-  }
-
   /** Cancelling never loses or duplicates parts: nothing changes until completion. */
   cancelAction(silent = false) {
     if (!this.action) return;
-    if (this.action.kind !== 'remove') this.releaseSource(this.action.source);
+    if (this.action.kind === 'grab') this.game.pickups.releasePart(this.action.pickup, this);
+    else this.releaseSource(this.action.source);
     this.action = null;
     if (!silent) this.game.hud.toast(t('toast.cancelled'));
   }
@@ -491,7 +594,7 @@ export class Player implements WeaponOwner, Combatant {
       if (act.kind === 'detach') p.copy(act.source.wreck.pos).setY(0.5 + Math.random() * 0.3);
       else if (act.slot === 'legs') p.copy(this.pos).setY(0.4 + Math.random() * 0.4);
       else this.rig.socketWorld(act.slot, p);
-      this.game.effects.sparks(p, 2, act.kind === 'remove' ? 0xffa040 : 0x80f0ff, 3);
+      this.game.effects.sparks(p, 2, act.kind === 'grab' ? 0xc0b090 : 0x80f0ff, 3);
     }
     if (act.t < act.total) return;
 
@@ -501,6 +604,18 @@ export class Player implements WeaponOwner, Combatant {
       g.effects.ringPulse(this.pos, 0x80f0ff, 2, 0.4);
       g.audio.play('install');
     };
+
+    if (act.kind === 'grab') {
+      this.action = null;
+      if (!this.game.pickups.takePart(act.pickup, this)) { g.hud.toast(t('toast.partGone'), 'warn'); return; }
+      this.stopArm(act.slot);
+      this.held[act.slot] = act.partId;
+      this.rig.setHeld(act.slot, act.partId);
+      this.arms[act.slot] = newArmRuntime(0.1);
+      g.hud.toast(t('toast.grabbed', { part: partName(act.partId), slot: slotLabel(act.slot) }), 'good');
+      g.audio.play('grab');
+      return;
+    }
 
     if (act.kind === 'detach') {
       this.action = null;
@@ -524,20 +639,16 @@ export class Player implements WeaponOwner, Combatant {
     };
     if (slot === 'armL' || slot === 'armR') this.stopArm(slot);
 
-    if (act.kind === 'install') {
-      if (!this.consumeSource(act.source)) { this.action = null; g.hud.toast(t('toast.partGone'), 'warn'); return; }
-      const newId = act.partId;
-      if (old && PARTS[old].droppable) g.pickups.addPart(old, dropPos());
-      this.loadout[slot] = newId;
-      g.hud.toast(t('toast.installed', { part: partName(newId), slot: slotLabel(slot) }), 'good');
-      if (slot === 'legs') {
-        // fresh chassis state; keep heading
-        this.loco = createLocoState(this.pos, this.loco.heading);
-      }
-    } else {
-      if (old) g.pickups.addPart(old, dropPos());
-      this.loadout[slot] = null;
-      g.hud.toast(t('toast.removed', { part: old ? partName(old) : '', slot: slotLabel(slot) }));
+    if (!this.consumeSource(act.source)) { this.action = null; g.hud.toast(t('toast.partGone'), 'warn'); return; }
+    const newId = act.partId;
+    // the old arm can't keep holding a plate while it is swapped out
+    if ((slot === 'armL' || slot === 'armR') && this.held[slot]) this.dropHeld(slot, false);
+    if (old && PARTS[old].droppable) g.pickups.addPart(old, dropPos());
+    this.loadout[slot] = newId;
+    g.hud.toast(t('toast.installed', { part: partName(newId), slot: slotLabel(slot) }), 'good');
+    if (slot === 'legs') {
+      // fresh chassis state; keep heading
+      this.loco = createLocoState(this.pos, this.loco.heading);
     }
     this.rig.setPart(slot, this.loadout[slot]);
     if (slot === 'armL' || slot === 'armR') this.arms[slot] = newArmRuntime(0.2);

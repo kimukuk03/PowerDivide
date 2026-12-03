@@ -5,6 +5,7 @@ import { buildPartModel } from '../robot/partModels';
 import { disposeObject, mesh, stdMat } from '../core/utils';
 import { resolveCircle } from '../core/collision';
 import type { Game } from './game';
+import type { Combatant } from './combat';
 
 /** A real part lying on the ground. Installing it removes it; removing a part creates one. */
 export class PartPickup {
@@ -15,8 +16,14 @@ export class PartPickup {
   private vy = 0;
   private t = Math.random() * 10;
   highlighted = false;
-  /** True while the player is installing this pickup (prevents double use). */
-  reserved = false;
+  /** Phase 4: who is installing / grabbing this pickup (one owner at a time; player or NPC). */
+  reservedBy: Combatant | null = null;
+  /** Horizontal velocity while flying (emergency ejection). */
+  readonly vel = new THREE.Vector3();
+  /** True while still in the air (not interactable yet). */
+  get flying() { return this.vy !== 0 || this.group.position.y > 0; }
+  /** True while someone alive holds the reservation. */
+  get reserved() { return !!this.reservedBy && this.reservedBy.alive; }
 
   constructor(readonly partId: string, readonly pos: THREE.Vector3, hop = false) {
     const def = PARTS[partId];
@@ -28,7 +35,8 @@ export class PartPickup {
     const holder = new THREE.Group();
     holder.add(this.model);
     holder.position.y = 0.35;
-    this.model.position.x = def.slotType === 'arm' ? 0.6 : 0;
+    this.model.position.x = def.slotType === 'arm' && !def.held ? 0.6 : 0;
+    if (def.held) this.model.rotation.set(0, 0, 0);
     this.group.add(holder);
 
     this.ringMat = new THREE.MeshBasicMaterial({
@@ -49,6 +57,11 @@ export class PartPickup {
 
   update(dt: number) {
     this.t += dt;
+    if (this.vel.lengthSq() > 1e-4) {
+      this.group.position.addScaledVector(this.vel, dt);
+      // slide to a stop once on the ground
+      if (this.group.position.y <= 0) this.vel.multiplyScalar(Math.exp(-10 * dt));
+    }
     if (this.vy !== 0 || this.group.position.y > 0) {
       this.vy -= 20 * dt;
       this.group.position.y += this.vy * dt;
@@ -105,14 +118,46 @@ export class Pickups {
 
   constructor(private game: Game) {}
 
-  addPart(partId: string, pos: THREE.Vector3, hop = true) {
+  /**
+   * @param vel Phase 4: horizontal launch velocity (emergency ejection). The part flies, lands,
+   *            slides to a stop and is pushed out of terrain every step until it settles.
+   */
+  addPart(partId: string, pos: THREE.Vector3, hop = true, vel?: THREE.Vector3, lift = 1.2) {
     const p = new PartPickup(partId, new THREE.Vector3(pos.x, 0, pos.z), hop);
+    if (hop) p.group.position.y = lift;
+    if (vel) p.vel.set(vel.x, 0, vel.z);
     // keep it out of walls
     resolveCircle(p.group.position, 0.6, this.game.obstacles);
     p.pos.set(p.group.position.x, 0, p.group.position.z);
     this.game.world.add(p.group);
     this.parts.push(p);
     return p;
+  }
+
+  /** Claim a ground part for an install / grab. Fails if gone or claimed by someone else alive. */
+  reservePart(p: PartPickup, by: Combatant): boolean {
+    if (!this.parts.includes(p) || p.flying) return false;
+    if (p.reserved && p.reservedBy !== by) return false;
+    p.reservedBy = by;
+    return true;
+  }
+
+  releasePart(p: PartPickup, by: Combatant) {
+    if (p.reservedBy === by) p.reservedBy = null;
+  }
+
+  /** Removes a ground part if `by` may take it (unclaimed or claimed by `by`). Atomic. */
+  takePart(p: PartPickup, by: Combatant): boolean {
+    if (!this.parts.includes(p)) return false;
+    if (p.reserved && p.reservedBy !== by) return false;
+    this.removePart(p);
+    return true;
+  }
+
+  /** Ground parts within `radius` (NPC foraging). */
+  partsNear(pos: THREE.Vector3, radius: number): PartPickup[] {
+    const r2 = radius * radius;
+    return this.parts.filter((p) => !p.flying && p.group.position.distanceToSquared(pos) <= r2);
   }
 
   removePart(p: PartPickup) {
@@ -171,7 +216,7 @@ export class Pickups {
     let best: PartPickup | null = null;
     let bestD = radius * radius;
     for (const p of this.parts) {
-      if (p.reserved) continue;
+      if (p.reserved || p.flying) continue;
       const dx = p.group.position.x - pos.x, dz = p.group.position.z - pos.z;
       const d = dx * dx + dz * dz;
       if (d < bestD) { bestD = d; best = p; }
@@ -182,7 +227,17 @@ export class Pickups {
   update(dt: number) {
     const player = this.game.player;
     const P = BALANCE.pickups;
-    for (const p of this.parts) p.update(dt);
+    for (const p of this.parts) {
+      const wasFlying = p.flying || p.vel.lengthSq() > 1e-4;
+      p.update(dt);
+      if (wasFlying) {
+        // keep ejected parts out of walls and inside the map
+        const gp = p.group.position;
+        const hit = resolveCircle(gp, 0.5, this.game.obstacles, (b) => b.kind !== 'gap');
+        if (hit) p.vel.multiplyScalar(0.3);
+        p.pos.set(gp.x, 0, gp.z);
+      }
+    }
 
     for (let i = this.resources.length - 1; i >= 0; i--) {
       const r = this.resources[i];

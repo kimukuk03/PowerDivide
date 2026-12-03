@@ -76,6 +76,42 @@ export const ENEMIES: Record<string, EnemyDef> = {
     ],
     drops: { battery: 15, steel: 2, parts: [{ slot: 'armL', chance: 0.25 }, { slot: 'armR', chance: 0.25 }] },
   },
+  // Phase 4: pack hunter (hyena-like). Weak alone, lives in packs of 3-4 (archetype 'packHunter').
+  raider: {
+    id: 'raider',
+    name: 'Raider',
+    hp: 30,
+    radius: 0.5,
+    scale: 0.92,
+    speed: 3.8,
+    aggroRange: 7,
+    bodyColor: 0x9a7a3a,
+    eyeColor: 0xffc020,
+    parts: { armL: 'basic_arm', armR: 'basic_arm' },
+    battery: { max: 40, start: [0.6, 0.8] },
+    attacks: [
+      { kind: 'melee', slot: 'armR', damage: 5, range: 1.7, arcDeg: 90, windup: 0.5, cooldown: 1.25, knockback: 2.5, lunge: 4.5 },
+    ],
+    drops: { battery: 14, steel: 2, parts: [{ slot: 'armL', chance: 1 }, { slot: 'armR', chance: 1 }] },
+  },
+  // Phase 4: scavenger. Avoids fights, picks over abandoned wrecks, flees on wheels (archetype 'scavenger').
+  scavenger: {
+    id: 'scavenger',
+    name: 'Scavenger',
+    hp: 28,
+    radius: 0.55,
+    scale: 0.95,
+    speed: 5.0,
+    aggroRange: 4,
+    bodyColor: 0x56664c,
+    eyeColor: 0x80ff60,
+    parts: { armR: 'basic_arm', legs: 'legs_wheeled' },
+    battery: { max: 44, start: [0.4, 0.6] },
+    attacks: [
+      { kind: 'melee', slot: 'armR', damage: 4, range: 1.6, arcDeg: 80, windup: 0.5, cooldown: 1.4, knockback: 2, lunge: 3 },
+    ],
+    drops: { battery: 12, steel: 3, parts: [{ slot: 'armR', chance: 1 }, { slot: 'legs', chance: 1 }] },
+  },
   gunner: {
     id: 'gunner',
     name: 'Gunner',

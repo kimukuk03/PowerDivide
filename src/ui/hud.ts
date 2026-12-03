@@ -1,6 +1,6 @@
 import { BALANCE } from '../config/balance';
 import { PARTS, type SlotId } from '../config/parts';
-import { effectiveWeapon, loadoutUpkeep, type InteractTarget, type Loadout, type Menu, type Player } from '../game/player';
+import { effectiveWeapon, loadoutUpkeep, type InteractTarget, type Loadout, type Menu, type Player, type RemoveOption } from '../game/player';
 import type { Wreck } from '../game/wreck';
 import { formatTime } from '../core/utils';
 import { abilityReady01 } from '../game/locomotion';
@@ -93,7 +93,7 @@ export class Hud {
 
     // the slot being worked on (install / remove). Detaching from a wreck keeps every slot free.
     const busySlot: SlotId | null = p.action && p.action.kind !== 'detach' ? p.action.slot : null;
-    const busyTag = p.action?.kind === 'remove' ? t('tag.removing') : t('tag.installing');
+    const busyTag = p.action?.kind === 'grab' ? t('tag.working') : t('tag.installing');
 
     // loadout: arms (live weapon state), extra, legs
     for (const slot of ['armL', 'armR'] as const) {
@@ -141,7 +141,7 @@ export class Hud {
       let label: string;
       if (a.kind === 'install') label = t('progress.install', { part: partName(a.partId), slot: slotLabel(a.slot) });
       else if (a.kind === 'detach') label = t('progress.detach', { part: partName(a.partId) });
-      else label = t('progress.remove', { part: partName(p.loadout[a.slot] ?? defaultFor(a.slot)), slot: slotLabel(a.slot) });
+      else label = t('progress.grab', { part: partName(a.partId), slot: slotLabel(a.slot) });
       this.set('progress-label', label);
       $('progress-fill').style.width = `${Math.min(1, a.t / a.total) * 100}%`;
       $('progress-fill').classList.toggle('remove', a.kind !== 'install');
@@ -315,14 +315,26 @@ function renderMenu(p: Player, menu: Menu): string {
       count++;
       rows.push(`<div class="opt"><b>[${count}] ${esc(t('menu.detach'))}</b> <span class="dim">${esc(t('menu.detachNote', { time: Math.max(0.6, def.removeTime) }))}</span></div>`);
     }
+  } else if (menu.kind === 'grab') {
+    rows.push(`<div class="menu-title">${t('menu.grab.title', { part: esc(partName(menu.partId)) })}</div>`);
+    rows.push(`<div class="menu-desc">${esc(partDesc(menu.partId))}</div>`);
+    menu.options.forEach((slot, i) => {
+      const cur = p.held[slot] ? partName(p.held[slot]!) : partName(p.loadout[slot] ?? 'stub');
+      rows.push(`<div class="opt"><b>[${i + 1}] ${esc(slotLabel(slot))}</b>: ${esc(t('menu.grab.opt', { arm: cur }))}</div>`);
+    });
   } else {
     rows.push(`<div class="menu-title">${t('menu.remove.title')}</div>`);
     rows.push(`<div class="menu-desc">${esc(t('menu.remove.desc'))}</div>`);
-    menu.options.forEach((slot: SlotId, i) => {
+    menu.options.forEach((opt: RemoveOption, i) => {
+      const slot = opt.slot;
+      if (opt.kind === 'held') {
+        rows.push(`<div class="opt"><b>[${i + 1}] ${esc(slotLabel(slot))}</b>: ${esc(t('menu.remove.held', { part: partName(p.held[opt.slot] ?? '') }))}</div>`);
+        return;
+      }
       const cur = p.loadout[slot]!;
       const after: Loadout = { ...p.loadout, [slot]: null };
       const result = slot === 'extra' ? t('menu.empty') : partName('stub');
-      rows.push(`<div class="opt"><b>[${i + 1}] ${esc(slotLabel(slot))}</b>: ${esc(partName(cur))} → ${esc(result)} <span class="dim">${esc(t('menu.remove.time', { time: PARTS[cur].removeTime }))}</span>${upkeepLine(p, p.loadout, after)}</div>`);
+      rows.push(`<div class="opt"><b>[${i + 1}] ${esc(slotLabel(slot))}</b>: ${esc(partName(cur))} → ${esc(result)}${upkeepLine(p, p.loadout, after)}</div>`);
     });
   }
   rows.push(`<div class="menu-foot">${esc(t('menu.foot', { n: count }))}</div>`);

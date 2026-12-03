@@ -28,6 +28,14 @@ export const KO: Record<string, string> = {
   'toast.wreckEmpty': '이 잔해에는 회수할 자원이 없습니다',
   'toast.partTaken': '다른 로봇이 이미 회수 중인 파츠입니다',
   'toast.partGone': '파츠가 이미 사라졌습니다',
+  // Phase 4: emergency ejection / scrap plate
+  'toast.ejected': '{part} 비상 분리! ({slot})',
+  'toast.droppedHeld': '{part}을(를) 버렸습니다',
+  'toast.grabbed': '{part}을(를) {slot}으로 들었습니다',
+  'progress.grab': '{slot}으로 {part} 줍는 중 · 이동 불가 · [ESC] 취소',
+  'menu.grab.title': '<b>{part}</b> 줍기 — 들 팔 선택',
+  'menu.grab.opt': '{arm}(으)로 들기 (팔은 그대로 유지, 버튼을 누르면 방어)',
+  'menu.remove.held': '{part} 버리기 (팔은 유지)',
   'death.power': '전력 고갈',
   'death.frame': '기체 파괴',
 
@@ -58,6 +66,13 @@ export const KO: Record<string, string> = {
   'zone.ecoStarve': '③ 배터리 부족 로봇',
   'zone.ecoGraft': '④ NPC 파츠 교체',
   'zone.ecoGrave': '⑤ 잔해 무덤 (자원 경쟁)',
+  // Phase 4 test area + start plate
+  'zone.startPlate': '버려진 철판 — E로 줍기',
+  'zone.pack': '약탈 테스트 구역',
+  'zone.packHome': '① 약탈꾼 무리 서식지',
+  'zone.packHeavy': '② 부상당한 집행자 (처치 후 쟁탈 관찰)',
+  'zone.packScav': '③ 넝마주이 (잔해 수집형)',
+  'zone.packPrey': '④ 무리 사냥감 · 강적 회피 관찰',
 
   // ---- camera presets (core/cameraRig.ts)
   'camera.persp52': '원근 52° (Phase 1)',
@@ -192,8 +207,8 @@ export const KO: Record<string, string> = {
   'menu.runtimeCmp': '예상 가동 시간 {a} → {b}',
   'menu.detach': '떼어내 바닥에 두기',
   'menu.detachNote': '(설치하지 않고 회수, {time}s)',
-  'menu.remove.title': '파츠 제거 — 슬롯 선택',
-  'menu.remove.desc': '제거한 파츠는 바닥에 떨어지며 나중에 다시 이식할 수 있습니다.',
+  'menu.remove.title': '비상 분리 — 슬롯 선택 (즉시)',
+  'menu.remove.desc': '선택 즉시 파츠가 튕겨 나갑니다. 능력과 유지 전력도 즉시 사라집니다. 다시 장착하려면 이식 시간이 필요합니다.',
   'menu.remove.time': '({time}s)',
   'menu.wreck.title': '<b>{name}</b> 잔해 — 회수할 파츠 선택',
   'menu.wreck.desc': '배터리와 고철은 열 때 자동으로 회수했습니다.',
@@ -219,6 +234,7 @@ export const KO: Record<string, string> = {
 
 /** Part names and descriptions by part id (config/parts.ts). */
 export const KO_PARTS: Record<string, { name: string; desc: string }> = {
+  scrap_plate: { name: '찌그러진 철판', desc: '버려진 장갑판. 한 팔로 들고 버튼을 누르면 정면 공격 일부를 막습니다. 정식 방패보다 약하고 막는 범위가 좁습니다. 팔은 그대로 유지됩니다.' },
   stub: { name: '빈 소켓', desc: '비어 있는 팔 소켓. 노출된 배선으로 약하게 찌릅니다.' },
   basic_arm: { name: '고철 팔', desc: '빠르고 값싼 주먹질. 피해는 낮지만 전력 소모가 매우 적습니다.' },
   hammer_arm: { name: '분쇄 팔', desc: '거대한 내려찍기. 넓은 범위, 강한 넉백, 고철 더미 파괴. 유지 전력이 높습니다.' },
@@ -236,6 +252,8 @@ export const KO_PARTS: Record<string, { name: string; desc: string }> = {
 /** Enemy type names by enemy id (config/enemies.ts). 'player' = the player's own wreck. */
 export const KO_ENEMIES: Record<string, string> = {
   scrapper: '고철꾼',
+  raider: '약탈꾼',
+  scavenger: '넝마주이',
   gunner: '사수',
   enforcer: '집행자',
   rover: '로버',

@@ -21,7 +21,7 @@ export type TerrainKind = 'solid' | 'low' | 'debris' | 'gap';
 
 export type PartModelId =
   | 'stub' | 'basic_arm' | 'hammer_arm' | 'gun_arm' | 'laser_arm' | 'blaster_arm' | 'shield_arm'
-  | 'overclock_coil'
+  | 'overclock_coil' | 'scrap_plate'
   | 'legs_biped' | 'legs_tracked' | 'legs_thruster' | 'legs_wheeled';
 
 export interface WeaponStats {
@@ -104,6 +104,12 @@ export interface PartDef {
   droppable: boolean;
   /** Legs cannot be removed on their own in Phase 2, only swapped. */
   removable: boolean;
+  /**
+   * Phase 4: a HELD item (scrap plate), not a limb. An arm grabs it (the arm part stays installed
+   * underneath); while held, that arm uses this part's `weapon` instead of its own. Grabbing is
+   * quick (installTime), dropping is instant. Held items never go into slots or wrecks.
+   */
+  held?: boolean;
   weapon?: WeaponStats;
   legs?: LegsStats;
   modifiers?: { damageMul?: number; rateMul?: number };
@@ -210,6 +216,24 @@ export const PARTS: Record<string, PartDef> = {
     },
     visual: { model: 'shield_arm', color: 0x5a6470, accent: 0x50ffd0 },
   }),
+
+  // Phase 4: start-area scrap plate. Held in an arm's hand (not a limb), weaker & narrower than the
+  // Bulwark Shield, almost free to run.
+  scrap_plate: {
+    id: 'scrap_plate',
+    name: 'Scrap Plate',
+    description: 'A dented armour plate. Grab it with one arm and hold the button to block frontal hits. Weaker and narrower than a real shield.',
+    slotType: 'arm', held: true,
+    upkeep: 0.02, installTime: 0.5, removeTime: 0,
+    droppable: true, removable: true,
+    weapon: {
+      kind: 'shield', style: 'guard',
+      damage: 0, cooldown: 0, windup: 0, range: 0, arcDeg: 0,
+      energy: 0, energyPerSec: 0.05, knockback: 0,
+      shield: { arcDeg: 75, reduction: 0.45, moveMul: 0.85 },
+    },
+    visual: { model: 'scrap_plate', color: 0x6e665a, accent: 0x8a5a30 },
+  },
 
   // ------------------------------------------------------------------ extra
   overclock_coil: {

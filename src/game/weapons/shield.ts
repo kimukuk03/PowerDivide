@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GUARD_RAISED_ANGLE, REST_ANGLE } from '../../robot/rig';
 import { angleDiff, easeOut, yawOf } from '../../core/utils';
 import type { Game } from '../game';
-import { effectiveWeapon, type ArmRuntime, type ArmSlot, type Loadout, type WeaponBehavior, type WeaponCtx, type WeaponOwner } from './types';
+import { effectiveWeapon, type ArmRuntime, type ArmSlot, type HeldItems, type Loadout, type WeaponBehavior, type WeaponCtx, type WeaponOwner } from './types';
 
 /** Seconds for a full raise / lower. */
 const RAISE_TIME = 0.12;
@@ -41,7 +41,7 @@ export const shield: WeaponBehavior = {
  * Rules: only raised shields count; only an attacker inside the frontal arc (centred on
  * owner.aimYaw) is blocked; multiple shields do NOT stack (best single reduction, < 100%).
  */
-export function applyShield(game: Game, owner: WeaponOwner, loadout: Loadout, arms: Record<ArmSlot, ArmRuntime>, hitDir: THREE.Vector3, amount: number): number {
+export function applyShield(game: Game, owner: WeaponOwner, loadout: Loadout, arms: Record<ArmSlot, ArmRuntime>, hitDir: THREE.Vector3, amount: number, held?: HeldItems | null): number {
   if (amount <= 0) return amount;
   const hx = hitDir.x, hz = hitDir.z;
   if (hx * hx + hz * hz < 1e-8) return amount; // no direction (e.g. blast centred on us)
@@ -50,7 +50,7 @@ export function applyShield(game: Game, owner: WeaponOwner, loadout: Loadout, ar
   let bestSlot: ArmSlot | null = null;
   for (const slot of SLOTS) {
     if (!arms[slot].active) continue;
-    const w = effectiveWeapon(loadout, slot);
+    const w = effectiveWeapon(loadout, slot, held);
     if (w.kind !== 'shield' || !w.shield) continue;
     const half = THREE.MathUtils.degToRad(w.shield.arcDeg) / 2;
     if (Math.abs(angleDiff(owner.aimYaw, attackerYaw)) > half) continue;
@@ -61,7 +61,7 @@ export function applyShield(game: Game, owner: WeaponOwner, loadout: Loadout, ar
 
   // --- block feedback at the plate, facing the attacker ---
   const p = new THREE.Vector3();
-  const plate = owner.rig.model(bestSlot)?.fx?.plate;
+  const plate = owner.rig.heldModel(bestSlot)?.fx?.plate ?? owner.rig.model(bestSlot)?.fx?.plate;
   if (plate) plate.getWorldPosition(p);
   else p.set(owner.pos.x + Math.sin(owner.aimYaw) * 0.8, 1.5, owner.pos.z + Math.cos(owner.aimYaw) * 0.8);
   // nudge toward the attacker so sparks appear on the outer face
@@ -78,11 +78,11 @@ export function applyShield(game: Game, owner: WeaponOwner, loadout: Loadout, ar
 }
 
 /** Movement multiplier from raised shields (min of raised shields' moveMul, 1 if none). */
-export function shieldMoveMul(loadout: Loadout, arms: Record<ArmSlot, ArmRuntime>): number {
+export function shieldMoveMul(loadout: Loadout, arms: Record<ArmSlot, ArmRuntime>, held?: HeldItems | null): number {
   let mul = 1;
   for (const slot of SLOTS) {
     if (!arms[slot].active) continue;
-    const w = effectiveWeapon(loadout, slot);
+    const w = effectiveWeapon(loadout, slot, held);
     if (w.kind === 'shield' && w.shield) mul = Math.min(mul, w.shield.moveMul);
   }
   return mul;

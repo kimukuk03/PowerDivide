@@ -87,6 +87,9 @@ export class RobotRig {
   private coreMat: THREE.MeshStandardMaterial;
   private coreBase = new THREE.Color();
 
+  /** Phase 4: held item (scrap plate) per arm: mounted at the hand on the arm's pivot. */
+  private held: Record<'armL' | 'armR', { id: string; model: PartModel; holder: THREE.Group } | null> = { armL: null, armR: null };
+
   flash = 0;
   readonly telegraph: Record<SlotId, number> = { armL: 0, armR: 0, extra: 0, legs: 0 };
   /** 0..1, body lowered (used while installing parts). */
@@ -184,6 +187,30 @@ export class RobotRig {
     }
     s.partId = null;
     this.collectEmissives();
+  }
+
+  /** Phase 4: put a held item (e.g. 'scrap_plate') in an arm's hand, or null to clear it. */
+  setHeld(slot: 'armL' | 'armR', partId: string | null) {
+    const cur = this.held[slot];
+    if (cur) {
+      cur.holder.removeFromParent();
+      disposeObject(cur.holder);
+      this.held[slot] = null;
+    }
+    if (partId) {
+      const model = buildPartModel(PARTS[partId], this.bodyColor);
+      const holder = new THREE.Group();
+      // hand position along the arm (-Y), slightly outward and in front of the forearm
+      holder.position.set(slot === 'armL' ? 0.08 : -0.08, -1.0, 0.12);
+      holder.add(model.object);
+      this.sockets[slot].pivot.add(holder);
+      this.held[slot] = { id: partId, model, holder };
+    }
+    this.collectEmissives();
+  }
+
+  heldModel(slot: 'armL' | 'armR'): PartModel | null {
+    return this.held[slot]?.model ?? null;
   }
 
   setArmAngle(slot: 'armL' | 'armR', angle: number) {

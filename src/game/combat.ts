@@ -58,7 +58,29 @@ export type NpcStateKey =
   | 'salvage'   // 잔해 회수 (battery / scrap)
   | 'graft'     // 파츠 이식
   | 'dormant'   // 절전 (no food around: barely drains, wakes on threats)
-  | 'return';   // 귀환 (leash)
+  | 'return'    // 귀환 (leash)
+  | 'stalk'     // 관찰 (Phase 4: pack/scavenger waiting near a fight or a guarded wreck)
+  | 'regroup';  // 집결 (Phase 4: pack member catching up with its pack)
+
+/**
+ * Phase 4 behaviour archetypes (long-term list in GAME_DESIGN.md; only these are implemented):
+ * - standard:   Phase 3 survivor (default)
+ * - packHunter: hyena-like; lives in a pack of 3-4, shares targets, flanks, loots fights
+ * - scavenger:  avoids fights, picks over abandoned wrecks, flees when attacked
+ */
+export type NpcArchetype = 'standard' | 'packHunter' | 'scavenger';
+export type PackRole = 'leader' | 'striker' | 'flanker';
+
+/** A heard event (Phase 4). NPCs within `radius` of `pos` may react (packs, scavengers). */
+export interface NoiseEvent {
+  pos: THREE.Vector3;
+  /** Hearing radius (m). */
+  radius: number;
+  kind: 'combat' | 'death' | 'explosion';
+  /** Game time (s) it happened. */
+  time: number;
+  source: Combatant | null;
+}
 
 /** Snapshot an NPC exposes for the HUD's overhead labels (read-only, rebuilt per frame). */
 export interface NpcStatus {
@@ -76,4 +98,14 @@ export interface NpcStatus {
   recentlyHurt: boolean;
   /** 0..1 while grafting, else null. */
   graft01: number | null;
+  /** Phase 4 */
+  archetype: NpcArchetype;
+  /** Pack id (shared by its members) or null. */
+  packId: number | null;
+  packRole: PackRole | null;
+  /**
+   * True while it is heading toward the player or toward loot / a fight within ~20 m of the player
+   * (HUD shows an approach warning / edge indicator for these).
+   */
+  approaching: boolean;
 }

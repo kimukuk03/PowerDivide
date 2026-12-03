@@ -4,7 +4,7 @@
  */
 export type SfxName =
   | 'hit' | 'heavyHit' | 'shot' | 'block' | 'explosion' | 'laser' | 'boost' | 'crush' | 'install' | 'pickup'
-  | 'sizzle' | 'plasmaShot' | 'plasmaBoom' | 'shieldUp';
+  | 'sizzle' | 'plasmaShot' | 'plasmaBoom' | 'shieldUp' | 'eject' | 'grab' | 'alert';
 
 interface Voice { type: OscillatorType; f0: number; f1: number; dur: number; gain: number; noise?: boolean }
 
@@ -35,6 +35,16 @@ const PRESETS: Record<SfxName, Voice[]> = {
   crush: [{ type: 'square', f0: 0, f1: 0, dur: 0.2, gain: 0.14, noise: true }, { type: 'square', f0: 140, f1: 60, dur: 0.15, gain: 0.08 }],
   install: [{ type: 'sine', f0: 500, f1: 900, dur: 0.18, gain: 0.08 }],
   pickup: [{ type: 'sine', f0: 700, f1: 1000, dur: 0.08, gain: 0.05 }],
+  // Phase 4: emergency ejection - explosive bolt "ka-chunk" + metal ring
+  eject: [
+    { type: 'square', f0: 0, f1: 0, dur: 0.08, gain: 0.16, noise: true },
+    { type: 'sawtooth', f0: 320, f1: 70, dur: 0.12, gain: 0.12 },
+    { type: 'triangle', f0: 1700, f1: 1500, dur: 0.18, gain: 0.05 },
+  ],
+  // picking up a scrap plate: dull metal scrape
+  grab: [{ type: 'triangle', f0: 260, f1: 180, dur: 0.12, gain: 0.08 }, { type: 'square', f0: 0, f1: 0, dur: 0.06, gain: 0.05, noise: true }],
+  // a pack noticed you / is closing in: two short rising chirps
+  alert: [{ type: 'square', f0: 520, f1: 760, dur: 0.07, gain: 0.05 }, { type: 'square', f0: 760, f1: 980, dur: 0.07, gain: 0.04 }],
 };
 
 export class Audio {
