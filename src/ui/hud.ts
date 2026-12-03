@@ -173,7 +173,7 @@ function legsSummary(id: string) {
   const l = PARTS[id].legs!;
   const traits: string[] = [`${l.maxSpeed} m/s`];
   if (l.turnPenalty >= 0.2) traits.push('slows on sharp turns');
-  if (l.accel < 15) traits.push('steady (slow accel)');
+  if (l.accel < 12) traits.push('steady (slow accel)');
   if (l.roughMul < 0.7) traits.push('bogs down on rough ground');
   if (l.passes.includes('low')) traits.push('rolls over low walls');
   if (l.crushes) traits.push('crushes scrap');

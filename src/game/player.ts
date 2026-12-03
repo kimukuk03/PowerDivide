@@ -7,7 +7,7 @@ import { angleDiff, clamp, damp, yawOf } from '../core/utils';
 import type { Input } from '../core/input';
 import type { PartPickup } from './pickups';
 import type { Game } from './game';
-import { createLocoState, groundBlocks, stepLocomotion, type LocoResult, type LocoState } from './locomotion';
+import { createLocoState, groundBlocks, stepLocomotion, terrainRideHeight, type LocoResult, type LocoState } from './locomotion';
 import {
   WEAPON_BEHAVIORS, applyShield, effectiveWeapon, newArmRuntime, shieldMoveMul,
   type ArmRuntime, type ArmSlot, type Loadout, type WeaponCtx, type WeaponOwner,
@@ -61,6 +61,7 @@ export class Player implements WeaponOwner {
   private repairCd = 0;
   private deadT = 0;
   private sparkT = 0;
+  private ride = 0;
 
   constructor(private game: Game, x: number, z: number) {
     this.pos = new THREE.Vector3(x, 0, z);
@@ -155,7 +156,7 @@ export class Player implements WeaponOwner {
     }, dt);
     this.lastLoco = loco;
     if (loco.iFrames > 0) this.iFrames = Math.max(this.iFrames, loco.iFrames);
-    if (loco.abilityStarted) this.game.audio.play(legs.ability.kind === 'boost' ? 'boost' : 'shot');
+    if (loco.abilityStarted) this.game.audio.play(legs.ability.kind === 'ram' ? 'crush' : legs.ability.kind === 'dash' ? 'shot' : 'boost');
 
     // knockback (separate from chassis velocity)
     if (this.knock.lengthSq() > 1e-4) {
@@ -184,9 +185,10 @@ export class Player implements WeaponOwner {
     // --- visuals ---
     this.rig.root.position.copy(this.pos);
     this.rig.crouch = damp(this.rig.crouch, this.action ? 1 : 0, 10, dt);
+    this.ride = damp(this.ride, terrainRideHeight(legs, this.pos, this.radius, this.game.obstacles), 12, dt);
     this.rig.update(dt, {
       speed: loco.speed, speed01: clamp(loco.speed01, 0, 1.5), moveYaw: legYaw, aimYaw: this.aimYaw,
-      airborne: this.loco.airborne, ability: loco.abilityActive, instantLegs: loco.instantHeading,
+      airborne: Math.max(this.loco.airborne, this.ride), ability: loco.abilityActive, instantLegs: loco.instantHeading,
     });
     this.rig.setCoreLevel(this.battery / BALANCE.battery.max);
     // blink during dash i-frames

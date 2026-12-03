@@ -79,7 +79,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #15171a; col
 .toast.fade { opacity: 0; }
 
 #controls { position: absolute; right: 12px; bottom: 12px; line-height: 1.5; }
-#fps { position: absolute; right: 12px; bottom: 120px; }
+#fps { position: absolute; right: 12px; bottom: 150px; }
 #vignette { position: absolute; inset: 0; opacity: 0;
   background: radial-gradient(ellipse at center, transparent 55%, rgba(255, 40, 20, 0.55) 100%); }
 #vignette.hit { animation: hurt 0.35s ease-out; }

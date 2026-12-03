@@ -3,8 +3,8 @@ import { ENEMIES, type EnemyAttack, type EnemyDef } from '../config/enemies';
 import { PARTS, type LegsStats, type SlotId } from '../config/parts';
 import { RobotRig, armAngle, REST_ANGLE, GUARD_RAISED_ANGLE } from '../robot/rig';
 import { raycastBoxes, resolveCircle } from '../core/collision';
-import { angleDiff, clamp, yawOf } from '../core/utils';
-import { createLocoState, groundBlocks, stepLocomotion, type LocoState } from './locomotion';
+import { angleDiff, clamp, damp, yawOf } from '../core/utils';
+import { createLocoState, groundBlocks, stepLocomotion, terrainRideHeight, type LocoState } from './locomotion';
 import type { Game } from './game';
 
 type State = 'idle' | 'chase' | 'windup' | 'beam' | 'recover' | 'return';
@@ -40,6 +40,7 @@ export class Enemy {
   private boostT = 2 + Math.random() * 3;
   private beamTick = 0;
   private lastPos = new THREE.Vector3();
+  private ride = 0;
   // telegraph visuals
   private teleCone: THREE.Mesh;
   private teleLine: THREE.Mesh;
@@ -293,9 +294,10 @@ export class Enemy {
     // ---- visuals
     this.rig.root.position.copy(this.pos);
     const moveYaw = loco.speed < 0.3 && !loco.instantHeading ? this.facing : loco.heading;
+    this.ride = damp(this.ride, terrainRideHeight(this.legs, this.pos, this.radius, g.obstacles), 12, dt);
     this.rig.update(dt, {
       speed: loco.speed, speed01: clamp(loco.speed01, 0, 1.5), moveYaw, aimYaw: this.facing,
-      airborne: this.loco.airborne, ability: loco.abilityActive, instantLegs: loco.instantHeading,
+      airborne: Math.max(this.loco.airborne, this.ride), ability: loco.abilityActive, instantLegs: loco.instantHeading,
     });
     for (const slot of ['armL', 'armR'] as const) {
       const style = PARTS[this.def.parts[slot] ?? 'stub'].weapon?.style ?? 'jab';

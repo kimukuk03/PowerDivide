@@ -270,7 +270,7 @@ export const PARTS: Record<string, PartDef> = {
     slotType: 'legs', upkeep: 0.25, installTime: 3.5, removeTime: 0,
     droppable: true, removable: false,
     legs: {
-      kind: 'wheeled', maxSpeed: 10.0, accel: 18, decel: 10, turnPenalty: 0.45, turnRate: 6,
+      kind: 'wheeled', maxSpeed: 10.0, accel: 18, decel: 10, turnPenalty: 0.6, turnRate: 6,
       moveDrain: 0.25, roughMul: 0.5, passes: [], crushes: false,
       ability: { kind: 'nitro', cooldown: 4.0, energy: 1.5, duration: 1.2, speed: 1.5 },
     },

@@ -177,6 +177,8 @@ export class Game {
     }
 
     this.camera.update(dt, this.player.pos, this.aimPoint);
+    // re-raycast with this frame's final camera so the reticle/aim never lags a frame
+    this.updateAim();
     this.sun.position.set(this.player.pos.x + 12, 25, this.player.pos.z + 8);
     this.sun.target.position.set(this.player.pos.x, 0, this.player.pos.z);
     this.reticle.position.set(this.aimPoint.x, 0.05, this.aimPoint.z);

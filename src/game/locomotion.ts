@@ -490,3 +490,22 @@ function land(def: LegsStats, s: LocoState) {
   s.abilityT = 0;
   return PH_GROUND;
 }
+
+/**
+ * Visual-only ride height for chassis that drive over low walls / scrap (tracked):
+ * the tallest passable box under the footprint, eased so the robot visibly climbs over it.
+ */
+export function terrainRideHeight(def: LegsStats, pos: { x: number; z: number }, radius: number, boxes: readonly AABB[]): number {
+  if (def.passes.length === 0) return 0;
+  let h = 0;
+  const r = radius * 0.6;
+  for (const b of boxes) {
+    const k = b.kind ?? 'solid';
+    if (!def.passes.includes(k)) continue;
+    const cx = Math.max(b.minX, Math.min(pos.x, b.maxX));
+    const cz = Math.max(b.minZ, Math.min(pos.z, b.maxZ));
+    const dx = pos.x - cx, dz = pos.z - cz;
+    if (dx * dx + dz * dz < r * r) h = Math.max(h, b.height);
+  }
+  return h;
+}
