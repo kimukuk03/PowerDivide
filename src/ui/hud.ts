@@ -230,6 +230,9 @@ export class Hud {
 }
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+/** Phase 5: player weapon energy as actually spent (x BALANCE.battery.playerAttackMul), 2 decimals. */
+const pe = (n: number) => +(n * BALANCE.battery.playerAttackMul).toFixed(3);
+
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const defaultFor = (slot: SlotId) => (slot === 'legs' ? 'legs_biped' : 'stub');
 const upkeepShort = (id: string) => t('hud.upkeepShort', { n: partUpkeep(id).toFixed(2) });
@@ -266,16 +269,16 @@ function weaponLine(w: ReturnType<typeof effectiveWeapon>): string {
   switch (w.kind) {
     case 'laser': {
       const max = w.damage * (w.laser?.maxMul ?? 1);
-      return t('wsum.laser', { kind, min: w.damage.toFixed(0), max: max.toFixed(0), ramp: w.laser?.rampTime ?? 0, range: w.range, e: w.energyPerSec ?? 0 });
+      return t('wsum.laser', { kind, min: w.damage.toFixed(0), max: max.toFixed(0), ramp: w.laser?.rampTime ?? 0, range: w.range, e: pe(w.energyPerSec ?? 0) });
     }
     case 'shield':
-      return t('wsum.shield', { kind, red: Math.round((w.shield?.reduction ?? 0) * 100), arc: w.shield?.arcDeg ?? 0, move: w.shield?.moveMul ?? 1, e: w.energyPerSec ?? 0 });
+      return t('wsum.shield', { kind, red: Math.round((w.shield?.reduction ?? 0) * 100), arc: w.shield?.arcDeg ?? 0, move: w.shield?.moveMul ?? 1, e: pe(w.energyPerSec ?? 0) });
     case 'blaster':
-      return t('wsum.blaster', { kind, dmg: w.damage.toFixed(0), radius: w.blast?.radius ?? 0, rate, range: w.range, e: w.energy });
+      return t('wsum.blaster', { kind, dmg: w.damage.toFixed(0), radius: w.blast?.radius ?? 0, rate, range: w.range, e: pe(w.energy) });
     case 'projectile':
-      return t('wsum.projectile', { kind, dmg: w.damage.toFixed(0), rate, range: w.range, e: w.energy });
+      return t('wsum.projectile', { kind, dmg: w.damage.toFixed(0), rate, range: w.range, e: pe(w.energy) });
     default:
-      return t('wsum.melee', { kind, dmg: w.damage.toFixed(0), rate, range: w.range, e: w.energy });
+      return t('wsum.melee', { kind, dmg: w.damage.toFixed(0), rate, range: w.range, e: pe(w.energy) });
   }
 }
 
@@ -284,7 +287,7 @@ function heldSummary(id: string): string {
   const w = PARTS[id].weapon;
   const sh = w?.shield;
   if (!sh) return partDesc(id);
-  return t('wsum.held', { red: Math.round(sh.reduction * 100), arc: sh.arcDeg, move: sh.moveMul, e: w.energyPerSec ?? 0 });
+  return t('wsum.held', { red: Math.round(sh.reduction * 100), arc: sh.arcDeg, move: sh.moveMul, e: pe(w.energyPerSec ?? 0) });
 }
 
 /** Battery upkeep of a loadout plus held items. */
