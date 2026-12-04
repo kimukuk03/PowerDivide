@@ -1,22 +1,330 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { PropDef } from '../config/level';
-import { mesh, stdMat } from '../core/utils';
+import { mesh } from '../core/utils';
 import type { Terrain } from './terrain';
 
 /**
- * Phase 5 set dressing (pipes, tanks, pylons, factory walls, generators...). Visual only unless
- * `collide` is set, in which case a solid terrain box of w x d x h is registered at (x, z).
- * Owned by the campaign-map work; unknown kinds fall back to a plain box.
+ * Phase 5 set dressing (factories, city blocks, pipes, tanks, pylons, generators, the final
+ * console...). Visual only unless `collide` is set, in which case a solid terrain box of
+ * w x d x h is registered at (x, z) (rotation snapped to 90 degree steps).
+ *
+ * Every prop is built from simple shapes with vertex colours and merged per 50 m chunk into two
+ * meshes (lit + glowing), so a whole map costs a handful of draw calls. All geometry/materials are
+ * created per run and disposed with the world group.
+ *
+ * Kinds (w = local X, d = local Z, h = height):
+ *  factory / warehouse / block  big buildings (collide)       pipe     pipe run along local X on supports
+ *  tank      cylinder tank (r = w/2)                           pylon    power pylon with glowing insulators
+ *  crates    crate stack filling w x d                          conveyor low belt along local X
+ *  generator glowing core cylinder (r = w/2)                   console  final control console (screen faces +Z)
+ *  lamp      lamp post with glowing head                        banner   faction banner on a pole (color)
+ *  gate      gate frame over an opening of width w             grating  broken walkway floor plates + rails
+ *  statue    broken robot statue on a pedestal                  (unknown kinds: plain box)
  */
 export function buildProps(world: THREE.Group, terrain: Terrain, props: PropDef[]) {
+  const chunks = new Map<number, { lit: Piece[]; glow: Piece[] }>();
   for (const p of props) {
-    const w = p.w ?? 1, d = p.d ?? 1, h = p.h ?? 1;
-    const m = mesh(new THREE.BoxGeometry(w, h, d), stdMat(p.color ?? 0x5a5f63, { roughness: 0.8 }), p.x, h / 2, p.z);
-    m.rotation.y = p.rot ?? 0;
-    world.add(m);
+    const key = Math.floor(p.z / 50);
+    let ch = chunks.get(key);
+    if (!ch) { ch = { lit: [], glow: [] }; chunks.set(key, ch); }
+    const b = new PropBuilder(p, ch.lit, ch.glow);
+    (BUILDERS[p.kind] ?? buildBox)(b, p);
     if (p.collide) {
-      const turned = Math.round((p.rot ?? 0) / (Math.PI / 2)) % 2 !== 0;
-      terrain.add({ x: p.x, z: p.z, w: turned ? d : w, d: turned ? w : d, h, kind: 'solid', color: p.color }, m);
+      const w = p.w ?? 1, d = p.d ?? 1, h = p.h ?? 1;
+      const turned = Math.abs(Math.round((p.rot ?? 0) / (Math.PI / 2))) % 2 === 1;
+      const fw = p.kind === 'tank' || p.kind === 'generator' ? w : turned ? d : w;
+      const fd = p.kind === 'tank' || p.kind === 'generator' ? w : turned ? w : d;
+      terrain.add({ x: p.x, z: p.z, w: fw, d: fd, h: Math.max(h, 1.5), kind: 'solid', color: p.color ?? 0x5a5f63 }, null);
     }
   }
+  for (const ch of chunks.values()) {
+    if (ch.lit.length) {
+      const m = mesh(merge(ch.lit), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0.3 }), 0, 0, 0, true);
+      world.add(m);
+    }
+    if (ch.glow.length) {
+      const m = mesh(merge(ch.glow), new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }), 0, 0, 0, false);
+      world.add(m);
+    }
+  }
+}
+
+type Piece = THREE.BufferGeometry;
+
+function merge(pieces: Piece[]) {
+  const g = mergeGeometries(pieces, false) ?? new THREE.BufferGeometry();
+  for (const p of pieces) p.dispose();
+  return g;
+}
+
+/** Adds shapes in the prop's local frame (origin at ground level, yaw = p.rot). */
+class PropBuilder {
+  private frame = new THREE.Matrix4();
+  private m = new THREE.Matrix4();
+  private q = new THREE.Quaternion();
+  private e = new THREE.Euler();
+  private v = new THREE.Vector3();
+  private one = new THREE.Vector3(1, 1, 1);
+  readonly rnd: () => number;
+
+  constructor(p: PropDef, private lit: Piece[], private glowList: Piece[]) {
+    this.frame.compose(new THREE.Vector3(p.x, 0, p.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, p.rot ?? 0, 0)), this.one);
+    let seed = (Math.round(p.x * 13) * 73856093) ^ (Math.round(p.z * 7) * 19349663);
+    this.rnd = () => {
+      seed |= 0; seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  private push(geo: THREE.BufferGeometry, x: number, y: number, z: number, rx: number, ry: number, rz: number, color: number, glow: boolean) {
+    this.e.set(rx, ry, rz, 'YXZ');
+    this.q.setFromEuler(this.e);
+    this.m.compose(this.v.set(x, y, z), this.q, this.one).premultiply(this.frame);
+    const g = geo.index ? geo.toNonIndexed() : geo;
+    if (g !== geo) geo.dispose();
+    g.applyMatrix4(this.m);
+    const c = new THREE.Color(color);
+    const n = g.attributes.position.count;
+    const arr = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) { arr[i * 3] = c.r; arr[i * 3 + 1] = c.g; arr[i * 3 + 2] = c.b; }
+    g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+    g.deleteAttribute('uv');
+    (glow ? this.glowList : this.lit).push(g);
+  }
+
+  /** Box centred at (x, y, z). */
+  box(w: number, h: number, d: number, x: number, y: number, z: number, color: number, yaw = 0, glow = false) {
+    this.push(new THREE.BoxGeometry(w, h, d), x, y, z, 0, yaw, 0, color, glow);
+  }
+
+  /** Vertical cylinder centred at (x, y, z). */
+  cyl(r: number, h: number, x: number, y: number, z: number, color: number, glow = false, seg = 14, rTop = r) {
+    this.push(new THREE.CylinderGeometry(rTop, r, h, seg), x, y, z, 0, 0, 0, color, glow);
+  }
+
+  /** Horizontal cylinder along local X. */
+  hcyl(r: number, len: number, x: number, y: number, z: number, color: number, yaw = 0, glow = false) {
+    this.push(new THREE.CylinderGeometry(r, r, len, 12), x, y, z, 0, yaw, Math.PI / 2, color, glow);
+  }
+
+  glowBox(w: number, h: number, d: number, x: number, y: number, z: number, color: number) {
+    this.box(w, h, d, x, y, z, color, 0, true);
+  }
+}
+
+const shade = (c: number, k: number) => new THREE.Color(c).multiplyScalar(k).getHex();
+
+const BUILDERS: Record<string, (b: PropBuilder, p: PropDef) => void> = {
+  factory: (b, p) => building(b, p, 'factory'),
+  warehouse: (b, p) => building(b, p, 'warehouse'),
+  block: (b, p) => building(b, p, 'block'),
+
+  pipe(b, p) {
+    const len = p.w ?? 10, r = (p.d ?? 0.8) / 2, y = p.h ?? 2.2;
+    const col = p.color ?? 0x3a6a7a;
+    b.hcyl(r, len, 0, y, 0, col);
+    const n = Math.max(2, Math.round(len / 6) + 1);
+    for (let i = 0; i < n; i++) {
+      const x = -len / 2 + 0.4 + ((len - 0.8) * i) / (n - 1);
+      b.box(0.25, y, 0.25, x, y / 2, -r * 0.7, 0x4a4d52);
+      b.box(0.25, y, 0.25, x, y / 2, r * 0.7, 0x4a4d52);
+      b.box(0.3, 0.2, r * 2 + 0.4, x, y - r - 0.1, 0, 0x4a4d52);
+      b.hcyl(r * 1.12, 0.18, x, y, 0, shade(col, 0.7));
+    }
+    // a glowing flow band: energy transport line
+    if (p.color === undefined) b.box(len * 0.98, 0.06, 0.08, 0, y + r * 0.98, 0, 0x30d0ff, 0, true);
+  },
+
+  tank(b, p) {
+    const r = (p.w ?? 4) / 2, h = p.h ?? 5, col = p.color ?? 0x8a8f94;
+    b.cyl(r, h, 0, h / 2, 0, col, false, 20);
+    b.cyl(r, r * 0.4, 0, h + r * 0.2, 0, shade(col, 0.85), false, 20, r * 0.55);
+    for (const y of [0.25, h * 0.5, h - 0.3]) b.cyl(r * 1.03, 0.18, 0, y, 0, shade(col, 0.6), false, 20);
+    b.box(0.5, h, 0.12, 0, h / 2, r + 0.08, 0x3a3c40); // ladder
+    b.box(r * 0.9, 0.35, 0.05, 0, h * 0.65, r * 0.99, 0xd0a020); // hazard plate
+  },
+
+  pylon(b, p) {
+    const h = p.h ?? 9, s = (p.w ?? 1.6) / 2, col = p.color ?? 0x55595e;
+    for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      b.box(0.2, h, 0.2, sx * s * 0.6, h / 2, sz * s * 0.6, col);
+    }
+    for (let y = 1.5; y < h; y += 2) {
+      b.box(s * 1.3, 0.12, 0.12, 0, y, -s * 0.6, col);
+      b.box(s * 1.3, 0.12, 0.12, 0, y, s * 0.6, col);
+      b.box(0.12, 0.12, s * 1.3, -s * 0.6, y, 0, col);
+      b.box(0.12, 0.12, s * 1.3, s * 0.6, y, 0, col);
+    }
+    for (const y of [h - 0.4, h - 2.2]) {
+      const arm = y > h - 1 ? 3.2 : 2.4;
+      b.box(arm * 2, 0.25, 0.3, 0, y, 0, col);
+      for (const sx of [-1, 1]) {
+        b.box(0.22, 0.6, 0.22, sx * arm * 0.9, y - 0.4, 0, 0x2a2c30);
+        b.glowBox(0.3, 0.3, 0.3, sx * arm * 0.9, y - 0.8, 0, 0x40d8ff);
+      }
+    }
+    b.glowBox(0.35, 0.35, 0.35, 0, h + 0.25, 0, 0xff4030);
+  },
+
+  crates(b, p) {
+    const w = p.w ?? 3, d = p.d ?? 2, h = p.h ?? 2.4;
+    const cs = 1.2;
+    const nx = Math.max(1, Math.floor(w / cs)), nz = Math.max(1, Math.floor(d / cs));
+    const cols = [0x6a5a3a, 0x4d6a5a, 0x5a5f6a, 0x7a4a30];
+    for (let i = 0; i < nx; i++) for (let k = 0; k < nz; k++) {
+      const layers = Math.max(1, Math.round((h / cs) * (0.5 + b.rnd() * 0.5)));
+      for (let l = 0; l < layers; l++) {
+        const s = cs * (0.92 - b.rnd() * 0.06);
+        const x = -w / 2 + cs * (i + 0.5) + (b.rnd() - 0.5) * 0.1, z = -d / 2 + cs * (k + 0.5) + (b.rnd() - 0.5) * 0.1;
+        const col = p.color ?? cols[Math.floor(b.rnd() * cols.length)];
+        b.box(s, s, s, x, s / 2 + l * cs * 0.95, z, col, (b.rnd() - 0.5) * 0.2);
+        b.box(s * 1.01, 0.08, s * 1.01, x, s * 0.75 + l * cs * 0.95, z, shade(col, 0.6));
+      }
+    }
+  },
+
+  conveyor(b, p) {
+    const len = p.w ?? 8, wd = p.d ?? 1.4, h = p.h ?? 0.9;
+    b.box(len, 0.12, wd, 0, h, 0, 0x1c1d20);
+    for (const sz of [-1, 1]) b.box(len, 0.3, 0.12, 0, h - 0.05, sz * (wd / 2 + 0.03), 0xc89a20);
+    for (let x = -len / 2 + 0.6; x < len / 2; x += 2) b.box(0.15, h - 0.1, wd * 0.9, x, (h - 0.1) / 2, 0, 0x4a4d52);
+    for (let x = -len / 2 + 0.8; x < len / 2 - 0.5; x += 2.4) b.box(0.7, 0.4, wd * 0.7, x, h + 0.26, 0, 0x6a5a3a);
+  },
+
+  generator(b, p) {
+    const r = (p.w ?? 6) / 2, h = p.h ?? 7, col = p.color ?? 0x4a5058;
+    b.cyl(r * 1.1, 0.8, 0, 0.4, 0, shade(col, 0.8), false, 24);
+    b.cyl(r * 0.55, h, 0, h / 2, 0, 0x40e0ff, true, 18);
+    const bars = 10;
+    for (let i = 0; i < bars; i++) {
+      const a = (i / bars) * Math.PI * 2;
+      b.box(0.3, h, 0.3, Math.cos(a) * r * 0.85, h / 2, Math.sin(a) * r * 0.85, col, -a);
+    }
+    for (const y of [h * 0.33, h * 0.66]) b.cyl(r * 0.9, 0.25, 0, y, 0, col, false, 24);
+    b.cyl(r, 1.0, 0, h + 0.5, 0, shade(col, 0.9), false, 24);
+    b.cyl(r * 0.6, 0.5, 0, h + 1.2, 0, 0x2a2c30, false, 18);
+  },
+
+  console(b, p) {
+    const w = p.w ?? 4, d = p.d ?? 1.6, h = p.h ?? 1.1;
+    b.box(w, h, d, 0, h / 2, 0, 0x30353c);
+    b.box(w * 0.94, 0.08, d * 0.7, 0, h + 0.05, 0.05, 0x1a1c20);
+    // glowing desk panel + tall screen wall behind (the player approaches from +Z)
+    b.glowBox(w * 0.78, 0.06, d * 0.5, 0, h + 0.1, 0.05, 0x40e0ff);
+    b.box(w * 1.1, 3.2, 0.4, 0, 1.6, -d / 2 - 0.3, 0x3a4048);
+    b.glowBox(w * 0.85, 1.4, 0.05, 0, 2.2, -d / 2 - 0.07, 0x30b8e8);
+    for (let i = 0; i < 4; i++) b.glowBox(w * 0.7, 0.06, 0.06, 0, 1.7 + i * 0.3, -d / 2 - 0.03, 0xe0ffff);
+    for (const sx of [-1, 1]) b.glowBox(0.15, 3.2, 0.15, sx * w * 0.55, 1.6, -d / 2 - 0.1, 0xffb020);
+  },
+
+  lamp(b, p) {
+    const h = p.h ?? 4.5, col = p.color ?? 0xffd080;
+    b.box(0.6, 0.3, 0.6, 0, 0.15, 0, 0x3a3c40);
+    b.box(0.18, h, 0.18, 0, h / 2, 0, 0x4a4d52);
+    b.box(1.2, 0.15, 0.2, 0.5, h, 0, 0x4a4d52);
+    b.box(0.6, 0.15, 0.4, 1.0, h - 0.12, 0, 0x2a2c30);
+    b.glowBox(0.5, 0.08, 0.32, 1.0, h - 0.22, 0, col);
+  },
+
+  banner(b, p) {
+    const h = p.h ?? 5, w = p.w ?? 1.4, col = p.color ?? 0xc8d0dc;
+    b.box(0.15, h, 0.15, 0, h / 2, 0, 0x4a4d52);
+    b.box(w + 0.2, 0.1, 0.1, w / 2, h - 0.1, 0, 0x4a4d52);
+    b.box(w, h * 0.55, 0.05, w / 2, h - 0.15 - h * 0.275, 0, col);
+    b.glowBox(w * 0.4, w * 0.4, 0.06, w / 2, h - 0.15 - h * 0.25, 0, 0x40c0ff);
+    b.box(w, 0.12, 0.07, w / 2, h - 0.2 - h * 0.5, 0, 0xd0a020);
+  },
+
+  gate(b, p) {
+    const w = p.w ?? 8, h = p.h ?? 4.5, col = p.color ?? 0x4a4f55;
+    for (const sx of [-1, 1]) {
+      b.box(1.2, h, 1.4, sx * (w / 2 + 0.6), h / 2, 0, col);
+      for (let y = 0.5; y < h - 0.5; y += 1) b.box(1.25, 0.35, 1.45, sx * (w / 2 + 0.6), y, 0, y % 2 < 1 ? 0xd0a020 : 0x1c1c1c);
+      b.glowBox(0.4, 0.4, 0.4, sx * (w / 2 + 0.6), h + 0.25, 0, 0xffa030);
+    }
+    b.box(w + 2.4, 0.6, 0.8, 0, h + 0.1, 0, shade(col, 0.8));
+    for (let i = 0; i < 5; i++) b.glowBox(0.3, 0.2, 0.84, -w / 2 + (w * (i + 0.5)) / 5, h - 0.25, 0, 0xffa030);
+  },
+
+  grating(b, p) {
+    const w = p.w ?? 4, d = p.d ?? 8;
+    b.box(w, 0.06, d, 0, 0.03, 0, 0x4a4d52);
+    for (let z = -d / 2 + 0.5; z < d / 2; z += 1) b.box(w, 0.08, 0.06, 0, 0.06, z, 0x2a2c30);
+    for (const sx of [-1, 1]) {
+      b.box(0.08, 0.08, d, sx * (w / 2 - 0.05), 1.0, 0, 0xd0a020);
+      for (let z = -d / 2 + 0.2; z <= d / 2; z += 2) b.box(0.08, 1.0, 0.08, sx * (w / 2 - 0.05), 0.5, z, 0x5a5f63);
+    }
+  },
+
+  statue(b, p) {
+    const s = (p.h ?? 6) / 6, col = p.color ?? 0x8a8a80;
+    b.box(4 * s, 1.2 * s, 4 * s, 0, 0.6 * s, 0, 0x5a5a55);
+    b.box(1.0 * s, 1.8 * s, 1.2 * s, -0.8 * s, 2.1 * s, 0, col); // legs
+    b.box(1.0 * s, 1.0 * s, 1.2 * s, 0.8 * s, 1.7 * s, 0.1 * s, col, 0.2); // broken leg
+    b.box(2.6 * s, 1.8 * s, 1.6 * s, 0, 3.9 * s, 0, col);
+    b.box(1.2 * s, 0.9 * s, 1.1 * s, 0, 5.25 * s, 0, col);
+    b.glowBox(0.8 * s, 0.15 * s, 0.05, 0, 5.3 * s, 0.57 * s, 0xff6030);
+    b.box(0.7 * s, 2.2 * s, 0.7 * s, -1.75 * s, 3.8 * s, 0, col, 0.3);
+    b.box(0.7 * s, 1.2 * s, 0.7 * s, 2.6 * s, 0.35 * s + 1.2 * s, 1.2 * s, shade(col, 0.8), 1.1); // fallen arm
+  },
+};
+
+/** Buildings: body, roof slab, trim, doors and window strips. Doors on the local +Z face. */
+function building(b: PropBuilder, p: PropDef, style: 'factory' | 'warehouse' | 'block') {
+  const w = p.w ?? 10, d = p.d ?? 8, h = p.h ?? 6;
+  const base = p.color ?? (style === 'block' ? 0x6c7480 : style === 'warehouse' ? 0x5a5448 : 0x4e5358);
+  b.box(w, h, d, 0, h / 2, 0, base);
+  b.box(w + 0.4, 0.4, d + 0.4, 0, h + 0.2, 0, shade(base, 0.65));
+  if (style === 'block') {
+    // clean city block: glowing window bands on every side, parapet lights
+    const win = 0x9ad8ff;
+    for (let y = 1.6; y < h - 0.6; y += 2.2) {
+      b.glowBox(w * 0.86, 0.35, 0.05, 0, y, d / 2 + 0.03, win);
+      b.glowBox(w * 0.86, 0.35, 0.05, 0, y, -d / 2 - 0.03, win);
+      b.glowBox(0.05, 0.35, d * 0.86, w / 2 + 0.03, y, 0, win);
+      b.glowBox(0.05, 0.35, d * 0.86, -w / 2 - 0.03, y, 0, win);
+    }
+    b.box(w * 0.4, h * 0.25, d * 0.4, 0, h + 0.4 + h * 0.125, 0, shade(base, 0.85));
+    b.glowBox(0.3, 0.3, 0.3, 0, h + 0.5 + h * 0.25, 0, 0xff3040);
+    b.box(2.2, 2.6, 0.1, 0, 1.3, d / 2 + 0.05, 0x2a3038);
+    b.glowBox(2.4, 0.1, 0.12, 0, 2.7, d / 2 + 0.06, 0x40c0ff);
+    return;
+  }
+  // industrial: vertical ribs, roller doors with hazard frame, dim window strip, roof vents
+  const rib = shade(base, 0.8);
+  for (let x = -w / 2 + 1; x < w / 2; x += 2.5) {
+    b.box(0.2, h, 0.15, x, h / 2, d / 2 + 0.07, rib);
+    b.box(0.2, h, 0.15, x, h / 2, -d / 2 - 0.07, rib);
+  }
+  for (let z = -d / 2 + 1; z < d / 2; z += 2.5) {
+    b.box(0.15, h, 0.2, w / 2 + 0.07, h / 2, z, rib);
+    b.box(0.15, h, 0.2, -w / 2 - 0.07, h / 2, z, rib);
+  }
+  const doors = Math.max(1, Math.floor(w / 12));
+  for (let i = 0; i < doors; i++) {
+    const x = -w / 2 + (w * (i + 0.5)) / doors;
+    b.box(3.4, 3.4, 0.2, x, 1.7, d / 2 + 0.12, 0x2e3034);
+    b.box(3.8, 0.25, 0.25, x, 3.5, d / 2 + 0.14, 0xd0a020);
+    b.glowBox(0.3, 0.2, 0.2, x + 2.1, 3.3, d / 2 + 0.2, 0xffa030);
+  }
+  const strip = style === 'factory' ? 0xd8b060 : 0x8aa0a8;
+  b.glowBox(w * 0.8, 0.25, 0.05, 0, h - 1.0, -d / 2 - 0.18, shade(strip, 0.6));
+  b.glowBox(0.05, 0.25, d * 0.8, w / 2 + 0.18, h - 1.0, 0, shade(strip, 0.6));
+  b.glowBox(0.05, 0.25, d * 0.8, -w / 2 - 0.18, h - 1.0, 0, shade(strip, 0.6));
+  const vents = Math.max(1, Math.floor((w * d) / 60));
+  for (let i = 0; i < vents; i++) {
+    const x = (b.rnd() - 0.5) * (w - 2), z = (b.rnd() - 0.5) * (d - 2);
+    if (style === 'factory' && i === 0) {
+      b.cyl(0.6, 4, x, h + 2, z, 0x5a4a3a); // chimney
+      b.cyl(0.7, 0.3, x, h + 3.9, z, 0x3a3030);
+    } else b.box(1.4, 0.8, 1.4, x, h + 0.8, z, 0x5a5f63);
+  }
+}
+
+function buildBox(b: PropBuilder, p: PropDef) {
+  const w = p.w ?? 1, d = p.d ?? 1, h = p.h ?? 1;
+  b.box(w, h, d, 0, h / 2, 0, p.color ?? 0x5a5f63);
 }
