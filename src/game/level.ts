@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { LEVEL, type BoxDef, type RectDef } from '../config/level';
+import type { BoxDef, LevelDef, RectDef } from '../config/level';
+import { buildProps } from './props';
 import type { Terrain } from './terrain';
 import { mesh, stdMat } from '../core/utils';
 import { t } from '../i18n';
@@ -10,21 +11,24 @@ import { t } from '../i18n';
  * Everything here is created fresh per run (the world group is disposed on restart),
  * so materials/geometries are not cached at module level.
  */
-export function buildLevel(world: THREE.Group, terrain: Terrain) {
-  const S = LEVEL.halfSize;
+export function buildLevel(world: THREE.Group, terrain: Terrain, L: LevelDef) {
+  const B = L.bounds;
+  const W = B.maxX - B.minX, D = B.maxZ - B.minZ;
+  const cx = (B.minX + B.maxX) / 2, cz = (B.minZ + B.maxZ) / 2;
   const rnd = mulberry(7);
 
   // ground
-  const ground = mesh(new THREE.PlaneGeometry(S * 2 + 20, S * 2 + 20), stdMat(0x2a2926, { roughness: 0.95, metalness: 0.05 }), 0, 0, 0);
+  const ground = mesh(new THREE.PlaneGeometry(W + 20, D + 20), stdMat(0x2a2926, { roughness: 0.95, metalness: 0.05 }), cx, 0, cz);
   ground.rotation.x = -Math.PI / 2;
   ground.castShadow = false;
   world.add(ground);
-  const grid = new THREE.GridHelper(S * 2, S, 0x3a3833, 0x33312d);
-  grid.position.y = 0.01;
+  const gs = Math.ceil(Math.max(W, D) / 2) * 2;
+  const grid = new THREE.GridHelper(gs, gs / 2, 0x3a3833, 0x33312d);
+  grid.position.set(cx, 0.01, cz);
   world.add(grid);
 
   // zones: tinted floor patches with a painted label
-  for (const z of LEVEL.zones) {
+  for (const z of L.zones) {
     if (!z.small) {
     const patch = mesh(new THREE.PlaneGeometry(z.w, z.d), stdMat(z.color, { roughness: 1, metalness: 0 }), z.x, 0.02, z.z);
     patch.rotation.x = -Math.PI / 2;
@@ -34,24 +38,24 @@ export function buildLevel(world: THREE.Group, terrain: Terrain) {
     world.add(makeFloorLabel(t(`zone.${z.id}`), z.x, z.z - z.d / 2 + (z.small ? 0.8 : 1.2), z.danger ? '#ff6a50' : z.small ? '#9fd8e8' : '#c9c2b0', z.small ? 0.6 : 1));
   }
 
-  buildRoad(world, LEVEL.road);
+  for (const r of L.roads) buildRoad(world, r);
 
   // perimeter walls
-  const H = LEVEL.wallHeight;
+  const H = L.wallHeight;
   const addSolid = (x: number, z: number, w: number, d: number, h: number, color: number) => {
     const m = mesh(new THREE.BoxGeometry(w, h, d), stdMat(color, { roughness: 0.85 }), x, h / 2, z);
     world.add(m);
     terrain.add({ x, z, w, d, h, kind: 'solid', color }, m);
   };
-  addSolid(0, -S - 0.5, S * 2 + 2, 1, H, 0x3b3a38);
-  addSolid(0, S + 0.5, S * 2 + 2, 1, H, 0x3b3a38);
-  addSolid(-S - 0.5, 0, 1, S * 2, H, 0x3b3a38);
-  addSolid(S + 0.5, 0, 1, S * 2, H, 0x3b3a38);
+  addSolid(cx, B.minZ - 0.5, W + 2, 1, H, 0x3b3a38);
+  addSolid(cx, B.maxZ + 0.5, W + 2, 1, H, 0x3b3a38);
+  addSolid(B.minX - 0.5, cz, 1, D, H, 0x3b3a38);
+  addSolid(B.maxX + 0.5, cz, 1, D, H, 0x3b3a38);
 
   const junkColors = [0x6b5a45, 0x5a5f63, 0x74603c, 0x4d5850];
   const hazard = makeHazardTexture();
   let lowIndex = 0;
-  LEVEL.obstacles.forEach((o, i) => {
+  L.obstacles.forEach((o, i) => {
     const kind = o.kind ?? 'solid';
     if (kind === 'gap') {
       const g = buildGap(o, hazard);
@@ -71,23 +75,27 @@ export function buildLevel(world: THREE.Group, terrain: Terrain) {
     }
   });
 
-  for (const r of LEVEL.rough) {
+  for (const r of L.rough) {
     terrain.addRough({ minX: r.x - r.w / 2, maxX: r.x + r.w / 2, minZ: r.z - r.d / 2, maxZ: r.z + r.d / 2 });
   }
-  buildRoughVisuals(world, LEVEL.rough, rnd);
+  buildRoughVisuals(world, L.rough, rnd);
 
-  // hazard stripes at the danger arena gate (gate between the two south wall segments)
-  const gate = mesh(new THREE.PlaneGeometry(10, 1.2), hazardMat(hazard, 10 / 1.2), 0, 0.03, -26.3, false);
-  gate.rotation.x = -Math.PI / 2;
-  world.add(gate);
+  // hazard stripes (e.g. the danger arena gate of the test map)
+  for (const dcl of L.decals ?? []) {
+    const gate = mesh(new THREE.PlaneGeometry(dcl.w, dcl.d), hazardMat(hazard, dcl.w / dcl.d), dcl.x, 0.03, dcl.z, false);
+    gate.rotation.x = -Math.PI / 2;
+    world.add(gate);
+  }
 
-  // non-colliding small junk for texture (merged into one mesh), kept off the road and out of pits
+  // Phase 5: set dressing (pipes, tanks, factories...) - colliding props register terrain boxes
+  if (L.props?.length) buildProps(world, terrain, L.props);
+
+  // non-colliding small junk for texture (merged into one mesh), kept off roads and out of pits
   const junk = new Batch();
-  const road = LEVEL.road;
-  const gaps = LEVEL.obstacles.filter((o) => o.kind === 'gap');
-  for (let i = 0; i < 90; i++) {
-    const x = (rnd() * 2 - 1) * (S - 2), z = (rnd() * 2 - 1) * (S - 2);
-    if (inRect(x, z, road, 0.5) || gaps.some((g) => inRect(x, z, g, 0.5))) continue;
+  const gaps = L.obstacles.filter((o) => o.kind === 'gap');
+  for (let i = 0; i < (L.junkCount ?? 90); i++) {
+    const x = B.minX + 2 + rnd() * (W - 4), z = B.minZ + 2 + rnd() * (D - 4);
+    if (L.roads.some((road) => inRect(x, z, road, 0.5)) || gaps.some((g) => inRect(x, z, g, 0.5))) continue;
     const s = 0.15 + rnd() * 0.35;
     junk.box(s * 1.6, s * 0.4, s, x, s * 0.2, z, rnd() * Math.PI, 0x4a4640);
   }

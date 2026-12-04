@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { BALANCE } from '../config/balance';
-import { LEVEL } from '../config/level';
 import { t } from '../i18n';
 import { Enemy } from './enemy';
 import type { Game } from './game';
@@ -54,7 +53,8 @@ export class Ecosystem {
 
   private reinforce() {
     const g = this.game;
-    const R = LEVEL.reinforcements;
+    const R = g.level.reinforcements;
+    if (!R.points.length) return;
     // farthest entry point from the player (never pops in on screen)
     let best = R.points[0];
     let bestD = -1;
@@ -71,7 +71,7 @@ export class Ecosystem {
 
   private dropSupply() {
     const g = this.game;
-    const pts = LEVEL.supplyPoints;
+    const pts = g.level.supplyPoints;
     const free = pts.filter((p) => !this.supplies.some((r) => Math.hypot(r.pos.x - p.x, r.pos.z - p.z) < 3));
     if (!free.length) return;
     const p = free[Math.floor(Math.random() * free.length)];

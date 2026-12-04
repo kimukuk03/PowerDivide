@@ -46,6 +46,8 @@ export interface LocoEnv {
   effects: Effects;
   /** Battery spend callback (movement + ability energy). */
   spend(n: number): void;
+  /** Phase 5: multiplier on movement drain only (abilities keep their full energy). Default 1. */
+  moveDrainMul?: number;
   /** Tracked ram: called each step while ramming with the ram's direction; owner shoves robots it touches. */
   onRam?(dir: THREE.Vector3): void;
 }
@@ -191,7 +193,7 @@ function stepBiped(def: LegsStats, s: LocoState, pos: THREE.Vector3, input: Loco
   const moving = mv.lengthSq() > 0;
   if (moving) s.heading = yawOf(mv.x, mv.z);
   else if (speed < 0.5) s.heading = input.aimYaw;
-  if (moving) env.spend(def.moveDrain * Math.min(1, speed / def.maxSpeed) * dt);
+  if (moving) env.spend((env.moveDrainMul ?? 1) * def.moveDrain * Math.min(1, speed / def.maxSpeed) * dt);
   updateLastSafe(def, s, pos, env);
 
   return result(speed, def.maxSpeed, moving, s.abilityT > 0, started, iFrames, s.heading, false);
@@ -276,7 +278,7 @@ function stepTracked(def: LegsStats, s: LocoState, pos: THREE.Vector3, input: Lo
   }
 
   s.vel.set(hx * speed, 0, hz * speed);
-  env.spend(def.moveDrain * clamp(speed / def.maxSpeed, 0, 1) * dt);
+  env.spend((env.moveDrainMul ?? 1) * def.moveDrain * clamp(speed / def.maxSpeed, 0, 1) * dt);
   updateLastSafe(def, s, pos, env);
 
   return result(speed, def.maxSpeed, moving, s.abilityT > 0, started, 0, s.heading, true);
@@ -361,7 +363,7 @@ function stepWheeled(def: LegsStats, s: LocoState, pos: THREE.Vector3, input: Lo
   if (nitro && chance(35, dt)) env.effects.sparks(_fx.set(pos.x - hx * 0.85, 0.45, pos.z - hz * 0.85), 2, 0xff7030, 2.5);
 
   s.vel.set(hx * speed, 0, hz * speed);
-  env.spend(def.moveDrain * clamp(speed / def.maxSpeed, 0, 1) * dt);
+  env.spend((env.moveDrainMul ?? 1) * def.moveDrain * clamp(speed / def.maxSpeed, 0, 1) * dt);
   updateLastSafe(def, s, pos, env);
 
   return result(speed, def.maxSpeed, moving, nitro && s.abilityT > 0, started, 0, s.heading, true);
@@ -477,7 +479,7 @@ function stepThruster(def: LegsStats, s: LocoState, pos: THREE.Vector3, input: L
   d.phase = phase;
 
   const speed = Math.hypot(s.vel.x, s.vel.z);
-  env.spend(def.moveDrain * clamp(speed / def.maxSpeed, 0, 1) * dt);
+  env.spend((env.moveDrainMul ?? 1) * def.moveDrain * clamp(speed / def.maxSpeed, 0, 1) * dt);
   if (phase === PH_GROUND) updateLastSafe(def, s, pos, env);
 
   const active = phase !== PH_GROUND;

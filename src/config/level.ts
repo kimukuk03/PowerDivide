@@ -50,6 +50,31 @@ export interface EnemySpawnDef {
   loadout?: Partial<Record<'armL' | 'armR' | 'extra' | 'legs', string | null>>;
 }
 
+/** Phase 5: a progression region of the campaign map (ordered: index 0 = first region). */
+export interface RegionDef {
+  /** i18n ids: zone.<id> (name), objective.<id> (objective text while inside). */
+  id: string;
+  rect: RectDef;
+  /** Where the objective marker points while the player is in this region (usually its exit). */
+  exit: { x: number; z: number };
+  /** Battery recharged per second while the player stands inside (power plant). */
+  charge?: number;
+}
+
+/**
+ * Phase 5: visual set dressing (pipes, tanks, pylons, factory walls...). Built by game/props.ts.
+ * `collide: true` also registers a solid AABB of w x d x h at (x, z) (rot snapped to 90 deg steps).
+ */
+export interface PropDef {
+  kind: string;
+  x: number; z: number;
+  /** Yaw in radians. */
+  rot?: number;
+  w?: number; d?: number; h?: number;
+  color?: number;
+  collide?: boolean;
+}
+
 /** Pre-placed wreck for the ecosystem test area. */
 export interface WreckSpawnDef {
   type: string; x: number; z: number;
@@ -353,4 +378,56 @@ export const LEVEL = {
     { x: -28, z: -48, amount: 5 },     // west junk
     { x: 30, z: -2, amount: 4 },       // gun nest
   ],
+};
+
+/** Phase 5: one playable map (the dev test map or the campaign). */
+export interface LevelDef {
+  id: 'test' | 'campaign';
+  bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
+  wallHeight: number;
+  playerStart: { x: number; z: number };
+  zones: ZoneDef[];
+  roads: RectDef[];
+  obstacles: BoxDef[];
+  rough: RectDef[];
+  enemies: EnemySpawnDef[];
+  wrecks: WreckSpawnDef[];
+  parts: { id: string; x: number; z: number }[];
+  batteries: { x: number; z: number; amount: number }[];
+  scrap: { x: number; z: number; amount: number }[];
+  supplyPoints: { x: number; z: number }[];
+  reinforcements: { points: { x: number; z: number }[]; types: string[] };
+  /** Ground hazard stripes (decoration). */
+  decals?: { kind: 'hazard'; x: number; z: number; w: number; d: number }[];
+  /** Small non-colliding junk scattered for texture. */
+  junkCount?: number;
+  props?: PropDef[];
+  /** Campaign only: ordered progression regions. */
+  regions?: RegionDef[];
+  /** Campaign only: the central control console. Reaching it (E) = prototype clear. */
+  goal?: { x: number; z: number; radius: number };
+  /** Campaign: the limited reinforcement / supply upkeep of the test map is off by default. */
+  ecosystemUpkeep?: boolean;
+}
+
+/** The Phase 1-4 development test map (part depot, ECO TEST, pack-raid area). */
+export const TEST_LEVEL: LevelDef = {
+  id: 'test',
+  bounds: { minX: -LEVEL.halfSize, maxX: LEVEL.halfSize, minZ: -LEVEL.halfSize, maxZ: LEVEL.halfSize },
+  wallHeight: LEVEL.wallHeight,
+  playerStart: LEVEL.playerStart,
+  zones: LEVEL.zones,
+  roads: [LEVEL.road],
+  obstacles: LEVEL.obstacles,
+  rough: LEVEL.rough,
+  enemies: LEVEL.enemies,
+  wrecks: LEVEL.wrecks,
+  parts: LEVEL.parts,
+  batteries: LEVEL.batteries,
+  scrap: LEVEL.scrap,
+  supplyPoints: LEVEL.supplyPoints,
+  reinforcements: LEVEL.reinforcements,
+  decals: [{ kind: 'hazard', x: 0, z: -26.3, w: 10, d: 1.2 }],
+  junkCount: 90,
+  ecosystemUpkeep: true,
 };

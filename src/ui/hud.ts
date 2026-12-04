@@ -1,11 +1,12 @@
 import { BALANCE } from '../config/balance';
 import { PARTS, type SlotId } from '../config/parts';
-import { effectiveWeapon, loadoutUpkeep, type InteractTarget, type Loadout, type Menu, type Player, type RemoveOption } from '../game/player';
+import { effectiveWeapon, loadoutUpkeep, partUpkeep, type InteractTarget, type Loadout, type Menu, type Player, type RemoveOption } from '../game/player';
 import type { Wreck } from '../game/wreck';
 import { formatTime } from '../core/utils';
 import { abilityReady01 } from '../game/locomotion';
 import { abilityName, applyStaticText, enemyName, partDesc, partName, slotLabel, t } from '../i18n';
 import { versionLine } from '../version';
+import type { Progression } from '../game/progression';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -79,7 +80,33 @@ export class Hud {
     this.vignette.classList.add('hit');
   }
 
-  update(p: Player, target: InteractTarget | null) {
+  /** Phase 5: big centred region-entry banner (title + subtitle), fades out by itself. */
+  banner(title: string, sub = '') {
+    const el = $('banner');
+    el.innerHTML = `<div class="b-title">${esc(title)}</div>${sub ? `<div class="b-sub">${esc(sub)}</div>` : ''}`;
+    el.classList.remove('hidden', 'show');
+    void el.offsetWidth;
+    el.classList.add('show');
+    clearTimeout(this.bannerTimer);
+    this.bannerTimer = window.setTimeout(() => el.classList.add('hidden'), 4200);
+  }
+  private bannerTimer = 0;
+
+  /** Phase 5: battery gained (auto-absorb / charge): floating "+N" near the battery bar + bar flash. */
+  batteryGain(n: number) {
+    if (n < 0.5) return;
+    const bar = $('bat-fill');
+    bar.classList.remove('gain');
+    void bar.offsetWidth;
+    bar.classList.add('gain');
+    const el = document.createElement('div');
+    el.className = 'bat-float';
+    el.textContent = t('hud.batGain', { n: Math.round(n) });
+    $('vitals').appendChild(el);
+    setTimeout(() => el.remove(), 1300);
+  }
+
+  update(p: Player, target: InteractTarget | null, prog?: Progression) {
     const B = BALANCE.battery;
     const batFrac = Math.max(0, p.battery / B.max);
     $('bat-fill').style.width = `${batFrac * 100}%`;
@@ -133,7 +160,7 @@ export class Hud {
       const name = heldId ? t('hud.heldName', { arm: partName(id), item: partName(heldId) }) : partName(id);
       this.set(`${slot}-name`, name + (busy ? `  ${busyTag}` : live));
       const stats = heldId
-        ? `${heldSummary(heldId)} · ${t('hud.upkeepShort', { n: (PARTS[id].upkeep + PARTS[heldId].upkeep).toFixed(2) })}`
+        ? `${heldSummary(heldId)} · ${t('hud.upkeepShort', { n: (partUpkeep(id) + partUpkeep(heldId)).toFixed(2) })}`
         : `${weaponSummary(p.loadout, slot)} · ${upkeepShort(id)}`;
       this.set(`${slot}-stats`, stats);
       $(`${slot}-cd`).style.width = `${clamp01(bar) * 100}%`;
@@ -177,8 +204,26 @@ export class Hud {
     }
     this.show('menu', !!p.menu);
 
+    // Phase 5: objective panel (campaign) + power-plant charge indicator
+    const obj = prog?.isCampaign ? prog.objectiveText() : '';
+    if (obj) {
+      const tg = prog!.target();
+      let dist = '';
+      if (tg) {
+        const dx = tg.x - p.pos.x, dz = tg.z - p.pos.z;
+        const ang = Math.atan2(dx, -dz) * 180 / Math.PI; // screen-up = world -Z
+        dist = `<span class="obj-arrow" style="transform:rotate(${ang.toFixed(0)}deg)">▲</span> ${Math.round(Math.hypot(dx, dz))}m`;
+      }
+      this.set('obj-region', prog!.regionName());
+      this.set('obj-text', obj);
+      this.set('obj-dist', dist, true);
+    }
+    this.show('objective', !!obj);
+    this.show('charge', !!prog?.charging);
+
     // interaction prompt
-    const prompt = !p.menu && !p.action && target && p.alive ? promptHtml(target) : '';
+    const goalPrompt = prog?.atGoal && p.alive ? `<b>[E]</b> ${esc(t('prompt.goal'))}` : '';
+    const prompt = goalPrompt || (!p.menu && !p.action && target && p.alive ? promptHtml(target) : '');
     if (prompt) this.set('prompt', prompt, true);
     this.show('prompt', !!prompt);
   }
@@ -187,7 +232,7 @@ export class Hud {
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const defaultFor = (slot: SlotId) => (slot === 'legs' ? 'legs_biped' : 'stub');
-const upkeepShort = (id: string) => t('hud.upkeepShort', { n: PARTS[id].upkeep.toFixed(2) });
+const upkeepShort = (id: string) => t('hud.upkeepShort', { n: partUpkeep(id).toFixed(2) });
 
 function promptHtml(target: InteractTarget): string {
   if (target.kind === 'part') {
@@ -200,7 +245,7 @@ function promptHtml(target: InteractTarget): string {
     return `<b>[E]</b> ${esc(t('prompt.part', { part: partName(id) }))} <span class="dim">${esc(previewText(id))}</span>`;
   }
   const w = target.wreck;
-  return `<b>[E]</b> ${esc(t('prompt.wreck', { name: enemyName(w.typeId) }))} <span class="dim">${esc(lootSummary(w))}</span>`;
+  return `<b>[E]</b> ${esc(t('prompt.wreckScrap', { name: enemyName(w.typeId) }))} <span class="dim">${esc(lootSummary(w))}</span>`;
 }
 
 /** "배터리 22 · 고철 3 · 파츠 2" (zeros omitted). */
@@ -208,6 +253,7 @@ function lootSummary(w: Wreck): string {
   const out: string[] = [];
   const bat = Math.floor(w.battery);
   if (bat > 0) out.push(t('loot.battery', { n: bat }));
+  else out.push(t(w.lastBatteryTaker === 'npc' ? 'loot.batteryTaken' : 'loot.batteryNone'));
   if (w.scrap > 0) out.push(t('loot.scrap', { n: w.scrap }));
   const parts = w.intactSlots().length;
   if (parts > 0) out.push(t('loot.parts', { n: parts }));
@@ -244,7 +290,7 @@ function heldSummary(id: string): string {
 /** Battery upkeep of a loadout plus held items. */
 function totalUpkeep(lo: Loadout, held: Record<'armL' | 'armR', string | null>): number {
   let u = loadoutUpkeep(lo);
-  for (const id of Object.values(held)) if (id) u += PARTS[id].upkeep;
+  for (const id of Object.values(held)) if (id) u += partUpkeep(id);
   return u;
 }
 
@@ -308,7 +354,7 @@ function upkeepLineN(p: Player, u0: number, u1: number) {
 
 export function previewText(partId: string): string {
   const def = PARTS[partId];
-  const up = def.upkeep.toFixed(2);
+  const up = partUpkeep(partId).toFixed(2);
   if (def.legs) return t('preview.legs', { speed: def.legs.maxSpeed, ability: abilityName(def.legs.ability.kind), up });
   if (def.weapon) return t('preview.arm', { kind: t(`wkind.${def.weapon.kind}`), up });
   return t('preview.extra', { mods: describeMods(partId), up });
@@ -422,7 +468,7 @@ function renderWreckMenu(w: Wreck, options: SlotId[]): string {
     const summary = partSummary(id);
     rows.push(`<div class="opt${taken ? ' taken' : ''}"><b>[${i + 1}] ${esc(partName(id))}</b> <span class="dim">(${esc(slotLabel(slot))})</span>` +
       `${taken ? ` <span class="worse">${esc(t('menu.wreck.reserved'))}</span>` : ''}` +
-      `<div class="cmp">${esc(summary ? `${summary} · ` : '')}${esc(t('menu.upkeepShortPlus', { n: PARTS[id].upkeep.toFixed(2) }))}</div></div>`);
+      `<div class="cmp">${esc(summary ? `${summary} · ` : '')}${esc(t('menu.upkeepShortPlus', { n: partUpkeep(id).toFixed(2) }))}</div></div>`);
   });
   if (options.length === 0) rows.push(`<div class="opt dim">${esc(t('menu.wreck.none'))}</div>`);
   // destroyed parts: shown for context, not selectable

@@ -91,6 +91,17 @@ export class Effects {
     this.particles.push({ ...p, maxLife: p.life, init: p.mesh.scale.clone() });
   }
 
+  /** Phase 5: a glowing mote flying from `from` to `to` in `life` seconds (battery absorb stream). */
+  energyMote(from: THREE.Vector3, to: THREE.Vector3, color = 0x40e0ff, life = 0.35) {
+    const m = new THREE.Mesh(this.sphere, this.mat(color, 'glow'));
+    m.position.copy(from);
+    m.position.x += (Math.random() - 0.5) * 0.3;
+    m.position.z += (Math.random() - 0.5) * 0.3;
+    m.scale.setScalar(0.07 + Math.random() * 0.05);
+    const v = new THREE.Vector3().subVectors(to, m.position).multiplyScalar(1 / life);
+    this.add({ mesh: m, vel: v, spin: new THREE.Vector3(), life, gravity: 0, bounce: false, baseScale: 1, grow: 0 });
+  }
+
   sparks(pos: THREE.Vector3, count: number, color = 0xffd060, speed = 7) {
     for (let i = 0; i < count; i++) {
       const m = new THREE.Mesh(this.box, this.mat(color, 'basic'));

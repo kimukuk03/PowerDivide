@@ -3,7 +3,6 @@ import { ENEMIES, type EnemyAttack, type EnemyDef } from '../config/enemies';
 import { PARTS, type SlotId } from '../config/parts';
 import { NPC } from '../config/npc';
 import { BALANCE } from '../config/balance';
-import { LEVEL } from '../config/level';
 import { RobotRig, armAngle, REST_ANGLE, GUARD_RAISED_ANGLE } from '../robot/rig';
 import { raycastBoxes, resolveCircle } from '../core/collision';
 import { angleDiff, clamp, damp, dampAngle, yawOf } from '../core/utils';
@@ -169,6 +168,16 @@ export class Enemy implements Combatant {
   private strafeDir = Math.random() < 0.5 ? 1 : -1;
   private strafeT = 0;
   private stuckT = 0;
+  // ---- Phase 5 navigation (game/nav.ts): detour around walls when the straight line is blocked
+  /** Where the current movement intent is heading (set by movement code this step). */
+  private navHint = new THREE.Vector3();
+  private navHintSet = false;
+  private navPath: THREE.Vector3[] | null = null;
+  private navIdx = 0;
+  private navGoal = new THREE.Vector3(1e9, 0, 1e9);
+  private navAge = 0;
+  private navCd = 0;
+  private navStuck = 0;
   private boostT = 2 + Math.random() * 3;
   private lastPos = new THREE.Vector3();
   private ride = 0;
@@ -442,6 +451,7 @@ export class Enemy implements Combatant {
     }
 
     // ---- behaviour of the current mode
+    this.navHintSet = false;
     this.wantMove.set(0, 0, 0);
     this.speedMul = 1;
     this.useAbility = false;
@@ -462,6 +472,7 @@ export class Enemy implements Combatant {
         break;
       case 'return':
         this.wantMove.set(this.home.x - this.pos.x, 0, this.home.z - this.pos.z);
+        this.navTo(this.home.x, this.home.z);
         this.faceMove(dt);
         // leashed heavies regenerate slowly while walking home (Phase 1 rule)
         if (this.leashReturn) this.hp = Math.min(this.def.hp, this.hp + this.def.hp * 0.1 * dt);
@@ -745,6 +756,7 @@ export class Enemy implements Combatant {
     const d = Math.hypot(dx, dz);
     if (d > 0.7) {
       this.wantMove.set(dx, 0, dz);
+      this.navTo(p.x, p.z);
       this.speedMul = this.steerSpeed * (d < 2 ? 0.6 : 1);
       this.faceMove(dt);
       return;
@@ -1217,6 +1229,7 @@ export class Enemy implements Combatant {
     if (!j.arrived) {
       if (d > NPC.salvage.reach + this.radius) {
         this.wantMove.set(dx, 0, dz);
+        this.navTo(tp.x, tp.z);
         this.speedMul = 0.85;
         this.faceMove(dt);
         j.travelT += dt;
@@ -1358,6 +1371,7 @@ export class Enemy implements Combatant {
       return;
     }
     this.wantMove.set(dx, 0, dz);
+    this.navTo(this.wanderGoal.x, this.wanderGoal.z);
     this.speedMul = speedMul;
     this.faceMove(dt);
   }
@@ -1375,9 +1389,11 @@ export class Enemy implements Combatant {
     }
     this.wantMove.copy(this.fleeDir);
     // don't run into the map edge (cornered robots slide along it toward open ground)
-    const edge = LEVEL.halfSize - 8;
-    if (Math.abs(this.pos.x) > edge) this.wantMove.x -= Math.sign(this.pos.x) * 1.5;
-    if (Math.abs(this.pos.z) > edge) this.wantMove.z -= Math.sign(this.pos.z) * 1.5;
+    const B = this.game.level.bounds;
+    if (this.pos.x > B.maxX - 8) this.wantMove.x -= 1.5;
+    if (this.pos.x < B.minX + 8) this.wantMove.x += 1.5;
+    if (this.pos.z > B.maxZ - 8) this.wantMove.z -= 1.5;
+    if (this.pos.z < B.minZ + 8) this.wantMove.z += 1.5;
     this.faceMove(dt);
     if (this.fleeT <= 0) {
       this.fleeCd = this.archetype === 'scavenger' ? NPC.scavenger.flee.cooldown : NPC.flee.cooldown;
@@ -1443,7 +1459,7 @@ export class Enemy implements Combatant {
         }
         const toward = _a.set(dx, 0, dz).multiplyScalar(1 / Math.max(dist, 1e-4));
         if (pr) {
-          if (dist > pr[1] || !this.hasLineOfSight(t)) this.wantMove.copy(toward);
+          if (dist > pr[1] || !this.hasLineOfSight(t)) { this.wantMove.copy(toward); this.navTo(t.pos.x, t.pos.z); }
           else if (dist < pr[0]) this.wantMove.copy(toward).negate();
           else {
             this.strafeT -= dt;
@@ -1453,7 +1469,7 @@ export class Enemy implements Combatant {
           }
         } else {
           const stop = this.meleeRange() * 0.6 + t.radius;
-          if (dist > stop) this.wantMove.copy(toward);
+          if (dist > stop) { this.wantMove.copy(toward); this.navTo(t.pos.x, t.pos.z); }
         }
         // thruster robots hop to reposition now and then
         if (this.combat.legs.ability.kind === 'boost') {
@@ -1702,7 +1718,10 @@ export class Enemy implements Combatant {
   private move(dt: number) {
     const g = this.game;
     const legs = this.combat.legs;
-    if (this.wantMove.lengthSq() > 0) this.wantMove.normalize();
+    if (this.wantMove.lengthSq() > 0) {
+      this.wantMove.normalize();
+      this.applyNav(dt);
+    }
     this.lastPos.copy(this.pos);
     this.locoIn.ability = this.useAbility;
     this.locoIn.speedMul = (this.combat.speed / legs.maxSpeed) * this.speedMul;
@@ -1733,6 +1752,52 @@ export class Enemy implements Combatant {
       speed: loco.speed, speed01: clamp(loco.speed01, 0, 1.5), moveYaw, aimYaw: this.facing,
       airborne: Math.max(this.loco.airborne, this.ride), ability: loco.abilityActive, instantLegs: loco.instantHeading,
     });
+  }
+
+  /** Movement code: the current intent heads to (x, z). */
+  private navTo(x: number, z: number) {
+    this.navHint.set(x, 0, z);
+    this.navHintSet = true;
+  }
+
+  /**
+   * Phase 5: if the straight line to the movement goal is blocked by terrain this chassis can't
+   * cross, follow a grid path around it (game/nav.ts). Paths are reused until the goal moves,
+   * they get old, or the robot gets stuck; planning is rate-limited per NPC and per step.
+   */
+  private applyNav(dt: number) {
+    const nav = this.game.nav;
+    this.navAge += dt;
+    this.navCd -= dt;
+    if (this.loco.airborne > 0) return;
+    const legs = this.combat.legs;
+    const kind = legs.passes.includes('low') ? 'track' : 'walk';
+    const goal = this.navHintSet ? this.navHint : _b.set(this.pos.x + this.wantMove.x * 6, 0, this.pos.z + this.wantMove.z * 6);
+    const d = Math.hypot(goal.x - this.pos.x, goal.z - this.pos.z);
+    if (d < 2.5 || nav.clearLine(kind, this.pos.x, this.pos.z, goal.x, goal.z)) {
+      this.navPath = null;
+      return;
+    }
+    const moved = Math.hypot(goal.x - this.navGoal.x, goal.z - this.navGoal.z) > 2.5;
+    const needPlan = !this.navPath || moved || this.navAge > 4 || this.navStuck > 1;
+    if (needPlan && this.navCd <= 0 && nav.canPlan) {
+      this.navPath = nav.findPath(kind, this.pos, goal);
+      this.navIdx = 0;
+      this.navGoal.copy(goal);
+      this.navAge = 0;
+      this.navStuck = 0;
+      this.navCd = this.navPath ? 0.6 : 1.5;
+    }
+    const path = this.navPath;
+    if (!path) return;
+    while (this.navIdx < path.length - 1 && Math.hypot(path[this.navIdx].x - this.pos.x, path[this.navIdx].z - this.pos.z) < 0.9) this.navIdx++;
+    const wp = path[this.navIdx];
+    const wx = wp.x - this.pos.x, wz = wp.z - this.pos.z;
+    const wl = Math.hypot(wx, wz);
+    if (wl > 1e-3) this.wantMove.set(wx / wl, 0, wz / wl);
+    // stuck while following -> replan soon
+    if (this.pos.distanceTo(this.lastPos) < this.combat.speed * this.speedMul * dt * 0.25) this.navStuck += dt;
+    else this.navStuck = Math.max(0, this.navStuck - dt);
   }
 
   private updateVisuals(dt: number) {

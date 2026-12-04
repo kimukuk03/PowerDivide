@@ -4,7 +4,7 @@
  */
 export type SfxName =
   | 'hit' | 'heavyHit' | 'shot' | 'block' | 'explosion' | 'laser' | 'boost' | 'crush' | 'install' | 'pickup'
-  | 'sizzle' | 'plasmaShot' | 'plasmaBoom' | 'shieldUp' | 'eject' | 'grab' | 'alert';
+  | 'sizzle' | 'plasmaShot' | 'plasmaBoom' | 'shieldUp' | 'eject' | 'grab' | 'alert' | 'absorb';
 
 interface Voice { type: OscillatorType; f0: number; f1: number; dur: number; gain: number; noise?: boolean }
 
@@ -41,6 +41,8 @@ const PRESETS: Record<SfxName, Voice[]> = {
     { type: 'sawtooth', f0: 320, f1: 70, dur: 0.12, gain: 0.12 },
     { type: 'triangle', f0: 1700, f1: 1500, dur: 0.18, gain: 0.05 },
   ],
+  // Phase 5: battery absorb hum (re-triggered while draining a wreck)
+  absorb: [{ type: 'sine', f0: 420, f1: 880, dur: 0.14, gain: 0.05 }, { type: 'triangle', f0: 1320, f1: 1760, dur: 0.1, gain: 0.02 }],
   // picking up a scrap plate: dull metal scrape
   grab: [{ type: 'triangle', f0: 260, f1: 180, dur: 0.12, gain: 0.08 }, { type: 'square', f0: 0, f1: 0, dur: 0.06, gain: 0.05, noise: true }],
   // a pack noticed you / is closing in: two short rising chirps

@@ -227,4 +227,88 @@ export const ENEMIES: Record<string, EnemyDef> = {
     ],
     drops: { battery: 45, steel: 10, parts: [{ slot: 'legs', chance: 1.0 }, { slot: 'armL', chance: 1.0 }, { slot: 'armR', chance: 0.4 }] },
   },
+
+  // ------------------------------------------------------------------ Phase 5 campaign roles
+  // Existing parts only; roles differ by loadout, behaviour numbers and colour (not just more hp).
+
+  /** Industrial worker: tracked hauler with a crusher. Slow, hits hard up close, drops good parts. */
+  worker: {
+    id: 'worker',
+    name: 'Worker',
+    hp: 70,
+    radius: 0.72,
+    scale: 1.15,
+    speed: 2.6,
+    aggroRange: 7,
+    leashRadius: 16,
+    bodyColor: 0x8a7a40,
+    eyeColor: 0xffb020,
+    parts: { armL: 'basic_arm', armR: 'hammer_arm', legs: 'legs_tracked' },
+    battery: { max: 70, start: [0.5, 0.7] },
+    attacks: [
+      { kind: 'melee', slot: 'armR', damage: 15, range: 2.8, arcDeg: 130, windup: 0.9, cooldown: 2.3, knockback: 6, lunge: 3 },
+    ],
+    drops: { battery: 30, steel: 6, parts: [{ slot: 'armR', chance: 1 }, { slot: 'legs', chance: 1 }, { slot: 'armL', chance: 1 }] },
+  },
+  /** Surveillance / scout: lens-eyed laser hoverer that keeps its distance. */
+  sentinel: {
+    id: 'sentinel',
+    name: 'Sentinel',
+    hp: 48,
+    radius: 0.6,
+    scale: 1.0,
+    speed: 3.6,
+    aggroRange: 17,
+    preferredRange: [9, 13],
+    bodyColor: 0x3a4a5a,
+    eyeColor: 0x60e0ff,
+    parts: { armL: 'basic_arm', armR: 'laser_arm', legs: 'legs_thruster' },
+    battery: { max: 80, start: [0.75, 0.9] },
+    attacks: [
+      { kind: 'laser', slot: 'armR', damage: 9, range: 14, arcDeg: 0, windup: 0.9, cooldown: 3.0, beamDuration: 1.3 },
+    ],
+    drops: { battery: 32, steel: 4, parts: [{ slot: 'armR', chance: 1 }, { slot: 'legs', chance: 1 }, { slot: 'armL', chance: 1 }] },
+  },
+  /** Upper-district guard: tidy shield + rivet gun, holds a line in formation with its squad. */
+  warden: {
+    id: 'warden',
+    name: 'Warden',
+    hp: 85,
+    radius: 0.65,
+    scale: 1.1,
+    speed: 3.0,
+    aggroRange: 15,
+    leashRadius: 20,
+    preferredRange: [7, 11],
+    guard: { arcDeg: 110, reduction: 0.6 },
+    bodyColor: 0xb4bcc6,
+    eyeColor: 0x40c0ff,
+    parts: { armL: 'shield_arm', armR: 'gun_arm' },
+    battery: { max: 100, start: [0.8, 0.95] },
+    attacks: [
+      { kind: 'ranged', slot: 'armR', damage: 7, range: 15, arcDeg: 0, windup: 0.7, cooldown: 2.2, projectileSpeed: 20, burst: 2, burstInterval: 0.18 },
+    ],
+    drops: { battery: 45, steel: 6, parts: [{ slot: 'armL', chance: 1 }, { slot: 'armR', chance: 1 }] },
+  },
+  /** Temporary guardian of the central console (stand-in until the real final boss). */
+  guardian: {
+    id: 'guardian',
+    name: 'Guardian',
+    hp: 380,
+    radius: 0.95,
+    scale: 1.6,
+    speed: 2.3,
+    aggroRange: 16,
+    leashRadius: 20,
+    fearless: true,
+    bodyColor: 0xd8c690,
+    eyeColor: 0x40e0ff,
+    parts: { armL: 'blaster_arm', armR: 'hammer_arm', extra: 'overclock_coil', legs: 'legs_tracked' },
+    battery: { max: 200, start: [0.9, 1.0] },
+    attacks: [
+      { kind: 'melee', slot: 'armR', damage: 26, range: 3.4, arcDeg: 150, windup: 0.95, cooldown: 2.2, knockback: 10, lunge: 3 },
+      { kind: 'blaster', slot: 'armL', damage: 16, range: 15, arcDeg: 0, windup: 0.8, cooldown: 2.8, projectileSpeed: 12, blastRadius: 2.6 },
+    ],
+    drops: { battery: 80, steel: 20, parts: [{ slot: 'armL', chance: 1 }, { slot: 'armR', chance: 1 }, { slot: 'extra', chance: 1 }, { slot: 'legs', chance: 1 }] },
+  },
 };

@@ -39,6 +39,9 @@
     <div id="prompt" class="hidden"></div>
     <div id="menu" class="panel hidden"></div>
     <div id="toasts"></div>
+    <div id="objective" class="panel hidden"><div id="obj-region" class="small dim"></div><div id="obj-text"></div><div id="obj-dist" class="small"></div></div>
+    <div id="banner" class="hidden"></div>
+    <div id="charge" class="hidden" data-i18n="hud.charging"></div>
 
     <div id="controls" class="panel small">
       <div class="ctl-title" data-i18n="ctl.title"></div>
@@ -81,7 +84,22 @@
         <span data-i18n="key.v"></span><span data-i18n="ctl.camera"></span>
         <span data-i18n="key.l"></span><span data-i18n="ctl.labels"></span>
       </div>
-      <button id="start-btn" data-i18n="title.start"></button>
+      <div class="title-buttons">
+        <button id="start-btn" data-i18n="title.start"></button>
+        <button id="test-btn" class="secondary" data-i18n="title.test"></button>
+      </div>
+    </div>
+  </div>
+
+  <div id="cleared" class="overlay hidden">
+    <div class="card">
+      <h1 data-i18n="clear.title"></h1>
+      <p data-i18n="clear.sub"></p>
+      <p id="clear-stats"></p>
+      <div class="title-buttons">
+        <button id="clear-restart-btn" data-i18n="clear.restart"></button>
+        <button id="clear-title-btn" class="secondary" data-i18n="clear.toTitle"></button>
+      </div>
     </div>
   </div>
 

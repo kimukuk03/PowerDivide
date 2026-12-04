@@ -2,7 +2,10 @@
 // See i18n/index.ts for the rules. Values may contain {param} placeholders; keys ending in a
 // `data-i18n-html` use in index.html may contain simple inline HTML (<b>, <br>).
 
+import { KO_CAMPAIGN } from './ko.campaign';
+
 export const KO: Record<string, string> = {
+  ...KO_CAMPAIGN,
   // ---- slots
   'slot.armL': '왼팔',
   'slot.armR': '오른팔',
@@ -97,7 +100,27 @@ export const KO: Record<string, string> = {
     '잔해에서 <b>배터리와 고철</b>을 회수하고, 실제로 달려 있던 <b>팔과 하체를 떼어 몸에 이식</b>하세요.<br />' +
     '강한 파츠일수록 전력을 빨리 소모합니다. 위급할 땐 [X]로 파츠를 <b>즉시 비상 분리</b>하세요.<br />' +
     '<b>약탈꾼 무리</b>는 싸움 소리를 듣고 몰려옵니다. 화면 가장자리의 경고 표시를 주시하세요.',
-  'title.start': '시작 (Enter)',
+  'title.start': '게임 시작 (Enter)',
+  'title.test': '개발 테스트 맵 (T)',
+  // ---- Phase 5: campaign / progression / battery absorb
+  'clear.title': '프로토타입 클리어',
+  'clear.sub': '중앙 제어 장치에 도달했다. 에너지 공급망 개방은 다음 단계에서 이어진다.',
+  'clear.stats': '진행 시간 {time} · 처치한 로봇 {kills}대',
+  'clear.restart': '처음부터 (Enter)',
+  'clear.toTitle': '타이틀로',
+  'objective.cleared': '프로토타입 클리어!',
+  'prompt.goal': '중앙 제어 장치 작동 — 프로토타입 클리어',
+  'hud.charging': '⚡ 발전 시설 전력 공급 중 — 배터리 충전',
+  'hud.batGain': '+{n}',
+  'toast.absorbed': '배터리 흡수 +{n}',
+  'toast.absorbFull': '배터리 가득 참 — 잔해에 {n} 남김',
+  'toast.absorbEmpty': '이 잔해의 배터리는 비어 있음',
+  'toast.absorbTaken': '이 잔해의 배터리는 {who}이(가) 이미 흡수함',
+  'who.npc': '다른 로봇',
+  'who.player': '당신',
+  'loot.batteryNone': '배터리 없음',
+  'loot.batteryTaken': '배터리: 다른 로봇이 흡수함',
+  'prompt.wreckScrap': '잔해 조사 — {name} (고철·파츠)',
   'go.title': '기체 정지',
   'go.restart': '다시 시작 (Enter)',
 
@@ -273,6 +296,10 @@ export const KO_PARTS: Record<string, { name: string; desc: string }> = {
 /** Enemy type names by enemy id (config/enemies.ts). 'player' = the player's own wreck. */
 export const KO_ENEMIES: Record<string, string> = {
   scrapper: '고철꾼',
+  worker: '작업 로봇',
+  sentinel: '감시기',
+  warden: '상층 경비병',
+  guardian: '발전소 수호자',
   raider: '약탈꾼',
   scavenger: '넝마주이',
   gunner: '사수',

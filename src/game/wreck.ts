@@ -222,14 +222,32 @@ export class Wreck {
     return false;
   }
 
-  /** Removes up to `max` battery. Returns the amount removed. */
-  takeBattery(max: number): number {
+  /** Phase 5: who last drained battery from this wreck (for "why is it empty?" feedback). */
+  lastBatteryTaker: 'player' | 'npc' | null = null;
+  /** Battery the wreck held when it was created (0 = the robot died of power loss). */
+  initialBattery = -1;
+
+  /** Removes up to `max` battery. Returns the amount removed. Atomic (no double collection). */
+  takeBattery(max: number, by?: { isPlayer: boolean } | null): number {
     const n = Math.max(0, Math.min(this.battery, max));
     this.battery -= n;
     if (this.battery < 0.5) this.battery = 0;
-    if (n > 0) this.touch();
+    if (n > 0) {
+      this.touch();
+      this.lastBatteryTaker = by?.isPlayer ? 'player' : 'npc';
+    }
     return n;
   }
+
+  /** Phase 5: approximate world position of the fallen torso's core (energy stream source). */
+  corePoint(out: THREE.Vector3): THREE.Vector3 {
+    return out.set(
+      this.pos.x + Math.sin(this.fallYaw) * 0.9 * this.scale,
+      0.45 * this.scale,
+      this.pos.z + Math.cos(this.fallYaw) * 0.9 * this.scale,
+    );
+  }
+  private glowT = Math.random();
 
   /** Removes up to `max` scrap (default all). Returns the amount removed. */
   takeScrap(max = Infinity): number {
@@ -493,7 +511,17 @@ export class Wreck {
   update(dt: number) {
     if (this.disposed) return;
     this.age += dt;
+    if (this.initialBattery < 0) this.initialBattery = this.battery;
     this.updateMarker();
+    // Phase 5: wrecks that still hold battery glow cyan at the core (only near the player: cheap)
+    if (this.battery >= 0.5) {
+      this.glowT -= dt;
+      const pp = this.game.player.pos;
+      if (this.glowT <= 0 && Math.abs(pp.x - this.pos.x) < 30 && Math.abs(pp.z - this.pos.z) < 30) {
+        this.glowT = 0.45 + Math.random() * 0.3;
+        this.game.effects.glint(this.corePoint(tmpV), 0x40e0ff, (0.14 + Math.min(0.2, this.battery / 200)) * this.scale, 0.5);
+      }
+    }
     if (this.age > FALL_TIME + BOUNCE_TIME + AFTER_SPARKS_END) return;
 
     if (!this.settled) {

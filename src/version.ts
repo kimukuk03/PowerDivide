@@ -7,7 +7,7 @@ declare const __BUILD_DATE__: string;
 
 export const VERSION = {
   game: 'POWER DIVIDE',
-  phase: 'Phase 4',
+  phase: 'Phase 5',
   channel: 'Development Build',
   commit: typeof __COMMIT__ === 'string' ? __COMMIT__ : 'dev',
   buildDate: typeof __BUILD_DATE__ === 'string' ? __BUILD_DATE__ : '',

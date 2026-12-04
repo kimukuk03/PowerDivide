@@ -3,11 +3,21 @@
 export const BALANCE = {
   battery: {
     max: 100,
-    start: 65,
+    start: 80,
     /** Frame (torso/head/core) upkeep per second, before any parts (legs have their own upkeep). */
     baseUpkeep: 0.3,
     /** Below this fraction the HUD shows a low-power warning. */
     lowWarning: 0.25,
+    /**
+     * Phase 5 (user request: battery should be felt but not rush the player). PLAYER ONLY - NPCs
+     * keep their own multipliers in config/npc.ts. Strong parts still cost proportionally more.
+     * Upkeep (frame + every worn / held part) x this. Phase 4 value = 1.
+     */
+    playerUpkeepMul: 0.25,
+    /** Chassis movement drain x this (special abilities - dash / ram / boost / nitro - keep full cost). */
+    playerMoveMul: 0.4,
+    /** Per-attack / per-second weapon energy x this (lasers & shields included). */
+    playerAttackMul: 0.6,
   },
   durability: {
     max: 100,
@@ -53,6 +63,10 @@ export const BALANCE = {
     batteryRecovery: 0.5,
     /** Player interaction radius for wrecks (m). */
     interactRadius: 2.4,
+    /** Phase 5: the player automatically absorbs a wreck's battery within this radius (m, from the wreck's feet or core). */
+    absorbRadius: 2.6,
+    /** Phase 5: absorb speed (battery / s) - fast but visible. */
+    absorbRate: 45,
     /**
      * Phase 4: 1 = every part a robot actually wore survives in its wreck (user request: hunting a
      * robot for its visible parts is core). < 1 = Phase 3 behaviour (per-enemy drop chances).
@@ -77,6 +91,13 @@ export const BALANCE = {
     /** Same-kind noises closer than this (m) within mergeTime (s) are merged into one. */
     mergeDist: 6,
     mergeTime: 1.5,
+  },
+  /** Phase 5: campaign region activation (NPCs elsewhere are frozen, keeping their state). */
+  regions: {
+    /** NPCs closer than this to the player always simulate (m). */
+    activeRadius: 60,
+    /** Regions within this index distance of the player's region simulate too. */
+    neighbourRange: 0,
   },
   /** Phase 3: limited test-map ecosystem upkeep (not the final respawn design). */
   ecosystem: {

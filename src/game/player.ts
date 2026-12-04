@@ -55,9 +55,15 @@ export type InteractTarget =
 
 export const ALL_SLOTS: SlotId[] = ['armL', 'armR', 'extra', 'legs'];
 
+/** Player's upkeep for one part (Phase 5: x BALANCE.battery.playerUpkeepMul). */
+export function partUpkeep(id: string): number {
+  return PARTS[id].upkeep * BALANCE.battery.playerUpkeepMul;
+}
+
+/** Player's total upkeep for a loadout (frame + parts), per second. */
 export function loadoutUpkeep(loadout: Loadout): number {
-  let u = BALANCE.battery.baseUpkeep;
-  for (const id of Object.values(loadout)) if (id) u += PARTS[id].upkeep;
+  let u = BALANCE.battery.baseUpkeep * BALANCE.battery.playerUpkeepMul;
+  for (const id of Object.values(loadout)) if (id) u += partUpkeep(id);
   return u;
 }
 
@@ -110,7 +116,7 @@ export class Player implements WeaponOwner, Combatant {
 
   get upkeep() {
     let u = loadoutUpkeep(this.loadout);
-    for (const id of Object.values(this.held)) if (id) u += PARTS[id].upkeep;
+    for (const id of Object.values(this.held)) if (id) u += partUpkeep(id);
     return u;
   }
   /** Weapon an arm currently fights with (held item overrides the arm part). */
@@ -151,7 +157,13 @@ export class Player implements WeaponOwner, Combatant {
     this.game.audio.play('pickup', 0.08);
   }
 
+  /** Weapon energy (WeaponOwner): Phase 5 x BALANCE.battery.playerAttackMul. */
   spend(n: number) {
+    this.drain(n * BALANCE.battery.playerAttackMul);
+  }
+
+  /** Raw battery drain (upkeep, movement, abilities). */
+  drain(n: number) {
     this.battery -= n;
     this.spentThisStep += n;
   }
@@ -207,7 +219,8 @@ export class Player implements WeaponOwner, Combatant {
       terrain: this.game.terrain,
       radius: this.radius,
       effects: this.game.effects,
-      spend: (n) => this.spend(n),
+      spend: (n) => this.drain(n),
+      moveDrainMul: BALANCE.battery.playerMoveMul,
       onRam: (dir) => this.ramContact(dir),
     }, dt);
     this.lastLoco = loco;
@@ -232,7 +245,10 @@ export class Player implements WeaponOwner, Combatant {
     if (input.wasPressed('KeyR')) this.tryRepair();
 
     // --- battery drain (frame-rate independent: everything scaled by dt) ---
-    this.spend(this.upkeep * dt);
+    this.drain(this.upkeep * dt);
+
+    // --- Phase 5: automatic battery absorption from nearby wrecks ---
+    this.absorbWrecks(dt);
     this.drainRate = damp(this.drainRate, this.spentThisStep / dt, 1.2, dt);
 
     // --- install / remove progress ---
@@ -318,7 +334,7 @@ export class Player implements WeaponOwner, Combatant {
   interactTarget(): InteractTarget | null {
     if (!this.alive) return null;
     const pick = this.game.pickups.nearestPart(this.pos, BALANCE.player.interactRadius);
-    const wreck = this.game.wrecks.nearest(this.pos, BALANCE.wreck.interactRadius, (w) => w.hasLoot());
+    const wreck = this.game.wrecks.nearest(this.pos, BALANCE.wreck.interactRadius, (w) => w.scrap > 0 || w.intactSlots().length > 0);
     if (pick && wreck) {
       const dp = pick.group.position.distanceToSquared(this.pos);
       const dw = wreck.pos.distanceToSquared(this.pos);
@@ -513,16 +529,7 @@ export class Player implements WeaponOwner, Combatant {
   private openWreck(w: Wreck) {
     const g = this.game;
     let got = false;
-    if (w.battery > 0) {
-      const room = BALANCE.battery.max - this.battery;
-      if (room < 0.5) g.hud.toast(t('toast.batteryFull'), 'warn');
-      else {
-        const n = w.takeBattery(room);
-        this.battery = Math.min(BALANCE.battery.max, this.battery + n);
-        g.hud.toast(t('toast.wreckBattery', { n: Math.round(n) }), 'battery');
-        got = true;
-      }
-    }
+    // Phase 5: battery is absorbed automatically by standing near the wreck (absorbWrecks).
     if (w.scrap > 0) {
       const n = w.takeScrap();
       this.steel += n;
@@ -537,6 +544,68 @@ export class Player implements WeaponOwner, Combatant {
     const options = w.intactSlots();
     if (options.length) this.menu = { kind: 'wreck', wreck: w, options };
     else if (!got) g.hud.toast(t('toast.wreckEmpty'));
+  }
+
+  // ------------------------------------------------------------------ Phase 5 auto absorb
+  private absorbAcc = 0;
+  private absorbIdle = 0;
+  private absorbSfxT = 0;
+  private absorbNotified = new WeakSet<Wreck>();
+  private readonly _core = new THREE.Vector3();
+  private readonly _src = new THREE.Vector3();
+
+  /** Player's own core (energy stream target). */
+  private coreWorld(out: THREE.Vector3) {
+    return out.set(this.pos.x, 1.35 + this.loco.airborne, this.pos.z);
+  }
+
+  /**
+   * Phase 5: standing within BALANCE.wreck.absorbRadius of a wreck (its feet or its fallen core)
+   * drains its battery into ours at absorbRate/s, up to our max; the rest stays in the wreck.
+   * Atomic per step through Wreck.takeBattery, so NPCs and the player never collect the same unit.
+   * Empty wrecks explain why once (dead battery / another robot took it / we are full).
+   */
+  private absorbWrecks(dt: number) {
+    const g = this.game;
+    const R = BALANCE.wreck.absorbRadius;
+    const inRange = (w: Wreck) => {
+      if (Math.hypot(w.pos.x - this.pos.x, w.pos.z - this.pos.z) <= R) return true;
+      w.corePoint(this._src);
+      return Math.hypot(this._src.x - this.pos.x, this._src.z - this.pos.z) <= R;
+    };
+    let w: Wreck | null = null;
+    if (this.loco.airborne <= 0) w = g.wrecks.nearest(this.pos, R + 1.5, (x) => x.battery >= 0.5 && inRange(x));
+    if (w) {
+      const room = BALANCE.battery.max - this.battery;
+      if (room >= 0.5) {
+        const n = w.takeBattery(Math.min(room, BALANCE.wreck.absorbRate * dt), this);
+        this.battery += n;
+        this.absorbAcc += n;
+        this.absorbIdle = 0;
+        if (Math.random() < 0.7) g.effects.energyMote(w.corePoint(this._src), this.coreWorld(this._core));
+        this.absorbSfxT -= dt;
+        if (this.absorbSfxT <= 0) { this.absorbSfxT = 0.13; g.audio.play('absorb', 0.1); }
+        this.rig.flash = Math.max(this.rig.flash, 0.15);
+      } else if (!this.absorbNotified.has(w)) {
+        this.absorbNotified.add(w);
+        g.hud.toast(t('toast.absorbFull', { n: Math.round(w.battery) }), 'battery');
+      }
+    } else {
+      this.absorbIdle += dt;
+      // explain empty wrecks once when the player walks up to them
+      const empty = g.wrecks.nearest(this.pos, BALANCE.wreck.interactRadius, (x) => x.battery < 0.5);
+      if (empty && !this.absorbNotified.has(empty)) {
+        this.absorbNotified.add(empty);
+        if (empty.lastBatteryTaker === 'npc') g.hud.toast(t('toast.absorbTaken', { who: t('who.npc') }));
+        else if (empty.lastBatteryTaker !== 'player') g.hud.toast(t('toast.absorbEmpty'));
+      }
+    }
+    if (this.absorbAcc > 0 && (this.absorbIdle > 0.25 || !w)) {
+      g.hud.toast(t('toast.absorbed', { n: Math.round(this.absorbAcc) }), 'battery');
+      g.hud.batteryGain(this.absorbAcc);
+      g.effects.ringPulse(this.pos, 0x40e0ff, 1.4, 0.35);
+      this.absorbAcc = 0;
+    }
   }
 
   private claimSource(src: PartSource): boolean {

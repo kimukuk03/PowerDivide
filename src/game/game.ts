@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import { BALANCE } from '../config/balance';
-import { LEVEL } from '../config/level';
+import { TEST_LEVEL, type LevelDef } from '../config/level';
+import { CAMPAIGN_LEVEL } from '../config/campaign';
+import { Progression } from './progression';
+import { Nav } from './nav';
+
+/** Phase 5: 'campaign' = the real game (4 regions), 'test' = the dev test map (part depot etc.). */
+export type GameMode = 'campaign' | 'test';
 import { CameraRig } from '../core/cameraRig';
 import { Input } from '../core/input';
 import { separateCircles } from '../core/collision';
@@ -22,7 +28,7 @@ import { Projectiles } from './projectiles';
 import { Terrain } from './terrain';
 import { Audio } from '../core/audio';
 
-type State = 'title' | 'playing' | 'gameover';
+type State = 'title' | 'playing' | 'gameover' | 'cleared';
 
 export class Game {
   readonly renderer: THREE.WebGLRenderer;
@@ -54,6 +60,11 @@ export class Game {
   private robotCache: Combatant[] = [];
 
   private state: State = 'title';
+  /** Phase 5 */
+  mode: GameMode = new URLSearchParams(location.search).get('mode') === 'test' ? 'test' : 'campaign';
+  level: LevelDef = TEST_LEVEL;
+  readonly progression: Progression;
+  nav!: Nav;
   private sun: THREE.DirectionalLight;
   private reticle: THREE.Group;
   private raycaster = new THREE.Raycaster();
@@ -103,8 +114,12 @@ export class Game {
     this.scene.add(this.reticle);
 
     window.addEventListener('resize', () => this.onResize());
+    this.progression = new Progression(this);
     document.getElementById('restart-btn')!.addEventListener('click', () => this.beginRun());
-    document.getElementById('start-btn')!.addEventListener('click', () => this.beginRun());
+    document.getElementById('start-btn')!.addEventListener('click', () => this.beginRun('campaign'));
+    document.getElementById('test-btn')?.addEventListener('click', () => this.beginRun('test'));
+    document.getElementById('clear-restart-btn')?.addEventListener('click', () => this.beginRun());
+    document.getElementById('clear-title-btn')?.addEventListener('click', () => this.toTitle());
 
     this.setupRun();
     this.showOverlay('title');
@@ -116,16 +131,20 @@ export class Game {
     this.world = new THREE.Group();
     this.scene.add(this.world);
     this.terrain = new Terrain(this);
-    buildLevel(this.world, this.terrain);
+    this.level = this.mode === 'test' ? TEST_LEVEL : CAMPAIGN_LEVEL;
+    const L = this.level;
+    buildLevel(this.world, this.terrain, L);
+    this.nav = new Nav(this.terrain, L.bounds);
     this.stats = { kills: 0, time: 0 };
-    this.player = new Player(this, LEVEL.playerStart.x, LEVEL.playerStart.z);
+    this.player = new Player(this, L.playerStart.x, L.playerStart.z);
+    this.progression.reset(L);
     this.noises = [];
-    this.enemies = LEVEL.enemies.map((e) => new Enemy(this, e.type, e.x, e.z, {
+    this.enemies = L.enemies.map((e) => new Enemy(this, e.type, e.x, e.z, {
       faction: e.faction, battery01: e.battery01, loadout: e.loadout, archetype: e.archetype, pack: e.pack, hp01: e.hp01,
     }));
     for (const e of this.enemies) if (e.packKey) this.packs.register(e, e.packKey);
     this.refreshRobots();
-    for (const w of LEVEL.wrecks) {
+    for (const w of L.wrecks) {
       const def = ENEMIES[w.type];
       this.wrecks.spawnPrefab({
         pos: new THREE.Vector3(w.x, 0, w.z), typeId: w.type, bodyColor: def.bodyColor, eyeColor: def.eyeColor,
@@ -133,9 +152,9 @@ export class Game {
       });
     }
     this.ecosystem.reset(this.enemies.length);
-    for (const p of LEVEL.parts) this.pickups.addPart(p.id, new THREE.Vector3(p.x, 0, p.z), false);
-    for (const b of LEVEL.batteries) this.pickups.addResource('battery', b.amount, new THREE.Vector3(b.x, 0, b.z), false, true);
-    for (const s of LEVEL.scrap) this.pickups.addResource('steel', s.amount, new THREE.Vector3(s.x, 0, s.z), false, true);
+    for (const p of L.parts) this.pickups.addPart(p.id, new THREE.Vector3(p.x, 0, p.z), false);
+    for (const b of L.batteries) this.pickups.addResource('battery', b.amount, new THREE.Vector3(b.x, 0, b.z), false, true);
+    for (const s of L.scrap) this.pickups.addResource('steel', s.amount, new THREE.Vector3(s.x, 0, s.z), false, true);
     this.camera.snapTo(this.player.pos);
     this.hud.reset();
     this.deadT = 0;
@@ -157,9 +176,14 @@ export class Game {
     disposeObject(this.world);
   }
 
-  /** Start from the title, or restart after game over. Fully rebuilds the run state. */
-  beginRun() {
-    if (this.state === 'gameover') {
+  /**
+   * Start from the title, or restart after game over / clear. Fully rebuilds the run state.
+   * Phase 5: `mode` switches between the campaign and the dev test map.
+   */
+  beginRun(mode?: GameMode) {
+    const switching = !!mode && mode !== this.mode;
+    if (mode) this.mode = mode;
+    if (this.state === 'gameover' || this.state === 'cleared' || switching) {
       this.teardownRun();
       this.setupRun();
     }
@@ -169,6 +193,15 @@ export class Game {
     this.input.endStep();
     this.labels.clear();
     this.showOverlay(null);
+  }
+
+  /** Back to the title screen (fresh run of the current mode behind it). */
+  toTitle() {
+    this.teardownRun();
+    this.setupRun();
+    this.state = 'title';
+    this.labels.clear();
+    this.showOverlay('title');
   }
 
   hitstop(t: number) {
@@ -195,8 +228,9 @@ export class Game {
       this.updateAim();
     }
 
-    if (this.state === 'title' || this.state === 'gameover') {
-      if (this.input.wasPressed('Enter') || this.input.wasPressed('Space')) this.beginRun();
+    if (this.state === 'title' || this.state === 'gameover' || this.state === 'cleared') {
+      if (this.input.wasPressed('Enter') || this.input.wasPressed('Space')) this.beginRun(this.state === 'title' ? 'campaign' : undefined);
+      else if (this.state === 'title' && this.input.wasPressed('KeyT')) this.beginRun('test');
       this.input.endStep();
     }
 
@@ -223,11 +257,12 @@ export class Game {
     this.sun.target.position.set(this.player.pos.x, 0, this.player.pos.z);
     this.reticle.position.set(this.aimPoint.x, 0.05, this.aimPoint.z);
     this.reticle.visible = this.state === 'playing' && this.player.alive;
+    this.progression.updateVisual(dt);
 
     const near = this.player.interactTarget();
     for (const p of this.pickups.parts) p.highlighted = near?.kind === 'part' && near.pickup === p;
     for (const w of this.wrecks.list) w.highlighted = near?.kind === 'wreck' && near.wreck === w;
-    this.hud.update(this.player, near);
+    this.hud.update(this.player, near, this.progression);
     if (this.state === 'playing') {
       this.labels.update(this.enemies.map((e) => e.statusInfo()), this.camera.camera, this.player.pos, this.container.clientWidth, this.container.clientHeight);
     }
@@ -248,8 +283,12 @@ export class Game {
     const playing = this.state === 'playing';
     if (playing && this.player.alive) this.stats.time += dt;
     this.refreshRobots();
+    this.nav.beginStep();
+    // Phase 5: the final console takes [E] before the player's own interaction handling
+    const cleared = playing && this.progression.update(dt);
     this.player.update(dt, this.input);
-    for (const e of this.enemies) e.update(dt);
+    // Phase 5: far regions are frozen until the player comes near (state kept, no drain)
+    for (const e of this.enemies) if (this.progression.shouldSimulate(e)) e.update(dt);
     // robots shouldn't overlap
     const live = this.enemies.filter((e) => e.alive);
     for (let i = 0; i < live.length; i++) {
@@ -267,12 +306,18 @@ export class Game {
     this.refreshRobots();
     this.projectiles.update(dt);
     this.wrecks.update(dt);
-    if (playing) this.ecosystem.update(dt);
+    if (playing && this.level.ecosystemUpkeep) this.ecosystem.update(dt);
     this.packs.update(dt);
     this.pruneNoises();
     this.pickups.update(dt);
     this.effects.update(dt);
     this.input.endStep();
+
+    if (cleared) {
+      this.state = 'cleared';
+      this.labels.clear();
+      this.showOverlay('cleared');
+    }
 
     if (playing && !this.player.alive) {
       this.deadT += dt;
@@ -341,9 +386,15 @@ export class Game {
     if (hit) this.aimPoint.copy(hit);
   }
 
-  private showOverlay(kind: 'title' | 'gameover' | null) {
+  private showOverlay(kind: 'title' | 'gameover' | 'cleared' | null) {
     document.getElementById('title')!.classList.toggle('hidden', kind !== 'title');
     document.getElementById('gameover')!.classList.toggle('hidden', kind !== 'gameover');
+    document.getElementById('cleared')?.classList.toggle('hidden', kind !== 'cleared');
+    if (kind === 'cleared') {
+      const sec = Math.floor(this.stats.time);
+      document.getElementById('clear-stats')!.textContent =
+        t('clear.stats', { time: `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`, kills: this.stats.kills });
+    }
     if (kind === 'gameover') {
       document.getElementById('go-reason')!.textContent = this.player.deathReason;
       const sec = Math.floor(this.stats.time);
