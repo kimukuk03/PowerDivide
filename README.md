@@ -19,7 +19,7 @@ npm.cmd run dev    # → http://localhost:5173   (package.json이 바뀐 경우�
 시작 화면에서 **게임 시작(Enter)** = 실제 게임(폐기장 → 산업 구역 → 상층 구역 → 중앙 발전 시설), **개발 테스트 맵(T)** = 파츠 보관소가 있는 기존 테스트 맵입니다. 주소에 `?mode=test`를 붙여도 테스트 맵 버튼이 기본이 됩니다.
 
 화면 우측 하단과 시작 화면에 `Phase 5 · Development Build · <커밋>`이 표시됩니다(`*` = 커밋되지 않은 변경 포함, 개발 서버 시작 시점 기준).
-외형 초안 검수 페이지: 개발 서버 실행 후 http://localhost:5173/art-preview.html
+외형 초안 검수 페이지: 개발 서버 실행 후 http://localhost:5173/art-preview.html (아트 규격·Meshy 준비 문서: `ART_GUIDE.md`)
 
 Phase 백업은 Git 태그(`phase1-backup` ~ `phase3-backup`)로 보관합니다. 예전 상태 확인: `git checkout phase3-backup` (돌아오기: `git checkout main`).
 
