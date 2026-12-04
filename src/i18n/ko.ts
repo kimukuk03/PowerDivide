@@ -115,7 +115,7 @@ export const KO: Record<string, string> = {
   'toast.absorbed': '배터리 흡수 +{n}',
   'toast.absorbFull': '배터리 가득 참 — 잔해에 {n} 남김',
   'toast.absorbEmpty': '이 잔해의 배터리는 비어 있음',
-  'toast.absorbTaken': '이 잔해의 배터리는 {who}이(가) 이미 흡수함',
+  'toast.absorbTaken': '다른 로봇이 이미 이 잔해의 배터리를 흡수했습니다',
   'who.npc': '다른 로봇',
   'who.player': '당신',
   'loot.batteryNone': '배터리 없음',

@@ -17,7 +17,7 @@ export const BALANCE = {
     /** Chassis movement drain x this (special abilities - dash / ram / boost / nitro - keep full cost). */
     playerMoveMul: 0.4,
     /** Per-attack / per-second weapon energy x this (lasers & shields included). */
-    playerAttackMul: 0.6,
+    playerAttackMul: 0.35,
   },
   durability: {
     max: 100,

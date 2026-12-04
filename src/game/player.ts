@@ -596,7 +596,7 @@ export class Player implements WeaponOwner, Combatant {
       const empty = g.wrecks.nearest(this.pos, BALANCE.wreck.interactRadius, (x) => x.battery < 0.5);
       if (empty && !this.absorbNotified.has(empty)) {
         this.absorbNotified.add(empty);
-        if (empty.lastBatteryTaker === 'npc') g.hud.toast(t('toast.absorbTaken', { who: t('who.npc') }));
+        if (empty.lastBatteryTaker === 'npc') g.hud.toast(t('toast.absorbTaken'));
         else if (empty.lastBatteryTaker !== 'player') g.hud.toast(t('toast.absorbEmpty'));
       }
     }
