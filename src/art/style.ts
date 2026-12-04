@@ -39,6 +39,9 @@ article h4 { margin: 0 0 4px; font-size: 13px; color: #fff; }
 article h4 em { font-style: normal; font-size: 11px; color: #40c0e0; margin-right: 6px; }
 article p { margin: 3px 0; font-size: 12px; color: #c0c6cc; }
 article b { color: #e8c070; font-weight: 600; margin-right: 4px; }
+.rtitle.sel { background: #1f5a6a; outline: 1px solid #40c0e0; }
+article code { font-size: 11px; color: #9fe0f0; }
+#ctrl section > button { margin-top: 4px; }
 .disclaimer { font-size: 11px; color: #8c96a0; }
 .sw { display: flex; flex-wrap: wrap; gap: 6px 10px; font-size: 11px; margin: -4px 0 10px; padding: 0 4px; }
 `;

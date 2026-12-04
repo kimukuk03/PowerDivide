@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { box, cable, cyl, cylX, m, sph, type Palette } from './kit';
+import { bbox, box, cable, cyl, cylX, hose, jointX, m, piston, prism, sph, type Palette } from './kit';
 
 /**
  * Leg / chassis drafts. Same convention as src/robot/legModels.ts:
@@ -38,28 +38,42 @@ function biped(c: Ctx): LegsDraft {
   const g = new THREE.Group();
   const { pal, up } = c;
   const h = BIPED_HIP[c.prop];
-  const joint = pal.joint();
-  g.add(m(box(0.62, 0.22, 0.4), joint, 0, h, 0));
+  const joint = pal.joint(), inner = pal.inner(), trim = pal.trim(), rod = pal.rod();
+  // pelvis block + crotch armour
+  g.add(m(bbox(0.56, 0.2, 0.38, 0.03), joint, 0, h, 0));
+  g.add(m(prism([[0, 0.08], [0.06, 0.05], [0.04, -0.14], [0, -0.16]], 0.24), pal.armor2('crotch'), 0, h, 0.18));
   const reach = h - 0.05;
-  const T = (reach - 0.14) * 0.46, S = (reach - 0.14) * 0.54;
+  const T = (reach - 0.2) * 0.45, S = (reach - 0.2) * 0.55;
   for (const sx of [1, -1]) {
     const leg = new THREE.Group();
-    leg.position.set(sx * 0.25, reach, 0);
-    const armor = pal.armor('leg' + sx);
-    leg.add(m(box(0.24, T, 0.28), armor, 0, -T / 2, 0));
-    leg.add(m(sph(0.13, 10, 8), joint, 0, -T, 0));
-    // chunky SD boot: shin widens toward the ankle
-    leg.add(m(cyl(0.17, 0.2, S, 4).rotateY(Math.PI / 4), armor, 0, -T - S / 2, 0));
-    leg.add(m(box(0.38, 0.15, 0.58), pal.armor2('foot' + sx), 0, -reach + 0.075, 0.08));
-    leg.add(m(box(0.3, 0.06, 0.12), up ? pal.trim() : joint, 0, -reach + 0.12, 0.38));
+    leg.position.set(sx * 0.27, reach, 0);
+    const armor = pal.armor('leg' + sx), armor2 = pal.armor2('leg' + sx);
+    jointX(leg, 0.11, 0.18, joint, up ? trim : inner, 0, 0, 0); // hip hinge
+    // thigh: frame bone + armour shell + layered front plate
+    leg.add(m(box(0.11, T, 0.11), inner, 0, -T / 2, 0));
+    leg.add(m(bbox(0.22, T * 0.78, 0.26, 0.03), armor, 0, -T * 0.48, 0.01));
+    leg.add(m(bbox(0.16, T * 0.55, 0.04, 0.012), armor2, 0, -T * 0.45, 0.15));
+    // knee hinge + knee pad
+    jointX(leg, 0.11, 0.24, joint, up ? trim : inner, 0, -T, 0);
+    leg.add(m(prism([[0, -0.1], [0.08, -0.05], [0.08, 0.1], [0, 0.13]], 0.24), armor2, 0, -T, 0.09));
+    // chunky SD shin (widens toward the ankle) + front shin plate + calf piston
+    leg.add(m(cyl(0.16, 0.2, S, 4).rotateY(Math.PI / 4), armor, 0, -T - S / 2, 0));
+    leg.add(m(bbox(0.2, S * 0.62, 0.05, 0.012), armor2, 0, -T - S * 0.45, 0.17, -0.1));
+    leg.add(piston(V(0, -T - 0.02, -0.13), V(0, -T - S + 0.04, -0.2), joint, rod, 0.035));
+    // ankle + layered foot: sole, upper, sloped toe cap, heel block
+    leg.add(m(cylX(0.08, 0.2, 10), joint, 0, -reach + 0.17, 0));
+    leg.add(m(bbox(0.36, 0.07, 0.6, 0.02), inner, 0, -reach + 0.035, 0.08));
+    leg.add(m(bbox(0.32, 0.1, 0.4, 0.025), armor2, 0, -reach + 0.11, 0.04));
+    leg.add(m(prism([[0, 0], [0.16, 0], [0.16, 0.04], [0, 0.13]], 0.32), armor, 0, -reach + 0.07, 0.22));
+    leg.add(m(bbox(0.24, 0.12, 0.12, 0.02), joint, 0, -reach + 0.1, -0.2));
     if (up) {
-      leg.add(m(box(0.24, 0.22, 0.1), pal.armor2('knee'), 0, -T, 0.16, -0.2));
-      leg.add(m(box(0.06, T * 0.9, 0.3), pal.armor2('skirt'), sx * 0.15, -T / 2, 0));
+      leg.add(m(box(0.3, 0.025, 0.04), trim, 0, -reach + 0.2, 0.36));
+      leg.add(m(bbox(0.05, T * 0.85, 0.3, 0.012), armor2, sx * 0.14, -T / 2, 0));
       leg.add(m(box(0.04, 0.12, 0.04), pal.glow(pal.core, 0.7), sx * 0.19, -T - S * 0.4, 0.12));
     } else if (sx < 0) {
-      // exposed hydraulic piston + cable on the salvaged right leg
-      leg.add(m(cyl(0.035, 0.035, S * 0.9, 6), pal.trim(), 0, -T - S / 2, -0.2));
-      leg.add(cable(V(0.05, -T + 0.05, -0.15), V(0.06, -T - S * 0.8, -0.22), pal.patch()));
+      // salvaged right leg: exposed hose + wrong-colour shin plate
+      leg.add(hose([V(0.06, -T + 0.05, -0.15), V(0.12, -T - S * 0.4, -0.2), V(0.06, -T - S * 0.85, -0.22)], 0.018, pal.patch()));
+      leg.add(m(bbox(0.2, S * 0.4, 0.05, 0.012), pal.armor('foreignshin'), 0.02, -T - S * 0.35, 0.18, -0.1, 0, 0.08));
     } else {
       leg.add(m(box(0.12, 0.1, 0.03), pal.patch(), 0.05, -T - S * 0.4, 0.19, 0, 0, 0.3));
     }
@@ -76,7 +90,8 @@ function tracked(c: Ctx): LegsDraft {
   const rubber = new THREE.MeshStandardMaterial({ color: 0x1c1d20, roughness: 0.95, metalness: 0.1 });
   const plate = new THREE.MeshStandardMaterial({ color: up ? 0x2a2c30 : 0x3a3530, roughness: 0.7, metalness: 0.5 });
   const joint = pal.joint();
-  g.add(m(box(0.64, 0.32, 0.9), pal.armor('hull'), 0, 0.5, 0));
+  g.add(m(bbox(0.64, 0.32, 0.9, 0.04), pal.armor('hull'), 0, 0.5, 0));
+  for (const sx of [1, -1]) for (const z of [0.3, -0.3]) g.add(piston(V(sx * 0.3, 0.62, z), V(sx * 0.42, 0.3, z * 1.1), joint, pal.rod(), 0.03));
   g.add(m(box(0.56, 0.12, 0.4), joint, 0, h - 0.04, 0));
   // front headlight / tow block
   g.add(m(box(0.4, 0.14, 0.1), up ? pal.trim() : joint, 0, 0.42, 0.48));
@@ -123,10 +138,11 @@ function wheeled(c: Ctx): LegsDraft {
   const R = 0.42;
   const tyre = new THREE.MeshStandardMaterial({ color: 0x1b1c1f, roughness: 0.95, metalness: 0.05 });
   const joint = pal.joint();
-  g.add(m(box(0.6, 0.22, 0.42), pal.armor('whip'), 0, h, 0));
+  g.add(m(bbox(0.6, 0.22, 0.42, 0.03), pal.armor('whip'), 0, h, 0));
   for (const sx of [1, -1]) {
     // wheel-leg strut from hip down to the axle
-    g.add(m(box(0.14, h - R + 0.06, 0.2), pal.armor('strut' + sx), sx * 0.34, (h + R) / 2, 0));
+    g.add(m(bbox(0.14, h - R + 0.06, 0.2, 0.02), pal.armor('strut' + sx), sx * 0.34, (h + R) / 2, 0));
+    g.add(piston(V(sx * 0.3, h - 0.05, -0.14), V(sx * 0.45, R + 0.05, -0.12), joint, pal.rod(), 0.03));
     const w = new THREE.Group();
     w.position.set(sx * 0.55, R, 0);
     if (!up && sx < 0) w.rotation.z = 0.08; // lower: bent axle (camber)
