@@ -3,9 +3,11 @@
 // `data-i18n-html` use in index.html may contain simple inline HTML (<b>, <br>).
 
 import { KO_CAMPAIGN } from './ko.campaign';
+import { KO_DEBUG } from './ko.debug';
 
 export const KO: Record<string, string> = {
   ...KO_CAMPAIGN,
+  ...KO_DEBUG,
   // ---- slots
   'slot.armL': '왼팔',
   'slot.armR': '오른팔',

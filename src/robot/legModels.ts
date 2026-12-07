@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { PartDef } from '../config/parts';
+import type { RobotLook } from './contract';
 import { clamp, damp, mesh, stdMat } from '../core/utils';
 import type { LegsAnim, PartModel } from './partModels';
 
@@ -7,11 +8,14 @@ import type { LegsAnim, PartModel } from './partModels';
  * Leg / chassis models.
  * Convention: origin = ground centre under the robot, forward = +Z, robot's left = +X.
  * Each model reports `hipHeight` (where the upper body sits) and animates itself via `animate`.
- * `bodyColor` is the robot's frame colour so legs match the owner's paint.
+ * `look` is the robot's visual identity (frame colour, tier) so legs match the owner.
+ * Phase 6 (Agent A owns this file): bipeds expose hip / knee / ankle joints, armour is tagged with
+ * tagArmor() (zones thigh / shin / foot / pelvis, chassisOuter / chassis), animate() gets LegsAnim.
  */
-export type LegsBuilder = (def: PartDef, bodyColor: number) => PartModel;
+export type LegsBuilder = (def: PartDef, look: RobotLook) => PartModel;
 
-function biped(_def: PartDef, bodyColor: number): PartModel {
+function biped(_def: PartDef, look: RobotLook): PartModel {
+  const bodyColor = look.bodyColor;
   const g = new THREE.Group();
   const body = stdMat(bodyColor);
   const dark = stdMat(0x2a2c31);
@@ -67,7 +71,8 @@ function flameMat(color: number, opacity = 0.85) {
  * Two tread units with plates running around a stadium-shaped loop, road-wheel hubs that roll,
  * and a hazard-coloured dozer blade in front. Left/right treads run at different speeds while turning.
  */
-function tracked(def: PartDef, bodyColor: number): PartModel {
+function tracked(def: PartDef, look: RobotLook): PartModel {
+  const bodyColor = look.bodyColor;
   const g = new THREE.Group();
   const frame = stdMat(bodyColor);
   const rubber = stdMat(def.visual.color, { roughness: 0.95, metalness: 0.1 });
@@ -154,7 +159,8 @@ function tracked(def: PartDef, bodyColor: number): PartModel {
  * Hover pod: round skirt with a glowing ring, twin side nacelles with rear and down jets, and a ground
  * glow that stays on the floor while the pod lifts. Flames swell during the boost.
  */
-function thruster(def: PartDef, bodyColor: number): PartModel {
+function thruster(def: PartDef, look: RobotLook): PartModel {
+  const bodyColor = look.bodyColor;
   const g = new THREE.Group();
   const pod = new THREE.Group();
   g.add(pod);
@@ -237,7 +243,8 @@ function thruster(def: PartDef, bodyColor: number): PartModel {
  * Four big wheels at the corners of a low frame (an X-shaped footprint from above), front-wheel
  * steering, spinning hub spokes, accent nose and spoiler, twin exhausts that flame during nitro.
  */
-function wheeled(def: PartDef, bodyColor: number): PartModel {
+function wheeled(def: PartDef, look: RobotLook): PartModel {
+  const bodyColor = look.bodyColor;
   const g = new THREE.Group();
   const frame = stdMat(bodyColor);
   const tireMat = stdMat(0x18191b, { roughness: 0.95, metalness: 0.05 });

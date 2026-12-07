@@ -8,6 +8,7 @@
     "dev": "vite",
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit && vite build",
+    "build:submit": "tsc --noEmit && vite build --mode submission",
     "preview": "vite preview"
   },
   "dependencies": {

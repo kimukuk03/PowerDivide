@@ -27,6 +27,7 @@ import { Player } from './player';
 import { Projectiles } from './projectiles';
 import { Terrain } from './terrain';
 import { Audio } from '../core/audio';
+import { DEBUG_AVAILABLE, DebugState } from '../debug/flags';
 
 type State = 'title' | 'playing' | 'gameover' | 'cleared';
 
@@ -52,6 +53,8 @@ export class Game {
   enemies: Enemy[] = [];
   player!: Player;
   readonly aimPoint = new THREE.Vector3();
+  /** Phase 6: developer debug switches (debug/flags.ts). Always present; only the panel is optional. */
+  readonly debug = new DebugState();
 
   /** All terrain colliders of the current run (alias kept from Phase 1). */
   get obstacles() { return this.terrain.boxes; }
@@ -124,6 +127,8 @@ export class Game {
     this.setupRun();
     this.showOverlay('title');
     this.renderer.setAnimationLoop((t) => this.frame(t));
+    // Phase 6: developer debug panel (F2). Dynamic import: compiled out of the submission build.
+    if (DEBUG_AVAILABLE) void import('../debug/panel').then((m) => m.installDebugPanel(this));
   }
 
   // ------------------------------------------------------------------ run lifecycle

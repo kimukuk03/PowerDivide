@@ -1,32 +1,34 @@
 import * as THREE from 'three';
-import { PARTS, defaultPartFor, type AttackStyle, type SlotId } from '../config/parts';
-import { buildPartModel, type PartModel } from './partModels';
-import { angleDiff, clamp, dampAngle, disposeObject, easeOut, lerp, mesh, stdMat } from '../core/utils';
+import { PARTS, defaultPartFor, type AttackStyle, type LegsKind, type SlotId } from '../config/parts';
+import { buildPartModel, type LegsOut, type PartModel } from './partModels';
+import { angleDiff, clamp, dampAngle, disposeObject, easeOut, lerp } from '../core/utils';
+import {
+  DEFAULT_LOOK, NO_ACTION, guardRaise, newArmPose,
+  type ArmDrive, type ArmPose, type RigAction, type RigFxSink, type RobotLook,
+} from './contract';
+import { SOCKET_LAYOUT } from './layout';
+import { buildBody, type Manipulator } from './models/body';
+import { ArmorDamage } from './armorDamage';
+import { solveArmPose } from './anim/armPose';
+import { applyBodyPose, resolveLegsYaw } from './anim/bodyPose';
+
+export { SOCKET_LAYOUT };
 
 /**
- * Modular robot rig.
+ * Modular robot rig (Phase 6: jointed frame + detachable armour). See contract.ts for the full tree.
  *
  * root (world position, never rotated)
  *  └─ body (vertical lift while airborne)
- *      ├─ legs   (yaw = movement direction)  -> mount > legs/chassis model (swappable 'legs' slot)
- *      └─ upper  (yaw = aim direction, y = legs model hipHeight) -> torso, head, core, shoulder pads, sockets
- *           sockets: armL / armR / back(extra)  each = socket(position) > pivot(animation) > mount(part alignment) > model
+ *      ├─ legs   (yaw = legs heading)  -> mount > legs/chassis model (swappable 'legs' slot)
+ *      └─ upper  (yaw = aim, y = hipHeight + bob) > spine (lean/twist) > torso, neck > head, sockets
+ *           sockets: armL / armR / back(extra)  each = socket(position) > pivot(shoulder) > mount(alignment) > model
  *
- * Head / torso / shoulders / core are separate objects too, so they can be swapped the same way
- * later. Swappable now: armL, armR, extra(back), legs.
+ * Gameplay code still drives each arm with ONE angle (setArmAngle). The arm solver (anim/armPose.ts)
+ * turns it into shoulder / elbow / wrist joint angles, so weapons, NPCs and wrecks are unchanged.
  * Local forward is +Z; the robot's left side is +X.
  */
 
-export const SOCKET_LAYOUT = {
-  hipHeight: 0.95,
-  head: new THREE.Vector3(0, 0.98, 0),
-  core: new THREE.Vector3(0, 0.42, 0.3),
-  armL: new THREE.Vector3(0.62, 0.74, 0),
-  armR: new THREE.Vector3(-0.62, 0.74, 0),
-  back: new THREE.Vector3(0, 0.45, -0.3),
-};
-
-interface Socket {
+export interface Socket {
   socket: THREE.Group;
   pivot: THREE.Group;
   mount: THREE.Group;
@@ -40,12 +42,16 @@ interface EmissiveEntry {
   slot: SlotId | null;
 }
 
+type ArmSlot = 'armL' | 'armR';
+
 const WHITE = new THREE.Color(0xffffff);
 const RED = new THREE.Color(0xff2a10);
 const CYAN = new THREE.Color(0x40e0ff);
 const AMBER = new THREE.Color(0xffa020);
 const LOWRED = new THREE.Color(0xff2020);
 const tmpColor = new THREE.Color();
+const _v = new THREE.Vector3();
+const _q = new THREE.Quaternion();
 
 export const REST_ANGLE: Record<AttackStyle, number> = { jab: -0.3, slam: -0.35, shoot: -Math.PI / 2, beam: -Math.PI / 2, guard: -0.55 };
 /** Shield arm raised in front of the body. */
@@ -74,63 +80,101 @@ export function armAngle(style: AttackStyle, windupFrac: number | null, sinceStr
   return rest;
 }
 
+/** Motion inputs for RobotRig.update. */
+export interface RigMotion {
+  /** horizontal speed (m/s) */
+  speed: number;
+  /** speed / chassis max speed */
+  speed01: number;
+  /** heading of the legs/chassis (movement) */
+  moveYaw: number;
+  /** heading of the upper body (aim) */
+  aimYaw: number;
+  /** lift above ground (m) */
+  airborne?: number;
+  /** chassis ability active */
+  ability?: boolean;
+  /** snap legs yaw (chassis that handle their own heading) */
+  instantLegs?: boolean;
+}
+
 export class RobotRig {
   readonly root = new THREE.Group();
   readonly body = new THREE.Group();
   readonly legs = new THREE.Group();
   readonly upper = new THREE.Group();
-  private head = new THREE.Group();
-  private sockets: Record<SlotId, Socket>;
-  private bodyColor: number;
-  private hipHeight = SOCKET_LAYOUT.hipHeight;
+  /** Phase 6: lean / twist / crouch node under `upper` (A animates). */
+  readonly spine = new THREE.Group();
+  /** Phase 6: neck joint at SOCKET_LAYOUT.head; `head` is its child (look yaw / pitch). */
+  readonly neck = new THREE.Group();
+  readonly head = new THREE.Group();
+  readonly sockets: Record<SlotId, Socket>;
+  readonly look: RobotLook;
+  readonly manipulator: Manipulator | null;
+  /** Phase 6: visual armour loss (B). */
+  readonly armor: ArmorDamage;
+  /** Phase 6: arm drives (set by setArmAngle) and the solved poses. */
+  readonly drives: Record<ArmSlot, ArmDrive>;
+  readonly poses: Record<ArmSlot, ArmPose> = { armL: newArmPose(), armR: newArmPose() };
+  hipHeight = SOCKET_LAYOUT.hipHeight;
   private emissives: EmissiveEntry[] = [];
   private coreMat: THREE.MeshStandardMaterial;
   private coreBase = new THREE.Color();
 
-  /** Phase 4: held item (scrap plate) per arm: mounted at the hand on the arm's pivot. */
-  private held: Record<'armL' | 'armR', { id: string; model: PartModel; holder: THREE.Group } | null> = { armL: null, armR: null };
+  /** Phase 4: held item (scrap plate) per arm, mounted at the hand. */
+  private held: Record<ArmSlot, { id: string; model: PartModel; holder: THREE.Group } | null> = { armL: null, armR: null };
 
   flash = 0;
   readonly telegraph: Record<SlotId, number> = { armL: 0, armR: 0, extra: 0, legs: 0 };
-  /** 0..1, body lowered (used while installing parts). */
+  /** 0..1, generic body lowering (NPC salvage / dormant). Player interactions use `action`. */
   crouch = 0;
+  /** Phase 6: current interaction pose (salvage / graft / repair ...). Set by player / NPC code. */
+  action: RigAction = NO_ACTION;
+  /** Phase 6: where armour debris / sparks / weld effects go (null = no world effects). */
+  fx: RigFxSink | null = null;
+  /** Phase 6: dead / wreck: arms hang loosely regardless of weapon style. */
+  limp = false;
+  /** Phase 6: rig clock (s), advanced by update(). */
+  time = 0;
+  /** Phase 6: chassis kind of the current legs (A's gait / yaw policy). */
+  legsKind: LegsKind = 'biped';
+  /** Phase 6: graft preview (part assembling onto `slot`) managed from `action`. A positions `holder`. */
+  graft: { slot: SlotId; partId: string; holder: THREE.Group; model: PartModel } | null = null;
+  /** Phase 6: last legs output (bob / pitch / roll) and actual local velocity (A reads these). */
+  legsOut: LegsOut = { bob: 0 };
+  readonly localVel = { x: 0, z: 0 };
+  /** Signed legs heading change rate (rad/s), last update. */
+  turnRate = 0;
 
-  constructor(opts: { bodyColor: number; eyeColor: number; scale?: number }) {
-    const body = stdMat(opts.bodyColor);
-    const dark = stdMat(0x2a2c31);
-    const eye = stdMat(opts.eyeColor, { emissive: opts.eyeColor, emissiveIntensity: 1 });
-    this.coreMat = stdMat(0x103040, { emissive: 0x40e0ff, emissiveIntensity: 1 });
-    const h = SOCKET_LAYOUT.hipHeight;
-    this.bodyColor = opts.bodyColor;
+  private lastPos = new THREE.Vector3();
+  private hasLastPos = false;
+  private sinceStrike: Record<ArmSlot, number> = { armL: 9, armR: 9 };
+
+  constructor(opts: { bodyColor: number; eyeColor: number; scale?: number; look?: Partial<RobotLook> }) {
+    this.look = { ...DEFAULT_LOOK, ...opts.look, bodyColor: opts.bodyColor, eyeColor: opts.eyeColor };
+    const bm = buildBody(this.look);
+    this.coreMat = bm.coreMat;
+    this.manipulator = bm.manipulator;
 
     // --- upper body ---
-    this.upper.position.y = h;
-    this.upper.add(mesh(new THREE.BoxGeometry(0.95, 0.82, 0.55), body, 0, 0.45, 0));
-    this.upper.add(mesh(new THREE.BoxGeometry(0.7, 0.2, 0.45), dark, 0, 0.03, 0));
-    const core = mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.1, 14), this.coreMat, 0, 0, 0);
-    core.rotation.x = Math.PI / 2;
-    core.position.copy(SOCKET_LAYOUT.core);
-    this.upper.add(core);
-    // shoulder pads (fixed "shoulder" sockets)
-    for (const s of [SOCKET_LAYOUT.armL, SOCKET_LAYOUT.armR]) {
-      this.upper.add(mesh(new THREE.BoxGeometry(0.3, 0.16, 0.42), dark, s.x * 0.92, s.y + 0.2, 0));
-    }
-    // head
-    this.head.position.copy(SOCKET_LAYOUT.head);
-    this.head.add(mesh(new THREE.BoxGeometry(0.46, 0.36, 0.42), body, 0, 0.18, 0));
-    this.head.add(mesh(new THREE.BoxGeometry(0.36, 0.08, 0.05), eye, 0, 0.2, 0.22));
-    this.head.add(mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.25, 4), dark, 0.15, 0.45, -0.05));
-    this.upper.add(this.head);
+    this.upper.position.y = SOCKET_LAYOUT.hipHeight;
+    this.upper.add(this.spine);
+    this.spine.add(bm.torso);
+    this.neck.position.copy(SOCKET_LAYOUT.head);
+    this.neck.add(this.head);
+    this.head.add(bm.head);
+    this.spine.add(this.neck);
 
     const mkSocket = (pos: THREE.Vector3, outward: number): Socket => {
       const socket = new THREE.Group();
       socket.position.copy(pos);
       const pivot = new THREE.Group();
+      pivot.rotation.order = 'YXZ'; // splay, then pitch, then horizontal swing (contract.ts)
       pivot.rotation.z = outward;
       const mount = new THREE.Group();
       pivot.add(mount);
       socket.add(pivot);
-      this.upper.add(socket);
+      this.spine.add(socket);
       return { socket, pivot, mount, model: null, partId: null };
     };
     // legs socket lives outside `upper`: it yaws with movement, not aim.
@@ -142,11 +186,24 @@ export class RobotRig {
       extra: mkSocket(SOCKET_LAYOUT.back, 0),
       legs: { socket: this.legs, pivot: this.legs, mount: legsMount, model: null, partId: null },
     };
+    this.drives = {
+      armL: { style: 'jab', angle: REST_ANGLE.jab, side: 1, limp: false, time: 0 },
+      armR: { style: 'jab', angle: REST_ANGLE.jab, side: -1, limp: false, time: 0 },
+    };
 
     this.body.add(this.legs, this.upper);
     this.root.add(this.body);
     this.root.scale.setScalar(opts.scale ?? 1);
+    this.armor = new ArmorDamage(this.root);
     this.setPart('legs', null); // default chassis; also collects emissive materials
+  }
+
+  /** Style the arm currently fights with (held item overrides the part). */
+  private armStyle(slot: ArmSlot): AttackStyle {
+    const hid = this.held[slot]?.id;
+    if (hid) return PARTS[hid].weapon?.style ?? 'guard';
+    const id = this.sockets[slot].partId ?? defaultPartFor(slot);
+    return (id && PARTS[id].weapon?.style) || 'jab';
   }
 
   /** partId null => slot default (stub arm, empty extra, biped legs). */
@@ -161,15 +218,20 @@ export class RobotRig {
     s.partId = partId;
     if (id) {
       const def = PARTS[id];
-      const model = buildPartModel(def, this.bodyColor);
+      const model = buildPartModel(def, { look: this.look, side: slot === 'armR' ? -1 : 1 });
       const o = def.visual.mountOffset, r = def.visual.mountRotation;
       s.mount.position.set(o?.[0] ?? 0, o?.[1] ?? 0, o?.[2] ?? 0);
       s.mount.rotation.set(r?.[0] ?? 0, r?.[1] ?? 0, r?.[2] ?? 0);
       s.mount.add(model.object);
       s.model = model;
+      if (slot === 'legs') this.legsKind = def.legs?.kind ?? 'biped';
     }
     if (slot === 'legs') this.hipHeight = s.model?.hipHeight ?? SOCKET_LAYOUT.hipHeight;
-    else s.pivot.rotation.x = slot === 'extra' ? 0 : REST_ANGLE[id ? PARTS[id].weapon?.style ?? 'jab' : 'jab'];
+    else if (slot === 'armL' || slot === 'armR') {
+      this.moveHeldTo(slot);
+      this.setArmAngle(slot, REST_ANGLE[this.armStyle(slot)]);
+    }
+    this.armor.rescan();
     this.collectEmissives();
   }
 
@@ -186,11 +248,13 @@ export class RobotRig {
       s.model = null;
     }
     s.partId = null;
+    if (slot === 'armL' || slot === 'armR') this.moveHeldTo(slot);
+    this.armor.rescan();
     this.collectEmissives();
   }
 
   /** Phase 4: put a held item (e.g. 'scrap_plate') in an arm's hand, or null to clear it. */
-  setHeld(slot: 'armL' | 'armR', partId: string | null) {
+  setHeld(slot: ArmSlot, partId: string | null) {
     const cur = this.held[slot];
     if (cur) {
       cur.holder.removeFromParent();
@@ -198,27 +262,69 @@ export class RobotRig {
       this.held[slot] = null;
     }
     if (partId) {
-      const model = buildPartModel(PARTS[partId], this.bodyColor);
+      const model = buildPartModel(PARTS[partId], { look: this.look, side: slot === 'armL' ? 1 : -1 });
       const holder = new THREE.Group();
-      // hand position along the arm (-Y), slightly outward and in front of the forearm
-      holder.position.set(slot === 'armL' ? 0.08 : -0.08, -1.0, 0.12);
       holder.add(model.object);
-      this.sockets[slot].pivot.add(holder);
       this.held[slot] = { id: partId, model, holder };
+      this.moveHeldTo(slot);
     }
+    this.setArmAngle(slot, REST_ANGLE[this.armStyle(slot)]);
+    this.armor.rescan();
     this.collectEmissives();
   }
 
-  heldModel(slot: 'armL' | 'armR'): PartModel | null {
+  /** Mounts the held item at the hand: the arm part's wrist (grip offset) or, without joints, the old hand point. */
+  private moveHeldTo(slot: ArmSlot) {
+    const h = this.held[slot];
+    if (!h) return;
+    const wrist = this.sockets[slot].model?.arm?.wrist;
+    h.holder.removeFromParent();
+    if (wrist) {
+      h.holder.position.set(0, -0.12, 0.06);
+      wrist.add(h.holder);
+    } else {
+      h.holder.position.set(slot === 'armL' ? 0.08 : -0.08, -1.0, 0.12);
+      this.sockets[slot].pivot.add(h.holder);
+    }
+  }
+
+  heldModel(slot: ArmSlot): PartModel | null {
     return this.held[slot]?.model ?? null;
   }
 
-  setArmAngle(slot: 'armL' | 'armR', angle: number) {
-    this.sockets[slot].pivot.rotation.x = angle;
+  /**
+   * Drives an arm with the legacy single swing angle. The pose is solved and applied immediately
+   * (weapons measure the muzzle right after setting the aim pose).
+   * @param sinceStrike seconds since the weapon last fired / struck (tools: recoil, smoke)
+   */
+  setArmAngle(slot: ArmSlot, angle: number, sinceStrike?: number) {
+    const d = this.drives[slot];
+    if (Math.abs(d.angle - angle) > 0.02) d.time = 0;
+    d.angle = angle;
+    d.style = this.armStyle(slot);
+    d.limp = this.limp;
+    if (sinceStrike !== undefined) this.sinceStrike[slot] = sinceStrike;
+    this.applyArm(slot, 0);
   }
 
-  getArmAngle(slot: 'armL' | 'armR'): number {
-    return this.sockets[slot].pivot.rotation.x;
+  getArmAngle(slot: ArmSlot): number {
+    return this.drives[slot].angle;
+  }
+
+  private applyArm(slot: ArmSlot, dt: number) {
+    const s = this.sockets[slot];
+    const d = this.drives[slot];
+    const pose = solveArmPose(d, this.poses[slot]);
+    s.pivot.rotation.set(pose.shoulderPitch, pose.shoulderYaw, d.side * 0.1 + pose.shoulderRoll);
+    const arm = s.model?.arm;
+    if (arm) {
+      arm.elbow.rotation.x = pose.elbow;
+      arm.wrist.rotation.set(pose.wrist, pose.wristTwist, 0);
+    }
+    const raise = d.style === 'guard' ? guardRaise(d.angle, REST_ANGLE.guard, GUARD_RAISED_ANGLE) : 0;
+    const u = { dt, raise, upper: this.upper, side: d.side, sinceStrike: this.sinceStrike[slot] };
+    s.model?.tool?.update?.(u);
+    this.held[slot]?.model.tool?.update?.(u);
   }
 
   /** World position of the slot's muzzle (or tip if no muzzle). */
@@ -248,28 +354,59 @@ export class RobotRig {
   }
 
   /**
-   * @param m.speed      horizontal speed (m/s)
-   * @param m.speed01    speed / chassis max speed
-   * @param m.moveYaw    heading of the legs/chassis
-   * @param m.aimYaw     heading of the upper body
-   * @param m.airborne   lift above ground (m)
-   * @param m.ability    chassis ability active
-   * @param m.instantLegs snap legs yaw (chassis that handle their own heading)
+   * Phase 6: overall durability -> visual armour stage. Call every step (cheap).
+   * @param hitDirWorld direction of the last hit (attacker -> robot), to strip the nearest plates first.
    */
-  update(dt: number, m: { speed: number; speed01: number; moveYaw: number; aimYaw: number; airborne?: number; ability?: boolean; instantLegs?: boolean }) {
+  setDamage(hp01: number, hitDirWorld?: THREE.Vector3 | null) {
+    let local: THREE.Vector3 | null = null;
+    if (hitDirWorld && hitDirWorld.lengthSq() > 1e-6) {
+      this.upper.getWorldQuaternion(_q);
+      local = _v.copy(hitDirWorld).applyQuaternion(_q.invert()).normalize();
+    }
+    this.armor.setHealth(hp01, local);
+  }
+
+  /** Current visual armour stage 0..4. */
+  get damageStage(): number {
+    return this.armor.stage;
+  }
+
+  update(dt: number, m: RigMotion) {
+    this.time += dt;
+    // actual velocity from root motion (knockback / dash included), in the legs' frame
+    const p = this.root.position;
+    let vx = 0, vz = 0;
+    if (this.hasLastPos && dt > 0) {
+      const dx = p.x - this.lastPos.x, dz = p.z - this.lastPos.z;
+      if (dx * dx + dz * dz < 4) { vx = dx / dt; vz = dz / dt; } // ignore teleports
+    }
+    this.lastPos.copy(p);
+    this.hasLastPos = true;
+
     const prevYaw = this.legs.rotation.y;
-    this.legs.rotation.y = m.instantLegs ? m.moveYaw : dampAngle(this.legs.rotation.y, m.moveYaw, 14, dt);
-    const turnRate = dt > 0 ? angleDiff(prevYaw, this.legs.rotation.y) / dt : 0;
+    const legYaw = resolveLegsYaw(this.legsKind, m.moveYaw, m.aimYaw, m.speed, this.legs.rotation.y);
+    this.legs.rotation.y = m.instantLegs ? legYaw : dampAngle(this.legs.rotation.y, legYaw, 14, dt);
+    this.turnRate = dt > 0 ? angleDiff(prevYaw, this.legs.rotation.y) / dt : 0;
+    const ly = this.legs.rotation.y, c = Math.cos(ly), s = Math.sin(ly);
+    // world (vx, vz) -> legs local: rotate by -yaw (forward +Z, left +X)
+    this.localVel.x = vx * c - vz * s;
+    this.localVel.z = vx * s + vz * c;
     this.upper.rotation.y = dampAngle(this.upper.rotation.y, m.aimYaw, 22, dt);
     this.body.position.y = m.airborne ?? 0;
 
+    this.updateGraft();
     const legsModel = this.sockets.legs.model;
-    const bob = (legsModel?.animate?.({
-      dt, speed: m.speed, speed01: m.speed01, turnRate, airborne: m.airborne ?? 0, abilityActive: !!m.ability,
-    }) as number | undefined) ?? 0;
-    this.upper.position.y = this.hipHeight + bob - this.crouch * 0.18;
-    this.upper.rotation.x = this.crouch * 0.18;
-    this.head.rotation.x = this.crouch * 0.35;
+    const out = legsModel?.animate?.({
+      dt, speed: m.speed, speed01: m.speed01, turnRate: this.turnRate, airborne: m.airborne ?? 0, abilityActive: !!m.ability,
+      localVel: this.localVel, crouch: this.crouch, action: this.action, time: this.time,
+    });
+    this.legsOut = typeof out === 'number' ? { bob: out } : out ?? { bob: 0 };
+    const pose = applyBodyPose(this, { dt, aimYaw: m.aimYaw, speed: m.speed, speed01: m.speed01, airborne: m.airborne ?? 0, ability: !!m.ability });
+    this.upper.position.y = this.hipHeight + this.legsOut.bob + pose.lift;
+
+    for (const slot of ['armL', 'armR'] as ArmSlot[]) this.drives[slot].time += dt;
+
+    this.armor.update(dt, this.fx, this.root.parent);
 
     this.flash = Math.max(0, this.flash - dt * 6);
     for (const e of this.emissives) {
@@ -279,6 +416,36 @@ export class RobotRig {
       if (this.flash > 0) tmpColor.lerp(WHITE, this.flash);
       e.mat.emissive.copy(tmpColor);
     }
+  }
+
+  /** Builds / disposes the assembling part preview from `action` (graftArm / graftLegs / graftExtra). */
+  private updateGraft() {
+    const a = this.action;
+    const want = (a.kind === 'graftArm' || a.kind === 'graftLegs' || a.kind === 'graftExtra') && a.slot && a.newPartId ? a : null;
+    if (this.graft && (!want || want.slot !== this.graft.slot || want.newPartId !== this.graft.partId)) this.endGraft();
+    if (want && !this.graft) {
+      const slot = want.slot!;
+      const model = buildPartModel(PARTS[want.newPartId!], { look: this.look, side: slot === 'armR' ? -1 : 1 });
+      const holder = new THREE.Group();
+      holder.add(model.object);
+      // arms / back: under the socket (sibling of the pivot); legs: under the legs node
+      (slot === 'legs' ? this.legs : this.sockets[slot].socket).add(holder);
+      this.graft = { slot, partId: want.newPartId!, holder, model };
+    }
+  }
+
+  private endGraft() {
+    if (!this.graft) return;
+    const g = this.graft;
+    g.holder.removeFromParent();
+    disposeObject(g.holder);
+    const s = this.sockets[g.slot];
+    s.mount.visible = true;
+    s.mount.position.set(0, 0, 0);
+    s.mount.scale.setScalar(1);
+    const o = s.partId ? PARTS[s.partId].visual.mountOffset : undefined;
+    if (o) s.mount.position.set(o[0], o[1], o[2]);
+    this.graft = null;
   }
 
   private collectEmissives() {
@@ -303,6 +470,8 @@ export class RobotRig {
   }
 
   dispose() {
+    this.endGraft();
+    this.armor.dispose();
     this.root.removeFromParent();
     disposeObject(this.root);
   }

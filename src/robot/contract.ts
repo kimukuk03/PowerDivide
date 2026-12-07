@@ -1,0 +1,245 @@
+import * as THREE from 'three';
+import type { AttackStyle, PartDef, SlotId } from '../config/parts';
+
+/**
+ * Phase 6 robot contract (main agent). Shared types between the rig (main), animation (Agent A),
+ * body / armour / damage (Agent B), weapon tools (Agent C) and debug / review (Agent D).
+ * Changing anything here = report to the main agent first.
+ *
+ * ── Coordinates ──────────────────────────────────────────────────────────────────────────────
+ * 1 unit = 1 m, +Y up, +Z robot forward, +X = robot's LEFT. glTF compatible.
+ *
+ * ── Hierarchy (rig.ts) ───────────────────────────────────────────────────────────────────────
+ * root (world position, never rotated; uniform role scale)
+ *  └ body (lift while airborne / wreck fall)
+ *     ├ legs (yaw = legs heading)  > mount > LEGS MODEL (legModels.ts; biped exposes hip/knee/ankle)
+ *     └ upper (yaw = aim, y = hipHeight + bob)                 origin = waist
+ *        └ spine (lean / twist / crouch, animated by A)
+ *           ├ BODY MODEL torso (B)  : inner frame + armour plates
+ *           ├ neck (y = SOCKET_LAYOUT.head) > head (yaw/pitch by A) > BODY MODEL head (B)
+ *           ├ socket armL/armR/back : socket(position) > pivot(SHOULDER, animated) > mount(alignment) > ARM PART
+ *           └ manipulator (B builds, A animates; folded on the back, unfolds while grafting)
+ *
+ * ARM PART (partModels.ts composes frame + tool):
+ *   model root (= shoulder joint) > upper arm frame/armour ... > elbow (rot.x bends) > forearm ...
+ *     > wrist (rot.x pitch, rot.y twist) > TOOL (C): fist / hammer / gun / cannon / laser / shield ...
+ *   At zero joint angles the whole arm hangs straight down (-Y), front = +Z (unchanged from Phase 1).
+ *   Pivot rotation.x = shoulder pitch (negative = arm swings FORWARD/UP), rotation.z = outward splay.
+ *   elbow.rotation.x NEGATIVE = forearm folds forward (natural bend). wrist.rotation.x likewise.
+ *
+ * ── Body regions (future part destruction) ───────────────────────────────────────────────────
+ * head / torso / armL / armR / legs (legL / legR for bipeds) are separate subtrees that can be
+ * detached later as world objects. Armour plate ids are separate from region ids.
+ */
+
+// ------------------------------------------------------------------ look (B builds, data in config/looks.ts)
+export type HeadKind = 'worker' | 'raider' | 'scavenger' | 'warden' | 'sentinel' | 'lantern' | 'heavy';
+export type TorsoKind = 'light' | 'std' | 'heavy';
+export type Tier = 'lower' | 'upper';
+
+/** Visual identity of a robot (no stats). */
+export interface RobotLook {
+  head: HeadKind;
+  torso: TorsoKind;
+  tier: Tier;
+  bodyColor: number;
+  eyeColor: number;
+  /** Role paint stripe (raider red, scavenger yellow, ...). */
+  paint?: number;
+}
+
+export const DEFAULT_LOOK: RobotLook = { head: 'worker', torso: 'std', tier: 'lower', bodyColor: 0xc8cdd3, eyeColor: 0x60ffb0 };
+
+// ------------------------------------------------------------------ armour tagging (B owns the damage system)
+export type BodyRegion = 'head' | 'torso' | 'back' | 'armL' | 'armR' | 'legs' | 'legL' | 'legR';
+
+/**
+ * Armour zones. The damage system strips zones by stage (config/damage.ts):
+ * stage 1 shoulder / chestOuter, stage 2 upperArm / forearm / thigh / shin / chassisOuter,
+ * stage 3 chest / back / pelvis / headOuter / chassis, stage 4 the rest (only the frame remains).
+ */
+export type ArmorZone =
+  | 'shoulder' | 'chestOuter' | 'chest' | 'back' | 'pelvis' | 'headOuter' | 'head'
+  | 'upperArm' | 'forearm' | 'thigh' | 'shin' | 'foot' | 'chassisOuter' | 'chassis';
+
+export interface ArmorTag {
+  /** Unique within its part model, e.g. 'chest.L', 'forearm.outer'. */
+  id: string;
+  /** Region it belongs to (for future part destruction). Arms use 'arm' and are resolved to armL/armR by the rig. */
+  region: BodyRegion | 'arm';
+  zone: ArmorZone;
+  /** Within a zone, lower order falls first (0 default). */
+  order?: number;
+}
+
+/**
+ * Marks an object as one detachable armour plate. Everything under it detaches as one piece.
+ * The inner frame must NOT be tagged (it always stays). Do not nest armour tags.
+ */
+export function tagArmor<T extends THREE.Object3D>(obj: T, tag: ArmorTag): T {
+  obj.userData.armor = tag;
+  return obj;
+}
+
+export function armorTagOf(obj: THREE.Object3D): ArmorTag | undefined {
+  return obj.userData.armor as ArmorTag | undefined;
+}
+
+/** Optional: marks inner-frame meshes (debug "frame only" views); purely informational. */
+export function tagFrame<T extends THREE.Object3D>(obj: T): T {
+  obj.userData.frame = true;
+  return obj;
+}
+
+// ------------------------------------------------------------------ arms
+/** Joint nodes every arm part model exposes (built by B's arm frame). */
+export interface ArmJoints {
+  elbow: THREE.Object3D;
+  wrist: THREE.Object3D;
+  /** Shoulder -> elbow (m, along -Y). */
+  upperLen: number;
+  /** Elbow -> wrist (m, along -Y). */
+  foreLen: number;
+}
+
+/** Full arm pose (radians). Produced by A's solver from the weapon drive angle. */
+export interface ArmPose {
+  /** pivot.rotation.x (negative = forward / up). */
+  shoulderPitch: number;
+  /** pivot.rotation.y (positive = swing toward robot's left). */
+  shoulderYaw: number;
+  /** Added to the socket's outward splay on pivot.rotation.z (positive = toward robot's left). */
+  shoulderRoll: number;
+  /** elbow.rotation.x (negative = fold forward). */
+  elbow: number;
+  /** wrist.rotation.x */
+  wrist: number;
+  /** wrist.rotation.y */
+  wristTwist: number;
+}
+
+export const newArmPose = (): ArmPose => ({ shoulderPitch: 0, shoulderYaw: 0, shoulderRoll: 0, elbow: 0, wrist: 0, wristTwist: 0 });
+
+/**
+ * What drives an arm this frame. `angle` is the legacy single swing angle the weapon behaviours /
+ * NPC code already produce (armAngle(), REST_ANGLE, GUARD_RAISED_ANGLE). The solver turns it into a
+ * multi-joint pose, so all gameplay code keeps working unchanged.
+ */
+export interface ArmDrive {
+  style: AttackStyle;
+  angle: number;
+  /** -1 = robot's right arm, +1 = left arm. */
+  side: 1 | -1;
+  /** Dead / limp (wrecks): ignore style, hang loosely. */
+  limp: boolean;
+  /** Seconds since this drive last changed noticeably (A may use it for idle sway). */
+  time: number;
+}
+
+// ------------------------------------------------------------------ interaction state (main sets, A animates)
+export type RigActionKind =
+  | 'none'
+  /** Looking at / taking scrap from a wreck (short). */
+  | 'salvage'
+  /** Installing an arm part into `slot` (armL/armR). The other arm stays free for combat. */
+  | 'graftArm'
+  /** Installing legs. Both arms stay free. */
+  | 'graftLegs'
+  /** Installing the back (extra) part. */
+  | 'graftExtra'
+  /** Pulling a part off a wreck to the ground. */
+  | 'detach'
+  /** Grabbing a held item (scrap plate) with `slot`. */
+  | 'grab'
+  /** Steel repair (short weld). */
+  | 'repair'
+  /** NPC power-save slump. */
+  | 'dormant';
+
+export interface RigAction {
+  kind: RigActionKind;
+  slot?: SlotId;
+  /** 0..1 progress (install progress matches the real install timer). */
+  progress: number;
+  /** World yaw to look at (wreck / pickup), or null. */
+  lookYaw?: number | null;
+  /** graftArm / graftLegs / graftExtra: the part being installed (rig shows it assembling). */
+  newPartId?: string | null;
+}
+
+export const NO_ACTION: RigAction = { kind: 'none', progress: 0 };
+
+// ------------------------------------------------------------------ effects sink (main wires it to game.effects/audio)
+export type RigSfx = 'armorBreak' | 'weld' | 'spark';
+
+/** World-space effect requests from the rig (armour loss, sparks, welding). */
+export interface RigFxSink {
+  /** 0 = far / off-screen (skip most effects), 1 = near the player (full effects). */
+  readonly detail: number;
+  sparks(pos: THREE.Vector3, count: number, color?: number, speed?: number): void;
+  debris(pos: THREE.Vector3, count: number, color: number, speed?: number): void;
+  flash(pos: THREE.Vector3, color?: number, size?: number, life?: number): void;
+  smoke?(pos: THREE.Vector3, count: number): void;
+  sound(name: RigSfx, volume?: number): void;
+}
+
+// ------------------------------------------------------------------ weapon tools (C)
+export interface ToolCtx {
+  def: PartDef;
+  side: 1 | -1;
+  look: RobotLook;
+}
+
+/** Per-frame tool update (shield plate orientation, held plate, spinning barrels ...). */
+export interface ToolUpdate {
+  dt: number;
+  /** Guard raise 0..1 derived from the drive angle (REST_ANGLE.guard -> GUARD_RAISED_ANGLE). */
+  raise: number;
+  /** Robot's `upper` node: orient things in robot space with orientInSpace(). */
+  upper: THREE.Object3D;
+  side: 1 | -1;
+  /** Seconds since the weapon last fired / struck (recoil, smoke). */
+  sinceStrike: number;
+}
+
+/** A weapon head mounted on an arm's wrist (or a held item mounted at the hand). */
+export interface ToolModel {
+  object: THREE.Group;
+  muzzle?: THREE.Object3D;
+  tip: THREE.Object3D;
+  glow: THREE.MeshStandardMaterial[];
+  fx?: Record<string, THREE.Object3D>;
+  update?(u: ToolUpdate): void;
+}
+
+/** How a weapon wants its arm frame built (C decides per weapon, B's frame builder obeys). */
+export interface ArmFrameSpec {
+  upperLen: number;
+  foreLen: number;
+  /** full = armoured forearm, light = slim armour, none = bare frame (the tool covers it), stump = bare socket. */
+  forearm: 'full' | 'light' | 'none' | 'stump';
+  /** Bulkier upper arm (hammer, cannon). */
+  heavy?: boolean;
+}
+
+// ------------------------------------------------------------------ helpers
+const _qa = new THREE.Quaternion();
+const _qb = new THREE.Quaternion();
+
+/**
+ * Sets `obj`'s local quaternion so that its world orientation equals `space`'s world orientation
+ * times `q` (i.e. `q` is expressed in `space`'s frame). Call after the parent's world matrix is
+ * current (e.g. inside an updateMatrixWorld override, or after rig.pose()).
+ */
+export function orientInSpace(obj: THREE.Object3D, space: THREE.Object3D, q: THREE.Quaternion) {
+  const parent = obj.parent;
+  if (!parent) { obj.quaternion.copy(q); return; }
+  space.getWorldQuaternion(_qa);
+  parent.getWorldQuaternion(_qb);
+  obj.quaternion.copy(_qb.invert().multiply(_qa).multiply(q));
+}
+
+/** Guard raise 0..1 from a drive angle (REST -0.55 -> RAISED -1.35). */
+export function guardRaise(angle: number, rest = -0.55, raised = -1.35): number {
+  return THREE.MathUtils.clamp((rest - angle) / (rest - raised), 0, 1);
+}
