@@ -33,6 +33,9 @@ import { LIGHTING } from '../config/lighting';
 type State = 'title' | 'playing' | 'gameover' | 'cleared';
 
 export class Game {
+  /** Phase 6 perf: robots within this distance (m) of the player keep full shadow detail. */
+  static readonly SHADOW_FULL_DIST = 11;
+  private shadowLodT = 0;
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
   readonly camera: CameraRig;
@@ -324,6 +327,15 @@ export class Game {
     this.player.update(dt, this.input);
     // Phase 5: far regions are frozen until the player comes near (state kept, no drain)
     for (const e of this.enemies) if (this.progression.shouldSimulate(e)) e.update(dt);
+    // Phase 6 perf: robots away from the player cast shadows only from their large meshes
+    this.shadowLodT -= dt;
+    if (this.shadowLodT <= 0) {
+      this.shadowLodT = 0.25;
+      const pp = this.player.pos, r2 = Game.SHADOW_FULL_DIST * Game.SHADOW_FULL_DIST;
+      const near = (q: THREE.Vector3) => (q.x - pp.x) ** 2 + (q.z - pp.z) ** 2 < r2;
+      for (const e of this.enemies) if (e.alive) e.rig.setShadowDetail(near(e.pos));
+      for (const w of this.wrecks.list) w.rig.setShadowDetail(near(w.pos));
+    }
     // robots shouldn't overlap
     const live = this.enemies.filter((e) => e.alive);
     for (let i = 0; i < live.length; i++) {

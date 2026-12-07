@@ -52,6 +52,8 @@ const LOWRED = new THREE.Color(0xff2020);
 const tmpColor = new THREE.Color();
 const _v = new THREE.Vector3();
 const _q = new THREE.Quaternion();
+/** Phase 6 perf: geometry bounding radius (m) at or above which a mesh still casts a shadow at low shadow detail. */
+const SHADOW_BIG_RADIUS = 0.3;
 
 export const REST_ANGLE: Record<AttackStyle, number> = { jab: -0.3, slam: -0.35, shoot: -Math.PI / 2, beam: -Math.PI / 2, guard: -0.55 };
 /** Shield arm raised in front of the body. */
@@ -455,7 +457,31 @@ export class RobotRig {
     this.graft = null;
   }
 
+  private shadowFull = true;
+  private shadowDirty = false;
+  /**
+   * Phase 6 perf (shadow LOD): with full = false only large meshes cast shadows (the shadow pass was
+   * ~97 casters per robot). Cheap when nothing changed; part swaps mark it dirty.
+   */
+  setShadowDetail(full: boolean) {
+    if (full === this.shadowFull && !this.shadowDirty) return;
+    this.shadowFull = full;
+    this.shadowDirty = false;
+    this.root.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      const ud = m.userData;
+      if (ud.pdCast === undefined) {
+        ud.pdCast = m.castShadow;
+        if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere();
+        ud.pdBig = (m.geometry.boundingSphere?.radius ?? 0) >= SHADOW_BIG_RADIUS;
+      }
+      m.castShadow = ud.pdCast && (full || ud.pdBig);
+    });
+  }
+
   private collectEmissives() {
+    this.shadowDirty = true;
     const old = new Map(this.emissives.map((e) => [e.mat, e.base]));
     this.emissives = [];
     const visit = (obj: THREE.Object3D, slot: SlotId | null) => {
