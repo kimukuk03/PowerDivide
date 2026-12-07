@@ -1617,7 +1617,7 @@ export class Enemy implements Combatant {
       const thick = a.kind === 'laser' ? 2 : 1;
       this.teleLine.scale.set(thick + frac * 1.5, thick + frac * 1.5, Math.max(0.01, len));
       const mat = this.teleLine.material as THREE.MeshBasicMaterial;
-      mat.color.setHex(a.kind === 'laser' ? 0xff3a6a : a.kind === 'blaster' ? 0xb060ff : 0xff3020);
+      mat.color.setHex(a.kind === 'laser' ? 0xff3a6a : a.kind === 'blaster' ? 0xff6a30 : 0xff3020);
       mat.opacity = 0.25 + 0.6 * frac;
     }
   }

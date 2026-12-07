@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { orientInSpace, type ArmFrameSpec, type ToolCtx, type ToolModel, type ToolUpdate } from '../contract';
 import { stdMat } from '../../core/utils';
-import { bbox, bolts, box, cyl, cylX, hose, m, piston, sph } from '../../art/kit';
+import { bbox, bolts, box, cyl, cylX, hose, m, piston, sph } from '../kit';
 
 /**
  * Weapon tools mounted on the arm's wrist (Agent C owns this file).
