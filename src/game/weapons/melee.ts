@@ -47,6 +47,9 @@ function strike(ctx: WeaponCtx) {
     g.effects.sparks(hp, w.style === 'slam' ? 22 : 10, 0xffd060, w.style === 'slam' ? 10 : 7);
     g.effects.debris(hp, w.style === 'slam' ? 4 : 1, e.def.bodyColor, 4);
     g.effects.flash(hp, 0xffffff, w.style === 'slam' ? 0.6 : 0.3);
+    // Phase 6: dust + metal chips knocked off the target
+    if (w.style !== 'slam') g.effects.impactDust(hp, false, e.def.bodyColor);
+    else g.effects.fragments(hp, 3, e.def.bodyColor, 6);
     hits++;
   }
   // melee also smashes scrap piles in reach
@@ -55,6 +58,7 @@ function strike(ctx: WeaponCtx) {
   if (w.style === 'slam') {
     g.effects.ringPulse(reachPt, 0xf2b630, w.range * 0.9, 0.3);
     g.effects.debris(reachPt.clone().setY(0.2), 4, 0x4a4540, 4);
+    g.effects.impactDust(reachPt.clone().setY(0.25), true);
     g.camera.addShake(hits ? (w.shake ?? 0.2) : 0.1);
   } else if (hits && w.shake) g.camera.addShake(w.shake);
   if (hits) g.audio.play(w.style === 'slam' ? 'heavyHit' : 'hit');

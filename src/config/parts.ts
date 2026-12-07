@@ -144,19 +144,19 @@ export const PARTS: Record<string, PartDef> = {
   basic_arm: arm({
     id: 'basic_arm',
     name: 'Scrap Arm',
-    description: 'Fast, cheap punches. Low damage, very low power draw.',
+    description: 'Scrap claw fist. Fast, cheap punches. Low damage, very low power draw.',
     upkeep: 0.1, installTime: 2.5, removeTime: 0.9,
     weapon: {
       kind: 'melee', style: 'jab',
       damage: 9, cooldown: 0.38, windup: 0.07, range: 1.9, arcDeg: 80,
       energy: 0.08, knockback: 2.5, hitstop: 0.02, shake: 0.04,
     },
-    visual: { model: 'basic_arm', color: 0x8a8f96, accent: 0x5d6168 },
+    visual: { model: 'basic_arm', color: 0x8a8f96, accent: 0xa65a2e },
   }),
   hammer_arm: arm({
     id: 'hammer_arm',
-    name: 'Crusher Arm',
-    description: 'Huge overhead slam. Wide arc, heavy knockback, smashes scrap. High upkeep.',
+    name: 'Hydraulic Crusher Arm',
+    description: 'Hydraulic sledge. Huge overhead slam, wide arc, heavy knockback, smashes scrap. High upkeep.',
     upkeep: 0.6, installTime: 3.5, removeTime: 1.2,
     weapon: {
       kind: 'melee', style: 'slam',
@@ -168,7 +168,7 @@ export const PARTS: Record<string, PartDef> = {
   gun_arm: arm({
     id: 'gun_arm',
     name: 'Rivet Gun Arm',
-    description: 'Steady ranged rivet fire. Reliable all-rounder.',
+    description: 'Industrial pneumatic rivet gun. Steady ranged fire. Reliable all-rounder.',
     upkeep: 0.45, installTime: 3.0, removeTime: 1.0,
     weapon: {
       kind: 'projectile', style: 'shoot',
@@ -180,7 +180,7 @@ export const PARTS: Record<string, PartDef> = {
   laser_arm: arm({
     id: 'laser_arm',
     name: 'Focus Laser Arm',
-    description: 'Hold to fire a continuous beam. Damage ramps up the longer it stays on one target.',
+    description: 'Rare high-tech emitter. Hold to fire a continuous beam; damage ramps up the longer it stays on one target.',
     upkeep: 0.55, installTime: 3.0, removeTime: 1.0,
     weapon: {
       kind: 'laser', style: 'beam',
@@ -192,8 +192,8 @@ export const PARTS: Record<string, PartDef> = {
   }),
   blaster_arm: arm({
     id: 'blaster_arm',
-    name: 'Plasma Blaster Arm',
-    description: 'Slow energy orbs that explode on impact. Splash damage for crowds.',
+    name: 'Scrap Autocannon Arm',
+    description: 'Heavy autocannon. Slow explosive shells that burst on impact. Splash damage for crowds.',
     upkeep: 0.55, installTime: 3.0, removeTime: 1.0,
     weapon: {
       kind: 'blaster', style: 'shoot',
@@ -201,12 +201,12 @@ export const PARTS: Record<string, PartDef> = {
       energy: 0.4, knockback: 4, projectileSpeed: 16, shake: 0.12,
       blast: { radius: 2.6 },
     },
-    visual: { model: 'blaster_arm', color: 0x40384a, accent: 0xb060ff },
+    visual: { model: 'blaster_arm', color: 0x4e5642, accent: 0xe0502a },
   }),
   shield_arm: arm({
     id: 'shield_arm',
-    name: 'Bulwark Shield Arm',
-    description: 'Hold its button to raise a frontal shield. Blocks most frontal damage, not sides or back.',
+    name: 'Bulwark Riot Shield Arm',
+    description: 'Heavy riot shield. Hold its button to raise it. Blocks most frontal damage, not sides or back.',
     upkeep: 0.2, installTime: 2.5, removeTime: 0.9,
     weapon: {
       kind: 'shield', style: 'guard',

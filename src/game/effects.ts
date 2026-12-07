@@ -15,9 +15,15 @@ interface Particle {
   baseScale: number;
   grow: number;
   init: THREE.Vector3;
-  /** Own (cloned) transparent material whose opacity fades to 0; disposed with the particle. */
-  fadeMat?: THREE.MeshBasicMaterial;
-  fadeFrom?: number;
+  /**
+   * Shared stepped-fade materials (opacity from..0 in FADE_STEPS steps): the particle swaps its
+   * material by age, so fading never allocates a material per effect.
+   */
+  steps?: THREE.Material[];
+  /** Smoke puff (counted against MAX_SMOKE). */
+  smoke?: boolean;
+  /** Horizontal drag for puffs (1/s, 0 = none). */
+  drag?: number;
 }
 
 /** Look of a continuous beam (see Effects.beam). */
@@ -49,9 +55,18 @@ interface Beam {
 }
 
 const UP = new THREE.Vector3(0, 1, 0);
+const FWD = new THREE.Vector3(0, 0, 1);
 const tmpV = new THREE.Vector3();
+const tmpV2 = new THREE.Vector3();
+const tmpV3 = new THREE.Vector3();
 
 const MAX_PARTICLES = 450;
+/** Smoke puffs alive at once (subset of MAX_PARTICLES). */
+const MAX_SMOKE = 90;
+/** Fade steps for shared fading materials. */
+const FADE_STEPS = 8;
+/** Pooled particle meshes kept for reuse. */
+const POOL_MAX = 500;
 
 export class Effects {
   readonly group = new THREE.Group();
@@ -64,7 +79,11 @@ export class Effects {
   private thinRing = new THREE.RingGeometry(0.93, 1, 48);
   private beamCyl = new THREE.CylinderGeometry(1, 1, 1, 10, 1, true);
   private mats = new Map<string, THREE.Material>();
+  private fades = new Map<string, THREE.Material[]>();
   private beams = new Map<object, Beam>();
+  /** Reused particle meshes (geometry / material reassigned on take). */
+  private pool: THREE.Mesh[] = [];
+  private smokeCount = 0;
 
   constructor(scene: THREE.Scene) {
     this.group.userData.sharedResources = true;
@@ -84,16 +103,48 @@ export class Effects {
     return m;
   }
 
+  /** Shared fading materials for a colour: opacity `from` .. ~0 in FADE_STEPS steps. */
+  private fade(color: number, from: number, additive: boolean, doubleSide = false): THREE.Material[] {
+    const key = `${color}:${from}:${additive ? 1 : 0}:${doubleSide ? 1 : 0}`;
+    let arr = this.fades.get(key);
+    if (!arr) {
+      arr = [];
+      for (let i = 0; i < FADE_STEPS; i++) {
+        arr.push(new THREE.MeshBasicMaterial({
+          color, transparent: true, opacity: from * (1 - i / FADE_STEPS), depthWrite: false,
+          blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+          side: doubleSide ? THREE.DoubleSide : THREE.FrontSide,
+        }));
+      }
+      this.fades.set(key, arr);
+    }
+    return arr;
+  }
+
+  /** A particle mesh from the pool (transform reset, no shadows). */
+  private take(geo: THREE.BufferGeometry, mat: THREE.Material): THREE.Mesh {
+    const m = this.pool.pop() ?? new THREE.Mesh();
+    m.geometry = geo;
+    m.material = mat;
+    m.position.set(0, 0, 0);
+    m.rotation.set(0, 0, 0);
+    m.scale.set(1, 1, 1);
+    m.castShadow = false;
+    m.visible = true;
+    return m;
+  }
+
   private add(p: Omit<Particle, 'maxLife' | 'init'>) {
     if (this.particles.length >= MAX_PARTICLES) this.kill(this.particles.shift()!);
     p.mesh.userData.sharedResources = true;
     this.group.add(p.mesh);
+    if (p.smoke) this.smokeCount++;
     this.particles.push({ ...p, maxLife: p.life, init: p.mesh.scale.clone() });
   }
 
   /** Phase 5: a glowing mote flying from `from` to `to` in `life` seconds (battery absorb stream). */
   energyMote(from: THREE.Vector3, to: THREE.Vector3, color = 0x40e0ff, life = 0.35) {
-    const m = new THREE.Mesh(this.sphere, this.mat(color, 'glow'));
+    const m = this.take(this.sphere, this.mat(color, 'glow'));
     m.position.copy(from);
     m.position.x += (Math.random() - 0.5) * 0.3;
     m.position.z += (Math.random() - 0.5) * 0.3;
@@ -104,7 +155,7 @@ export class Effects {
 
   sparks(pos: THREE.Vector3, count: number, color = 0xffd060, speed = 7) {
     for (let i = 0; i < count; i++) {
-      const m = new THREE.Mesh(this.box, this.mat(color, 'basic'));
+      const m = this.take(this.box, this.mat(color, 'basic'));
       m.position.copy(pos);
       const s = 0.05 + Math.random() * 0.05;
       m.scale.set(s, s, s * 3);
@@ -116,7 +167,7 @@ export class Effects {
 
   debris(pos: THREE.Vector3, count: number, color: number, speed = 6) {
     for (let i = 0; i < count; i++) {
-      const m = new THREE.Mesh(this.box, this.mat(color, 'std'));
+      const m = this.take(this.box, this.mat(color, 'std'));
       m.position.copy(pos).add(new THREE.Vector3((Math.random() - 0.5) * 0.6, Math.random() * 0.6, (Math.random() - 0.5) * 0.6));
       const s = 0.1 + Math.random() * 0.22;
       m.scale.set(s, s * (0.5 + Math.random()), s);
@@ -129,7 +180,7 @@ export class Effects {
   }
 
   flash(pos: THREE.Vector3, color = 0xfff0a0, size = 0.35, life = 0.06) {
-    const m = new THREE.Mesh(this.sphere, this.mat(color, 'basic'));
+    const m = this.take(this.sphere, this.mat(color, 'basic'));
     m.position.copy(pos);
     m.scale.setScalar(size);
     this.add({ mesh: m, vel: new THREE.Vector3(), spin: new THREE.Vector3(), life, gravity: 0, bounce: false, baseScale: 1, grow: 0 });
@@ -137,7 +188,7 @@ export class Effects {
 
   /** Expanding flat ring on the ground (shockwave / absorb pulse). */
   ringPulse(pos: THREE.Vector3, color: number, radius: number, life = 0.35) {
-    const m = new THREE.Mesh(this.ring, this.mat(color, 'ring'));
+    const m = this.take(this.ring, this.mat(color, 'ring'));
     m.rotation.x = -Math.PI / 2;
     m.position.set(pos.x, 0.06, pos.z);
     m.scale.setScalar(radius * 0.3);
@@ -146,7 +197,8 @@ export class Effects {
 
   private kill(p: Particle) {
     this.group.remove(p.mesh);
-    p.fadeMat?.dispose();
+    if (p.smoke) this.smokeCount--;
+    if (this.pool.length < POOL_MAX) this.pool.push(p.mesh);
   }
 
   /**
@@ -167,26 +219,118 @@ export class Effects {
 
   /** Fading ground ring at a fixed radius (outer edge = radius exactly). */
   blastRing(pos: THREE.Vector3, color: number, radius: number, life = 0.4) {
-    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
-    const m = new THREE.Mesh(this.thinRing, mat);
+    const steps = this.fade(color, 0.9, true, true);
+    const m = this.take(this.thinRing, steps[0]);
     m.rotation.x = -Math.PI / 2;
     m.position.set(pos.x, 0.07, pos.z);
     m.scale.setScalar(radius);
-    this.add({ mesh: m, vel: new THREE.Vector3(), spin: new THREE.Vector3(), life, gravity: 0, bounce: false, baseScale: radius, grow: 0, fadeMat: mat, fadeFrom: 0.9 });
+    this.add({ mesh: m, vel: new THREE.Vector3(), spin: new THREE.Vector3(), life, gravity: 0, bounce: false, baseScale: radius, grow: 0, steps });
   }
 
   /** Additive sphere that grows from r0 to r1 while fading out. */
   glowBurst(pos: THREE.Vector3, color: number, r0: number, r1: number, life = 0.2) {
-    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.8, depthWrite: false, blending: THREE.AdditiveBlending });
-    const m = new THREE.Mesh(this.smoothSphere, mat);
+    const steps = this.fade(color, 0.8, true);
+    const m = this.take(this.smoothSphere, steps[0]);
     m.position.copy(pos);
     m.scale.setScalar(r0);
-    this.add({ mesh: m, vel: new THREE.Vector3(), spin: new THREE.Vector3(), life, gravity: 0, bounce: false, baseScale: r0, grow: r1 - r0, fadeMat: mat, fadeFrom: 0.8 });
+    this.add({ mesh: m, vel: new THREE.Vector3(), spin: new THREE.Vector3(), life, gravity: 0, bounce: false, baseScale: r0, grow: r1 - r0, steps });
+  }
+
+  // ---------------------------------------------------------------- Phase 6 conventional weapons
+  /**
+   * Gun muzzle flash: white core + a short additive streak along `dir` + two small side petals.
+   * `size` 1 = rivet gun, ~1.7 = autocannon.
+   */
+  muzzleFlash(pos: THREE.Vector3, dir: THREE.Vector3, size = 1, color = 0xffc860) {
+    this.flash(pos, 0xfff4d0, 0.12 * size, 0.045);
+    const d = tmpV.set(dir.x, 0, dir.z);
+    if (d.lengthSq() < 1e-6) d.set(0, 0, 1);
+    d.normalize();
+    const streak = this.take(this.sphere, this.mat(color, 'glow'));
+    streak.quaternion.setFromUnitVectors(FWD, d);
+    streak.position.copy(pos).addScaledVector(d, 0.16 * size);
+    streak.scale.set(0.09 * size, 0.09 * size, 0.3 * size);
+    this.add({ mesh: streak, vel: d.clone().multiplyScalar(2), spin: new THREE.Vector3(), life: 0.055, gravity: 0, bounce: false, baseScale: 1, grow: 0 });
+    for (const sgn of [1, -1]) {
+      const petal = this.take(this.sphere, this.mat(color, 'glow'));
+      tmpV2.set(d.z * sgn, 0, -d.x * sgn).addScaledVector(d, 0.8).normalize();
+      petal.quaternion.setFromUnitVectors(FWD, tmpV2);
+      petal.position.copy(pos).addScaledVector(tmpV2, 0.08 * size);
+      petal.scale.set(0.05 * size, 0.05 * size, 0.14 * size);
+      this.add({ mesh: petal, vel: new THREE.Vector3(), spin: new THREE.Vector3(), life: 0.045, gravity: 0, bounce: false, baseScale: 1, grow: 0 });
+    }
+  }
+
+  /** Grey smoke puffs that rise, grow and fade (capped at MAX_SMOKE alive). Also the RigFxSink smoke. */
+  smoke(pos: THREE.Vector3, count: number, size = 0.22, color = 0x5c5854, rise = 0.9, opacity = 0.5) {
+    const steps = this.fade(color, opacity, false);
+    for (let i = 0; i < count; i++) {
+      if (this.smokeCount >= MAX_SMOKE) return;
+      const m = this.take(this.smoothSphere, steps[0]);
+      m.position.copy(pos);
+      m.position.x += (Math.random() - 0.5) * size;
+      m.position.z += (Math.random() - 0.5) * size;
+      const s = size * (0.7 + Math.random() * 0.5);
+      m.scale.setScalar(s);
+      const v = new THREE.Vector3((Math.random() - 0.5) * 0.8, rise * (0.6 + Math.random() * 0.6), (Math.random() - 0.5) * 0.8);
+      this.add({ mesh: m, vel: v, spin: new THREE.Vector3(), life: 0.55 + Math.random() * 0.45, gravity: 0, bounce: false, baseScale: s, grow: s * 1.6, steps, smoke: true, drag: 1.5 });
+    }
+  }
+
+  /** Small dark metal fragments (no shadows): shell bits, plate chips. */
+  fragments(pos: THREE.Vector3, count: number, color = 0x3a3836, speed = 6) {
+    for (let i = 0; i < count; i++) {
+      const m = this.take(this.box, this.mat(color, 'std'));
+      m.position.copy(pos);
+      const s = 0.04 + Math.random() * 0.08;
+      m.scale.set(s, s * (0.3 + Math.random() * 0.5), s * (0.8 + Math.random()));
+      const v = new THREE.Vector3(Math.random() - 0.5, 0.3 + Math.random() * 0.9, Math.random() - 0.5).normalize()
+        .multiplyScalar(speed * (0.5 + Math.random() * 0.7));
+      const spin = new THREE.Vector3(Math.random() * 14, Math.random() * 14, Math.random() * 14);
+      this.add({ mesh: m, vel: v, spin, life: 0.7 + Math.random() * 0.5, gravity: 20, bounce: true, baseScale: 1, grow: 0 });
+    }
+  }
+
+  /** Ejected rivet / shell casing: a small brass piece kicked out sideways (side +1 = left of `dir`). */
+  casing(pos: THREE.Vector3, dir: THREE.Vector3, side: number, big = false) {
+    const m = this.take(this.box, this.mat(big ? 0xa08040 : 0xc0a050, 'std'));
+    m.position.copy(pos);
+    const s = big ? 0.07 : 0.04;
+    m.scale.set(s, s, s * 2.4);
+    const v = new THREE.Vector3(dir.z * side, 0, -dir.x * side).multiplyScalar(2 + Math.random() * 1.5)
+      .addScaledVector(dir, -0.8);
+    v.y = 2.5 + Math.random() * 1.5;
+    this.add({ mesh: m, vel: v, spin: new THREE.Vector3(12, 4, 8), life: 0.9, gravity: 20, bounce: true, baseScale: 1, grow: 0 });
+  }
+
+  /** Melee impact: dust puffs + chips. heavy = hammer / ground slam. */
+  impactDust(pos: THREE.Vector3, heavy = false, chipColor = 0x4a4540) {
+    this.smoke(pos, heavy ? 6 : 2, heavy ? 0.35 : 0.16, 0x7d7262, heavy ? 1.2 : 0.7, heavy ? 0.55 : 0.4);
+    this.fragments(pos, heavy ? 6 : 2, chipColor, heavy ? 6 : 4);
+  }
+
+  /**
+   * Autocannon shell detonation: fireball, smoke, metal fragments. The fading ground ring and the
+   * dust shockwave both end at EXACTLY `radius` (= the real damage radius).
+   */
+  shellBlast(pos: THREE.Vector3, radius: number) {
+    const c = tmpV3.copy(pos);
+    this.flash(c, 0xfff0c0, radius * 0.22, 0.07);
+    this.glowBurst(c, 0xff7a20, radius * 0.18, radius * 0.55, 0.24);
+    this.glowBurst(c, 0xffd060, radius * 0.1, radius * 0.3, 0.12);
+    this.blastRing(c, 0xff9a40, radius, 0.45);
+    this.ringPulse(c, 0xb8a888, radius, 0.3);
+    this.sparks(c, 12, 0xffc060, 9);
+    this.fragments(c, 6, 0x34312e, 8);
+    const y = c.y;
+    c.y = Math.max(0.3, y);
+    this.smoke(c, 5, radius * 0.22, 0x4a4642, 1.4, 0.6);
+    c.y = y;
   }
 
   /** Small additive glow that shrinks out (orb trails, lens glints). */
   glint(pos: THREE.Vector3, color: number, size: number, life = 0.15) {
-    const m = new THREE.Mesh(this.sphere, this.mat(color, 'glow'));
+    const m = this.take(this.sphere, this.mat(color, 'glow'));
     m.position.copy(pos);
     m.scale.setScalar(size);
     this.add({ mesh: m, vel: new THREE.Vector3(), spin: new THREE.Vector3(), life, gravity: 0, bounce: false, baseScale: 1, grow: 0 });
@@ -269,7 +413,15 @@ export class Effects {
         continue;
       }
       const t = 1 - p.life / p.maxLife;
-      if (p.fadeMat) p.fadeMat.opacity = (p.fadeFrom ?? 1) * (1 - t);
+      if (p.steps) {
+        const mat = p.steps[Math.min(FADE_STEPS - 1, Math.floor(t * FADE_STEPS))];
+        if (p.mesh.material !== mat) p.mesh.material = mat;
+      }
+      if (p.drag) {
+        const k = Math.exp(-p.drag * dt);
+        p.vel.x *= k;
+        p.vel.z *= k;
+      }
       p.vel.y -= p.gravity * dt;
       p.mesh.position.addScaledVector(p.vel, dt);
       p.mesh.rotation.x += p.spin.x * dt;
@@ -288,7 +440,8 @@ export class Effects {
       }
       if (p.grow > 0) {
         p.mesh.scale.setScalar(p.baseScale + p.grow * t);
-      } else if (p.fadeMat) {
+      } else if (p.steps) {
+
         // fading particles keep their size (e.g. exact blast-radius rings)
       } else if (!p.bounce && t > 0.5) {
         // sparks / flashes shrink out

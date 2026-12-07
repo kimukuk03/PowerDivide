@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { armAngle } from '../../robot/rig';
+import { kickTool } from '../../robot/models/tools';
 import type { WeaponBehavior, WeaponCtx } from './types';
 
 /** Fires a fast bullet from the muzzle toward the aim point (Rivet Gun Arm). */
@@ -33,9 +34,12 @@ function fire(ctx: WeaponCtx) {
   const { game: g, w, arm } = ctx;
   arm.sinceStrike = 0;
   const { from, dir } = muzzleAndDir(ctx);
-  g.projectiles.spawn('player', from, dir, w.projectileSpeed ?? 30, w.damage, w.range, w.knockback);
-  g.effects.flash(from, 0xa0f0ff, 0.3, 0.05);
-  g.effects.sparks(from, 3, 0xa0f0ff, 3);
-  g.audio.play('shot');
+  g.projectiles.spawn('player', from, dir, w.projectileSpeed ?? 30, w.damage, w.range, w.knockback, { look: 'rivet' });
+  g.effects.muzzleFlash(from, dir, 1);
+  g.effects.sparks(from, 2, 0xffd890, 3);
+  g.effects.smoke(from, 1, 0.1, 0x77716a, 0.6, 0.35);
+  g.effects.casing(from.clone().addScaledVector(dir, -0.35), dir, ctx.slot === 'armL' ? 1 : -1);
+  kickTool(ctx.owner.rig.model(ctx.slot));
+  g.audio.play('rivetShot');
   if (w.shake) g.camera.addShake(w.shake);
 }

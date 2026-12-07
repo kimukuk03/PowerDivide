@@ -1633,6 +1633,12 @@ export class Enemy implements Combatant {
         this.shake(0.2);
         this.sfx('heavyHit', 0.05, 0.6);
       }
+      // Phase 6 (Agent C): hammer slams kick up dust + chips where the head lands
+      if (this.pdist < 30 && PARTS[this.loadout[a.slot] ?? 'stub']?.weapon?.style === 'slam') {
+        const hit = this.rig.muzzleWorld(a.slot, _b);
+        hit.y = 0.25;
+        g.effects.impactDust(hit, true);
+      }
       // hits every hostile robot inside the arc
       const halfArc = THREE.MathUtils.degToRad(a.arcDeg) / 2;
       for (const r of g.robots()) {
@@ -1711,14 +1717,20 @@ export class Enemy implements Combatant {
     // slight spread on bursts
     if ((a.burst ?? 1) > 1) dir.applyAxisAngle(UP, (Math.random() - 0.5) * 0.12);
     from.y = Math.min(from.y, 1.6);
-    if (a.kind === 'blaster') {
+    // Phase 6 (Agent C): conventional autocannon shell / rivet, same look as the player's weapons
+    const cannon = a.kind === 'blaster';
+    if (cannon) {
       g.projectiles.spawn('enemy', from, dir, a.projectileSpeed ?? 11, a.damage, a.range * 1.3, 4,
-        { blastRadius: a.blastRadius ?? 2.2, color: 0xff7040, look: 'orb', source: this });
+        { blastRadius: a.blastRadius ?? 2.2, look: 'shell', size: 0.22, source: this });
     } else {
-      g.projectiles.spawn('enemy', from, dir, a.projectileSpeed ?? 16, a.damage, a.range * 1.4, 2, { source: this });
+      g.projectiles.spawn('enemy', from, dir, a.projectileSpeed ?? 16, a.damage, a.range * 1.4, 2, { look: 'rivet', source: this });
     }
-    g.effects.flash(from, a.kind === 'blaster' ? 0xc080ff : 0xff9050, 0.3);
-    this.sfx('shot', 0.05, 0.5);
+    g.effects.muzzleFlash(from, dir, cannon ? 1.5 : 0.9, 0xffa850);
+    g.effects.smoke(from, cannon ? 2 : 1, cannon ? 0.18 : 0.1, 0x6a6560, 0.7, 0.45);
+    // barrel recoil (same clock as tools.ts kickTool; inlined to keep this hunk import-free)
+    const tool = this.rig.model(a.slot)?.tool;
+    if (tool) tool.object.userData.kickAt = performance.now();
+    this.sfx(cannon ? 'cannonShot' : 'rivetShot', 0.05, cannon ? 0.6 : 0.5);
   }
 
   // ====================================================================== movement + visuals
