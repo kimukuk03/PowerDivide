@@ -1,16 +1,20 @@
 import * as THREE from 'three';
-import { tagArmor, type ArmFrameSpec, type ArmJoints, type ToolCtx } from '../contract';
-import { mesh, stdMat } from '../../core/utils';
+import type { ArmFrameSpec, ArmJoints, ToolCtx } from '../contract';
+import { Palette, V, bbox, box, cyl, frameSeg, plate, sph, torus, type Bucket } from './bodyKit';
 
 /**
  * Arm frame: shoulder joint > upper arm > elbow > forearm > wrist (Agent B owns this file).
- * CONTRACT STUB (main agent): minimal frame + two armour plates so the pipeline works.
  *
  * Contract:
  * - object origin = shoulder joint; arm hangs along -Y at zero angles, front +Z.
  * - joints.elbow at y = -upperLen (child of object), joints.wrist at y = -foreLen (child of elbow).
  * - Inner frame always stays; armour plates are tagged with tagArmor(region 'arm').
- * - Armoured arm should be ~35-50 % wider than the bare frame (see contract.ts / Phase 6 brief).
+ *
+ * Phase 6 design: the bare frame is a skinny strut + piston (≈0.12-0.15 m wide incl. hinge caps);
+ * armour plates make the arm 0.28-0.37 m wide (≈50-60 % narrower bare). Upper-arm pieces are
+ * children of the root, forearm pieces children of `elbow` (rigid; the elbow only rotates about X).
+ *   zones: upperArm ('upperArm'), forearm + elbow cap ('forearm'). 'stump' = torn socket, no armour.
+ * Materials are created per arm part (the rig tints them per slot for attack telegraphs).
  */
 export interface ArmFrame {
   object: THREE.Group;
@@ -19,29 +23,95 @@ export interface ArmFrame {
 }
 
 export function buildArmFrame(spec: ArmFrameSpec, ctx: ToolCtx): ArmFrame {
+  const pal = new Palette(ctx.look);
+  const up = pal.up;
+  const s = ctx.side;
+  const U = spec.upperLen, F = spec.foreLen;
+  const hv = !!spec.heavy;
+  const k = hv ? 1.25 : 1;
+  const key = `arm:${up ? 'u' : 'l'}:${s}:${U.toFixed(3)}:${F.toFixed(3)}:${spec.forearm}:${hv ? 'h' : 'n'}`;
+
   const g = new THREE.Group();
-  const frame = stdMat(0x3a3c40, { metalness: 0.6 });
-  const armor = stdMat(ctx.look.bodyColor);
-  g.add(mesh(new THREE.SphereGeometry(0.13, 10, 8), frame, 0, 0, 0));
-  g.add(mesh(new THREE.CylinderGeometry(0.06, 0.06, spec.upperLen, 8), frame, 0, -spec.upperLen / 2, 0));
-  if (spec.forearm !== 'stump') {
-    const ua = new THREE.Group();
-    ua.add(mesh(new THREE.BoxGeometry(0.22, spec.upperLen * 0.8, 0.22), armor, 0, -spec.upperLen / 2, 0));
-    g.add(tagArmor(ua, { id: 'upperArm', region: 'arm', zone: 'upperArm' }));
-  }
   const elbow = new THREE.Group();
-  elbow.position.y = -spec.upperLen;
+  elbow.position.y = -U;
   g.add(elbow);
-  elbow.add(mesh(new THREE.SphereGeometry(0.09, 8, 6), frame, 0, 0, 0));
-  elbow.add(mesh(new THREE.CylinderGeometry(0.05, 0.05, spec.foreLen, 8), frame, 0, -spec.foreLen / 2, 0));
-  if (spec.forearm === 'full' || spec.forearm === 'light') {
-    const fa = new THREE.Group();
-    const w = spec.forearm === 'full' ? 0.22 : 0.16;
-    fa.add(mesh(new THREE.BoxGeometry(w, spec.foreLen * 0.8, w), armor, 0, -spec.foreLen / 2, 0));
-    elbow.add(tagArmor(fa, { id: 'forearm', region: 'arm', zone: 'forearm' }));
-  }
   const wrist = new THREE.Group();
-  wrist.position.y = -spec.foreLen;
+  wrist.position.y = -F;
   elbow.add(wrist);
-  return { object: g, joints: { elbow, wrist, upperLen: spec.upperLen, foreLen: spec.foreLen }, glow: [] };
+  const joints: ArmJoints = { elbow, wrist, upperLen: U, foreLen: F };
+
+  if (spec.forearm === 'stump') {
+    frameSeg(g, pal, key + ':upper', (b) => stumpFrame(b, U, s));
+    return { object: g, joints, glow: [] };
+  }
+
+  // ---------------------------------------------------------------- inner frame
+  frameSeg(g, pal, key + ':upper', (b) => {
+    b.add('frame', sph(0.1 * k, 10, 8), 0, 0, 0);
+    b.add('inner', torus(0.085 * k, 0.018, 5, 12), 0, -0.07, 0, Math.PI / 2, 0, 0, false);
+    b.add('frame', box(0.075 * k, U - 0.14, 0.075 * k), 0, -U / 2, 0.015);
+    // elbow fork
+    for (const sx of [1, -1]) b.add('frame', box(0.022, 0.13, 0.09 * k), sx * 0.07 * k, -U + 0.04, 0);
+    b.piston(V(0, -0.08, -0.07 * k), V(0, -U + 0.07, -0.06 * k), 0.03 * k);
+    if (!up) b.hose('inner', [V(s * 0.06, -0.04, -0.03), V(s * 0.1, -U * 0.5, -0.05), V(s * 0.06, -U + 0.05, -0.03)], 0.016, 8);
+  });
+  frameSeg(elbow, pal, key + ':fore', (b) => {
+    b.hinge(0.058 * k, 0.12 * k, 0, 0, 0, 'frame', 'rod');
+    for (const sx of [1, -1]) b.add('frame', box(0.032 * k, F - 0.06, 0.05 * k), sx * 0.035 * k, -F / 2, 0);
+    b.add('inner', box(0.1 * k, 0.05, 0.06 * k), 0, -F * 0.5, 0);
+    b.add('frame', cyl(0.06 * k, 0.06 * k, 0.05, 10), 0, -F + 0.025, 0);
+    b.rod('rod', V(0, -0.04, -0.05 * k), V(0, -F + 0.06, -0.04 * k), 0.012, 5, false);
+  });
+
+  // ---------------------------------------------------------------- armour
+  const aw = hv ? 0.37 : 0.29;
+  plate(g, pal, key + ':ua', V(0, -U * 0.42, 0), { id: 'upperArm', region: 'arm', zone: 'upperArm', order: 0 }, (b) => {
+    const yc = -U * 0.42, h = U * 0.62;
+    b.add('armor', bbox(aw, h, aw * 1.02, 0.035), 0, yc, 0.005);
+    b.add('armor2', bbox(0.04, h * 0.82, aw * 0.86, 0.012), s * (aw / 2 + 0.018), yc, 0.005); // outer layered plate
+    b.add('armor2', bbox(aw * 0.62, h * 0.6, 0.03, 0.01), 0, yc - 0.01, aw * 0.51 + 0.012, 0, 0, 0, false); // front panel
+    if (up) b.add('trim', box(aw + 0.02, 0.022, aw * 1.04), 0, yc + h / 2 - 0.03, 0.005, 0, 0, 0, false);
+    else {
+      b.add('rust', bbox(aw * 0.5, h * 0.36, 0.025, 0.006), -s * aw * 0.15, yc - h * 0.2, aw * 0.51 + 0.025, 0, 0, 0.25, false);
+      b.bolts('rust', [[s * (aw / 2 + 0.04), yc + h * 0.3, 0], [s * (aw / 2 + 0.04), yc - h * 0.3, 0]], 'x', 0.018);
+    }
+    if (hv) b.add('armor', bbox(aw * 0.8, 0.08, aw * 0.9, 0.02), s * 0.02, yc + h / 2 + 0.03, 0); // heavy deltoid ring
+  });
+
+  if (spec.forearm === 'full' || spec.forearm === 'light') {
+    const full = spec.forearm === 'full';
+    const fw = full ? (hv ? 0.36 : 0.29) : 0.2;
+    const fh = F * (full ? 0.74 : 0.6);
+    const yc = -F * 0.48;
+    plate(elbow, pal, key + ':fa', V(0, yc, 0), { id: 'forearm', region: 'arm', zone: 'forearm', order: 0 }, (b) => {
+      b.add('armor', bbox(fw, fh, fw * 1.05, full ? 0.035 : 0.025), 0, yc, 0.01);
+      if (full) {
+        b.add('armor2', bbox(0.045, fh * 0.86, fw * 0.92, 0.012), s * (fw / 2 + 0.02), yc + 0.01, 0.01);
+        if (up) b.add('glow', box(0.025, fh * 0.6, 0.02), s * (fw / 2 + 0.045), yc, 0.01, 0, 0, 0, false);
+        else b.add('rust', box(fw * 0.4, 0.05, 0.02), s * 0.03, yc - fh * 0.3, fw * 0.53 + 0.015, 0, 0, 0.35, false);
+      } else {
+        b.add('armor2', box(fw + 0.02, 0.03, fw * 1.08), 0, yc + fh * 0.3, 0.01, 0, 0, 0, false); // strap
+      }
+      if (up && full) b.add('armor2', box(fw + 0.02, 0.022, fw * 1.07), 0, yc - fh / 2 + 0.02, 0.01, 0, 0, 0, false);
+    });
+    // elbow cap behind the hinge (rotates with the forearm)
+    plate(elbow, pal, key + ':ec', V(0, 0, -0.08), { id: 'elbowCap', region: 'arm', zone: 'forearm', order: 1 }, (b) => {
+      b.add('armor2', bbox(0.16 * k, 0.14 * k, 0.08, 0.02), 0, 0, -0.08 * k);
+    });
+  }
+
+  return { object: g, joints, glow: [] };
+}
+
+/** Torn socket: shoulder ball + broken strut + jagged shell rim + dangling hoses (no armour). */
+function stumpFrame(b: Bucket, U: number, s: number) {
+  b.add('frame', sph(0.1, 10, 8), 0, 0, 0);
+  b.add('frame', box(0.075, U * 0.8, 0.075), 0, -U * 0.4, 0.01);
+  b.add('inner', cyl(0.11, 0.13, 0.06, 7, ), 0, -0.1, 0);
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2;
+    b.add('rust', box(0.05, 0.08 + (i % 2) * 0.05, 0.02), Math.sin(a) * 0.12, -0.14, Math.cos(a) * 0.12, 0.3 * Math.cos(a), a, 0.3 * Math.sin(a), false);
+  }
+  b.hose('inner', [V(s * 0.03, -0.1, 0.03), V(s * 0.06, -U * 0.8, 0.07), V(s * 0.02, -U - 0.04, 0.1)], 0.018, 8);
+  b.hose('inner', [V(-s * 0.04, -0.1, -0.02), V(-s * 0.08, -U * 0.7, -0.04), V(-s * 0.06, -U, 0.0)], 0.016, 8);
 }
