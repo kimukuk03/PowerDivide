@@ -1,4 +1,4 @@
-import { ENEMIES } from '../config/enemies';
+import { ENEMIES } from '../../config/enemies';
 import type { Tier } from './kit';
 import type { HeadId } from './heads';
 import type { TorsoId } from './upperDrafts';

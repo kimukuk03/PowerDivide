@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { SOCKET_LAYOUT } from '../robot/rig';
+import { SOCKET_LAYOUT } from '../../robot/rig';
 import { bbox, bolts, box, cable, cyl, cylZ, hose, jointX, m, piston, prism, sph, type Palette } from './kit';
 
 /**
