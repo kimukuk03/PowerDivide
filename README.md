@@ -1,6 +1,6 @@
 # POWER DIVIDE (가제)
 
-OpenGame Game Jam #1 출품용 3D 쿼터뷰 액션 서바이벌 게임 — **Phase 5: World Progression & Art Direction** (`main` = 항상 최신 통합 개발 버전)
+OpenGame Game Jam #1 출품용 3D 쿼터뷰 액션 서바이벌 게임 — **Phase 6: Mechanical Anatomy, Animation & Combat Presentation** (`main` = 항상 최신 통합 개발 버전)
 
 폐기장의 약한 로봇이 되어 다른 로봇의 배터리를 흡수하고, 그들의 팔과 하체를 뜯어 자신의 몸에 이식하며 성장합니다.
 강한 파츠일수록 강하지만 배터리를 더 빨리 소모합니다. 로봇들은 배터리로 살아가며 서로 싸우고, 쓰러진 로봇은 잔해로 남습니다.
@@ -18,17 +18,18 @@ npm.cmd run dev    # → http://localhost:5173   (package.json이 바뀐 경우�
 
 시작 화면에서 **게임 시작(Enter)** = 실제 게임(폐기장 → 산업 구역 → 상층 구역 → 중앙 발전 시설), **개발 테스트 맵(T)** = 파츠 보관소가 있는 기존 테스트 맵입니다. 주소에 `?mode=test`를 붙여도 테스트 맵 버튼이 기본이 됩니다.
 
-화면 우측 하단과 시작 화면에 `Phase 5 · Development Build · <커밋>`이 표시됩니다(`*` = 커밋되지 않은 변경 포함, 개발 서버 시작 시점 기준).
-외형 초안 검수 페이지: 개발 서버 실행 후 http://localhost:5173/art-preview.html (아트 규격·Meshy 준비 문서: `ART_GUIDE.md`)
+화면 우측 하단과 시작 화면에 `Phase 6 · Development Build · <커밋>`이 표시됩니다(`*` = 커밋되지 않은 변경 포함, 개발 서버 시작 시점 기준).
+외형·애니메이션 검수 페이지: 개발 서버 실행 후 http://localhost:5173/art-preview.html — 실제 게임 로봇 리그로 역할 머리, 무기 조합, 장갑 vs 골격, 손상 단계 0~4, 하층/상층 라인업, 조명 비교(기존/Phase 6/좌우), 게임 화면 크기 미리보기(35°·45°·52°·65°), 애니메이션 클립(재생·일시정지·반복·속도)을 봅니다. 프리셋은 `?preset=stages` 형식으로도 열 수 있습니다. Phase 5 초안 페이지는 `art-preview.html?view=phase5`. (아트 규격·Meshy 준비 문서: `ART_GUIDE.md`)
 
-Phase 백업은 Git 태그(`phase1-backup` ~ `phase3-backup`)로 보관합니다. 예전 상태 확인: `git checkout phase3-backup` (돌아오기: `git checkout main`).
+Phase 백업은 Git 태그(`phase1-backup` ~ `phase6-backup`)로 보관합니다. 예전 상태 확인: `git checkout phase5-backup` (돌아오기: `git checkout main`).
 
 ## 실행 방법
 
 ```powershell
 npm install        # 최초 1회
 npm run dev        # 개발 서버 → http://localhost:5173
-npm run build      # 타입 검사 + 프로덕션 빌드 → dist/
+npm run build      # 타입 검사 + 프로덕션 빌드 → dist/ (주소에 ?debug 를 붙이면 디버그 모드 사용 가능)
+npm run build:submit  # 제출용 빌드 → dist/ (디버그 모드 코드가 빠짐)
 npm run preview    # 빌드 결과 미리보기
 ```
 
@@ -54,13 +55,24 @@ PowerShell 실행 정책 때문에 `npm`이 막히면 `npm.cmd run dev`처럼 `n
 | 마우스 휠 | 카메라 확대/축소 |
 | Enter | 시작 / 게임오버 후 재시작 |
 
+## 개발자 디버그 모드 (F2)
+
+개발 서버(`npm.cmd run dev`)에서 **F2**로 디버그 패널을 엽니다(일반 빌드는 주소에 `?debug`, 제출용 빌드에는 포함되지 않음). 패널을 누르거나 입력해도 무기가 발사되지 않습니다.
+
+- 상태: FPS, 내구도, 배터리, 유지 전력·실제 소모, 장착 파츠·하체, 애니메이션 상태, 장갑 손상 단계, 카메라, NPC·잔해 수, 지역
+- 조작: 내구도·배터리 설정, 장갑 단계 비교(내구도 100/75/50/25/10%), 강제 손상 단계, 즉시 수리, 고철 +20, 배터리 무한, 무적, NPC AI 정지, 파츠 즉시 장착/바닥 생성, NPC 소환, 지역 이동(캠페인), 카메라 구도, 잔해 정보, 애니메이션 클립 강제 재생
+
 ## 폴더 구조
 
 ```
 src/
   config/      모든 수치 데이터 (balance, parts, enemies, npc, level)
   core/        입력, 카메라(프리셋), 충돌(지형 종류), 효과음, 유틸
-  robot/       모듈형 로봇 리그(rig.ts), 팔/보조 모델(partModels.ts), 하체 모델(legModels.ts)
+  robot/       모듈형 로봇 리그(rig.ts), 공통 계약(contract.ts), 파츠 모델 조립(partModels.ts), 하체 모델(legModels.ts), 장갑 손상(armorDamage.ts)
+  robot/anim/  팔 관절 자세(armPose), 몸통·이식 자세(bodyPose), 정비 매니퓰레이터 IK, 검수용 애니메이션 클립(clips)
+  robot/models/ 몸통·골격·장갑(body, bodyKit), 역할 머리(heads), 팔 골격(armFrame), 무기·공구(tools)
+  debug/       개발자 디버그 플래그·패널(F2, 제출 빌드에서 제외)
+  art/         검수 페이지(review/), Phase 5 초안(phase5/)
   game/        게임 루프, 플레이어, NPC(enemy.ts), 투사체, 픽업, 이펙트, 맵 생성, 지형
   game/combat.ts      공용 전투 대상(Combatant)·세력 규칙
   game/wreck.ts       로봇 잔해 (자원·파츠 소유권, 붕괴 연출, 정리)
@@ -83,6 +95,8 @@ DEVELOPMENT_LOG.md  개발 단계 및 변경 이력
 - `parts.ts` — 팔·보조·하체 파츠별 수치 (공격력, 속도, 사거리, 전력, 유지 전력, 이식/제거 시간, 하체 이동 특성)
 - `enemies.ts` — 적 체력, 공격, 배터리 용량, 파츠 보존 확률
 - `npc.ts` — NPC 생존 AI (배터리 소모 배율, 사냥·도주·회수·이식 조건, 교체 파츠용 공격 프로필)
+- `damage.ts` — 장갑 손상 단계 경계, 부위별 탈락 단계, 파편 수명·상한
+- `looks.ts` / `lighting.ts` — 역할별 외형(머리·체급·티어) / 조명 프리셋
 - `level.ts` — 테스트 맵 배치, 세력, 생태계 테스트 구역, 사전 배치 잔해, 보급 지점
 
 UI 문구는 `src/i18n/ko.ts`, 게임 버전 표시는 `src/version.ts`에서 수정합니다.
