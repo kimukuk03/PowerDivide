@@ -68,10 +68,11 @@ export function applyShield(game: Game, owner: WeaponOwner, loadout: Loadout, ar
   p.x -= hx * 0.15;
   p.z -= hz * 0.15;
   const big = amount >= 15;
-  game.effects.sparks(p, big ? 16 : 9, 0x80ffe0, big ? 8 : 6);
+  // Phase 6: conventional armour plate -> hot metal sparks, a white flash and a few chips
+  game.effects.sparks(p, big ? 16 : 9, 0xffc860, big ? 8 : 6);
   game.effects.sparks(p, 4, 0xffffff, 5);
-  game.effects.flash(p, 0xb0fff0, big ? 0.55 : 0.35, 0.07);
-  game.effects.glowBurst(p, 0x50ffd0, 0.3, big ? 1.0 : 0.7, 0.14);
+  game.effects.flash(p, 0xfff0d0, big ? 0.5 : 0.32, 0.06);
+  game.effects.fragments(p, big ? 3 : 1, 0x6a6660, 5);
   game.audio.play('block', 0.05, big ? 1.2 : 0.9, big ? 0.85 : 1);
   game.camera.addShake(big ? 0.06 : 0.03);
   return amount * (1 - best);

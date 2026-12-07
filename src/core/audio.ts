@@ -4,7 +4,8 @@
  */
 export type SfxName =
   | 'hit' | 'heavyHit' | 'shot' | 'block' | 'explosion' | 'laser' | 'boost' | 'crush' | 'install' | 'pickup'
-  | 'sizzle' | 'plasmaShot' | 'plasmaBoom' | 'shieldUp' | 'eject' | 'grab' | 'alert' | 'absorb';
+  | 'sizzle' | 'plasmaShot' | 'plasmaBoom' | 'shieldUp' | 'eject' | 'grab' | 'alert' | 'absorb'
+  | 'rivetShot' | 'cannonShot' | 'shellBlast';
 
 interface Voice { type: OscillatorType; f0: number; f1: number; dur: number; gain: number; noise?: boolean }
 
@@ -31,6 +32,25 @@ const PRESETS: Record<SfxName, Voice[]> = {
     { type: 'triangle', f0: 900, f1: 200, dur: 0.18, gain: 0.05 },
   ],
   shieldUp: [{ type: 'triangle', f0: 300, f1: 620, dur: 0.1, gain: 0.07 }],
+  // Phase 6 conventional weapons
+  // rivet gun: pneumatic "chk" - short air burst + low thunk + metal tick
+  rivetShot: [
+    { type: 'square', f0: 0, f1: 0, dur: 0.045, gain: 0.07, noise: true },
+    { type: 'square', f0: 420, f1: 140, dur: 0.06, gain: 0.05 },
+    { type: 'triangle', f0: 2100, f1: 1600, dur: 0.03, gain: 0.025 },
+  ],
+  // autocannon: heavy report - noise crack + deep falling body + mechanical clack
+  cannonShot: [
+    { type: 'square', f0: 0, f1: 0, dur: 0.16, gain: 0.2, noise: true },
+    { type: 'sawtooth', f0: 120, f1: 42, dur: 0.22, gain: 0.17 },
+    { type: 'square', f0: 340, f1: 110, dur: 0.06, gain: 0.07 },
+  ],
+  // shell detonation: long noise roar + sub thump + low rumble
+  shellBlast: [
+    { type: 'square', f0: 0, f1: 0, dur: 0.42, gain: 0.2, noise: true },
+    { type: 'sine', f0: 95, f1: 32, dur: 0.45, gain: 0.25 },
+    { type: 'sawtooth', f0: 210, f1: 55, dur: 0.25, gain: 0.07 },
+  ],
   boost: [{ type: 'square', f0: 0, f1: 0, dur: 0.35, gain: 0.12, noise: true }, { type: 'sawtooth', f0: 160, f1: 320, dur: 0.3, gain: 0.06 }],
   crush: [{ type: 'square', f0: 0, f1: 0, dur: 0.2, gain: 0.14, noise: true }, { type: 'square', f0: 140, f1: 60, dur: 0.15, gain: 0.08 }],
   install: [{ type: 'sine', f0: 500, f1: 900, dur: 0.18, gain: 0.08 }],

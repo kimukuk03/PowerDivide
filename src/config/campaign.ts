@@ -206,17 +206,17 @@ const indEnemies: EnemySpawnDef[] = [
   { type: 'worker', x: 5, z: 36, faction: 'indWork', battery01: 0.5 },
   { type: 'worker', x: -6, z: 44, faction: 'indWork', battery01: 0.6 },
   { type: 'scavenger', x: 9, z: 73, faction: 'scavI', archetype: 'scavenger', battery01: 0.45 },
-  // west scrap gang in the detour (thruster + blaster, laser scout)
+  // west scrap gang in the detour (thruster + autocannon, rivet-gun scout). Phase 6: no lasers below the upper district
   { type: 'gunner', x: -44, z: 51, faction: 'indWest', battery01: 0.6 },
   { type: 'hopper', x: -42, z: 41, faction: 'indWest', battery01: 0.6 },
-  { type: 'sentinel', x: -46, z: 31, faction: 'indWest', battery01: 0.6 },
+  { type: 'sentinel', x: -46, z: 31, faction: 'indWest', battery01: 0.6, loadout: { armR: 'gun_arm' } },
   // facility guards: road patrol (wheels) and the guard post at the upper district gate
   { type: 'rover', x: 37, z: 58, faction: 'indGuard', battery01: 0.65 },
   { type: 'rover', x: 38, z: 32, faction: 'indGuard', battery01: 0.65 },
   { type: 'gunner', x: 28, z: 43, faction: 'indGuard', battery01: 0.65 },
   { type: 'gunner', x: -4, z: 12, faction: 'indGuard', battery01: 0.7 },
   { type: 'gunner', x: 5, z: 11, faction: 'indGuard', battery01: 0.7 },
-  { type: 'lancer', x: 0, z: 9, faction: 'indGuard', battery01: 0.7 },
+  { type: 'gunner', x: 0, z: 9, faction: 'indGuard', battery01: 0.7, loadout: { armR: 'blaster_arm' } }, // Phase 6: autocannon post (was a laser lancer)
   { type: 'juggernaut', x: -18, z: 13, faction: 'indGuard', battery01: 0.7 },
 ];
 
@@ -320,7 +320,7 @@ const upEnemies: EnemySpawnDef[] = [
 const upWrecks: WreckSpawnDef[] = [
   { type: 'warden', x: -31, z: -41, loadout: { armL: 'shield_arm' }, battery: 25, scrap: 4 },
   { type: 'sentinel', x: 45, z: -47, loadout: { armR: 'laser_arm', legs: 'legs_thruster' }, battery: 20, scrap: 3 },
-  { type: 'lancer', x: -46, z: -62, loadout: { armR: 'laser_arm' }, battery: 18, scrap: 3 },
+  { type: 'warden', x: -46, z: -62, loadout: { armR: 'blaster_arm' }, battery: 18, scrap: 3 }, // Phase 6: was a 2nd laser wreck
 ];
 
 const upProps: PropDef[] = [
