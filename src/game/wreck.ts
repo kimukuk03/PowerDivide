@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { BALANCE } from '../config/balance';
 import type { SlotId } from '../config/parts';
 import { RobotRig } from '../robot/rig';
+import { lookFor } from '../config/looks';
 import { clamp, lerp } from '../core/utils';
 import type { Combatant } from './combat';
 import type { Game } from './game';
@@ -522,6 +523,8 @@ export class Wreck {
         this.game.effects.glint(this.corePoint(tmpV), 0x40e0ff, (0.14 + Math.min(0.2, this.battery / 200)) * this.scale, 0.5);
       }
     }
+    // Phase 6: armour plates knocked off just before death keep flying / fading
+    this.rig.armor.update(dt, this.rig.fx, this.game.world);
     if (this.age > FALL_TIME + BOUNCE_TIME + AFTER_SPARKS_END) return;
 
     if (!this.settled) {
@@ -603,7 +606,10 @@ export class Wrecks {
     /** Slots whose part is shown destroyed (scorched, not salvageable). */
     destroyed?: SlotId[];
   }): Wreck {
-    const rig = new RobotRig({ bodyColor: opts.bodyColor, eyeColor: opts.eyeColor, scale: opts.scale ?? 1 });
+    const rig = new RobotRig({ bodyColor: opts.bodyColor, eyeColor: opts.eyeColor, scale: opts.scale ?? 1, look: lookFor(opts.typeId, opts.bodyColor, opts.eyeColor) });
+    rig.limp = true;
+    // Phase 6: pre-placed wrecks look battered (visual armour stage 2-3)
+    rig.setDamage(Math.random() < 0.5 ? 0.4 : 0.2);
     const parts: WreckInit['parts'] = {};
     for (const [slot, id] of Object.entries(opts.loadout) as [SlotId, string][]) {
       if (!id) continue;

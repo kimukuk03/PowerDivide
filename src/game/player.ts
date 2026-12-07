@@ -3,8 +3,12 @@ import { BALANCE } from '../config/balance';
 import { PARTS, slotsForType, type LegsStats, type SlotId } from '../config/parts';
 import { partName, slotLabel, t } from '../i18n';
 import { RobotRig } from '../robot/rig';
+import { NO_ACTION, type RigAction } from '../robot/contract';
+import { ANIM_CLIPS, type AnimClip } from '../robot/anim/clips';
+import { PLAYER_LOOK } from '../config/looks';
+import { GameRigFx } from './rigFx';
 import { resolveCircle } from '../core/collision';
-import { angleDiff, clamp, damp, yawOf } from '../core/utils';
+import { clamp, damp, yawOf } from '../core/utils';
 import type { Input } from '../core/input';
 import type { PartPickup } from './pickups';
 import type { Game } from './game';
@@ -104,11 +108,19 @@ export class Player implements WeaponOwner, Combatant {
   private deadT = 0;
   private sparkT = 0;
   private ride = 0;
+  /** Phase 6: direction of the last damaging hit (armour strips from that side first). */
+  private lastHitDir = new THREE.Vector3();
+  /** Phase 6: short cosmetic poses (wreck salvage glance, repair weld): kind + remaining time. */
+  private posePulse: { kind: 'salvage' | 'repair'; t: number; total: number; lookYaw: number | null } | null = null;
+  private readonly rigAction: RigAction = { kind: 'none', progress: 0, lookYaw: null, newPartId: null };
+  /** Phase 6 debug: clip currently force-played on the rig. */
+  private clipPlaying: AnimClip | null = null;
 
   constructor(private game: Game, x: number, z: number) {
     this.pos = new THREE.Vector3(x, 0, z);
     this.loco = createLocoState(this.pos);
-    this.rig = new RobotRig({ bodyColor: 0xc8cdd3, eyeColor: 0x60ffb0 });
+    this.rig = new RobotRig({ bodyColor: 0xc8cdd3, eyeColor: 0x60ffb0, look: PLAYER_LOOK });
+    this.rig.fx = new GameRigFx(game, () => 1);
     for (const s of ALL_SLOTS) this.rig.setPart(s, this.loadout[s]);
     this.rig.root.position.copy(this.pos);
     game.world.add(this.rig.root);
@@ -176,6 +188,7 @@ export class Player implements WeaponOwner, Combatant {
     const through = applyShield(this.game, this, this.loadout, this.arms, dir, amount, this.held);
     const blockedMost = through < amount * 0.5;
     this.durability -= through;
+    if (through > 0) this.lastHitDir.copy(dir);
     this.iFrames = BALANCE.player.hurtIFrames;
     if (!blockedMost) this.rig.flash = 1;
     // Installing/removing robots are bolted down: no knockback, but still take damage.
@@ -235,9 +248,8 @@ export class Player implements WeaponOwner, Combatant {
       if (this.loco.airborne <= 0) resolveCircle(this.pos, this.radius, this.game.obstacles, groundBlocks(legs));
     }
 
-    // Walking backwards (biped): keep legs facing the aim and walk in reverse visually.
-    let legYaw = loco.heading;
-    if (legs.kind === 'biped' && loco.moving && Math.abs(angleDiff(this.aimYaw, legYaw)) > Math.PI * 0.6) legYaw += Math.PI;
+    // Phase 6: legs heading policy (backpedal / strafe twist limit) lives in the rig (anim/bodyPose.ts).
+    const legYaw = loco.heading;
 
     // --- arms ---
     for (const slot of ['armL', 'armR'] as ArmSlot[]) this.updateArm(slot, dt, input);
@@ -258,12 +270,16 @@ export class Player implements WeaponOwner, Combatant {
 
     // --- visuals ---
     this.rig.root.position.copy(this.pos);
-    this.rig.crouch = damp(this.rig.crouch, this.action ? 1 : 0, 10, dt);
     this.ride = damp(this.ride, terrainRideHeight(legs, this.pos, this.radius, this.game.obstacles), 12, dt);
-    this.rig.update(dt, {
-      speed: loco.speed, speed01: clamp(loco.speed01, 0, 1.5), moveYaw: legYaw, aimYaw: this.aimYaw,
-      airborne: Math.max(this.loco.airborne, this.ride), ability: loco.abilityActive, instantLegs: loco.instantHeading,
-    });
+    this.rig.action = this.updateRigAction(dt);
+    this.rig.armor.forceStage(this.game.debug.forceArmorStage);
+    this.rig.setDamage(this.hp01(), this.lastHitDir);
+    if (!this.stepDebugClip(dt)) {
+      this.rig.update(dt, {
+        speed: loco.speed, speed01: clamp(loco.speed01, 0, 1.5), moveYaw: legYaw, aimYaw: this.aimYaw,
+        airborne: Math.max(this.loco.airborne, this.ride), ability: loco.abilityActive, instantLegs: loco.instantHeading,
+      });
+    }
     this.rig.setCoreLevel(this.battery / BALANCE.battery.max);
     // blink during dash i-frames
     this.rig.root.visible = !(legs.ability.kind === 'dash' && loco.abilityActive && Math.floor(this.loco.abilityT * 40) % 2 === 0);
@@ -298,6 +314,7 @@ export class Player implements WeaponOwner, Combatant {
     this.steel -= S.repairCost;
     this.durability = Math.min(BALANCE.durability.max, this.durability + S.repairAmount);
     this.repairCd = S.repairCooldown;
+    if (!this.action) this.posePulse = { kind: 'repair', t: 0, total: 0.6, lookYaw: null };
     this.game.effects.sparks(this.pos.clone().setY(1.4), 14, 0xc0d0e0, 4);
     this.game.hud.toast(t('toast.repaired', { n: S.repairAmount }), 'steel');
   }
@@ -316,13 +333,12 @@ export class Player implements WeaponOwner, Combatant {
     const ctx = this.weaponCtx(slot, dt, !busy && input.mouseDown(ARM_BUTTON[slot]));
     const behavior = WEAPON_BEHAVIORS[ctx.w.kind];
     if (busy) {
+      // Phase 6: the arm being worked on is posed by the graft / grab animation (rig.action).
       behavior.stop?.(ctx);
       ctx.arm.active = false;
-      // the arm being worked on hangs limp and twitches
-      this.rig.setArmAngle(slot, -0.1 + Math.sin(performance.now() * 0.03) * 0.05);
       return;
     }
-    this.rig.setArmAngle(slot, behavior.update(ctx));
+    this.rig.setArmAngle(slot, behavior.update(ctx), ctx.arm.sinceStrike);
   }
 
   /** Stops a weapon's continuous effects (before its part is replaced). */
@@ -539,6 +555,7 @@ export class Player implements WeaponOwner, Combatant {
       got = true;
     }
     if (got) {
+      this.posePulse = { kind: 'salvage', t: 0, total: 0.55, lookYaw: yawOf(w.pos.x - this.pos.x, w.pos.z - this.pos.z) };
       g.effects.ringPulse(w.pos, 0x40e0ff, 1.6);
       g.effects.sparks(w.pos.clone().setY(0.6), 8, 0x9ff0ff, 4);
       g.audio.play('pickup', 0.05);
@@ -731,6 +748,71 @@ export class Player implements WeaponOwner, Combatant {
     this.action = null;
   }
 
+  /** Phase 6: what the rig should show this step (install / grab / detach progress, short salvage / repair poses). */
+  private updateRigAction(dt: number): RigAction {
+    const a = this.rigAction;
+    const act = this.action;
+    a.newPartId = null;
+    a.lookYaw = null;
+    a.slot = undefined;
+    if (act) {
+      this.posePulse = null;
+      a.progress = clamp(act.t / Math.max(0.01, act.total), 0, 1);
+      a.slot = act.slot;
+      if (act.kind === 'install') {
+        a.kind = act.slot === 'legs' ? 'graftLegs' : act.slot === 'extra' ? 'graftExtra' : 'graftArm';
+        a.newPartId = act.partId;
+        const src = act.source.kind === 'ground' ? act.source.pickup.group.position : act.source.wreck.pos;
+        a.lookYaw = yawOf(src.x - this.pos.x, src.z - this.pos.z);
+      } else if (act.kind === 'grab') {
+        a.kind = 'grab';
+        const src = act.pickup.group.position;
+        a.lookYaw = yawOf(src.x - this.pos.x, src.z - this.pos.z);
+      } else {
+        a.kind = 'detach';
+        a.lookYaw = yawOf(act.source.wreck.pos.x - this.pos.x, act.source.wreck.pos.z - this.pos.z);
+      }
+      return a;
+    }
+    const p = this.posePulse;
+    if (p) {
+      p.t += dt;
+      if (p.t >= p.total) this.posePulse = null;
+      else {
+        a.kind = p.kind;
+        a.progress = p.t / p.total;
+        a.lookYaw = p.lookYaw;
+        return a;
+      }
+    }
+    return NO_ACTION;
+  }
+
+  /**
+   * Phase 6 debug: force-plays game.debug.clip on the rig (in place). Returns true while a clip
+   * drives the rig. When the clip stops, the rig is rebuilt from the real loadout.
+   */
+  private stepDebugClip(dt: number): boolean {
+    const req = this.game.debug.clip;
+    const clip = req ? ANIM_CLIPS.find((c) => c.id === req.id) ?? null : null;
+    if (clip !== this.clipPlaying) {
+      if (this.clipPlaying) {
+        this.clipPlaying.reset?.(this.rig);
+        this.rig.action = NO_ACTION;
+        this.rig.armor.forceStage(this.game.debug.forceArmorStage);
+        for (const s of ALL_SLOTS) this.rig.setPart(s, this.loadout[s]);
+        for (const s of ['armL', 'armR'] as ArmSlot[]) this.rig.setHeld(s, this.held[s]);
+      }
+      this.clipPlaying = clip;
+      clip?.setup?.(this.rig);
+    }
+    if (!clip || !req) return false;
+    req.t += dt;
+    const t = clip.loop ? req.t % clip.duration : Math.min(req.t, clip.duration);
+    clip.step(this.rig, t, dt);
+    return true;
+  }
+
   /**
    * Phase 6 debug: installs `partId` (or the slot default when null) instantly. The replaced part is
    * discarded (debug only, no pickup -> no duplication). Cancels any action first.
@@ -760,6 +842,8 @@ export class Player implements WeaponOwner, Combatant {
     this.battery = Math.max(0, this.battery);
     this.durability = Math.max(0, this.durability);
     this.loco.airborne = 0;
+    this.rig.clearAction();
+    this.rig.limp = true;
     const c = this.pos.clone().setY(1.2);
     this.game.effects.sparks(c, 30, reason === 'power' ? 0x40e0ff : 0xffd060, 8);
     this.game.effects.debris(c, 8, 0xc8cdd3, 5);

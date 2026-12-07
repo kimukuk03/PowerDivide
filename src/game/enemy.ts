@@ -4,6 +4,9 @@ import { PARTS, type SlotId } from '../config/parts';
 import { NPC } from '../config/npc';
 import { BALANCE } from '../config/balance';
 import { RobotRig, armAngle, REST_ANGLE, GUARD_RAISED_ANGLE } from '../robot/rig';
+import { NO_ACTION, type RigAction } from '../robot/contract';
+import { lookFor } from '../config/looks';
+import { GameRigFx, detailByDistance } from './rigFx';
 import { raycastBoxes, resolveCircle } from '../core/collision';
 import { angleDiff, clamp, damp, dampAngle, yawOf } from '../core/utils';
 import type { SfxName } from '../core/audio';
@@ -143,6 +146,9 @@ export class Enemy implements Combatant {
   private wanderPause = 0;
   private goalT = 0;
   private job: Job | null = null;
+  /** Phase 6: direction of the last damaging hit (visual armour strips from that side first). */
+  private lastHitDir = new THREE.Vector3();
+  private readonly rigAction: RigAction = { kind: 'none', progress: 0, lookYaw: null, newPartId: null };
   private blacklist = new Map<object, number>();
   private favorWreck: Wreck | null = null;
   private favorUntil = -1;
@@ -235,7 +241,9 @@ export class Enemy implements Combatant {
       terrain: game.terrain, radius: def.radius, effects: game.effects,
       spend: (n) => { this.battery -= n * NPC.locoDrainMul; },
     };
-    this.rig = new RobotRig({ bodyColor: def.bodyColor, eyeColor: def.eyeColor, scale: def.scale });
+    this.rig = new RobotRig({ bodyColor: def.bodyColor, eyeColor: def.eyeColor, scale: def.scale, look: lookFor(def.id, def.bodyColor, def.eyeColor) });
+    // Phase 6: armour debris / sparks only near the player (far NPC fights stay cheap)
+    this.rig.fx = new GameRigFx(game, () => detailByDistance(this.pdist));
     for (const slot of ALL_SLOTS) this.rig.setPart(slot, this.loadout[slot]);
     this.rig.root.position.copy(this.pos);
     game.world.add(this.rig.root);
@@ -335,6 +343,7 @@ export class Enemy implements Combatant {
       }
     }
     this.hp -= amount;
+    if (amount > 0) this.lastHitDir.copy(dir);
     this.rig.flash = 1;
     this.hurtT = NPC.hurtMemory;
     if (source && source !== this) {
@@ -388,6 +397,9 @@ export class Enemy implements Combatant {
       const survive = BALANCE.wreck.originalPartSurvival < 1 ? (rule?.chance ?? 0) : 1;
       parts[slot] = { partId: id, intact: !original || Math.random() <= survive };
     }
+    // Phase 6: the wreck keeps its armour stage; drop interaction poses, arms go limp
+    this.rig.clearAction();
+    this.rig.limp = true;
     g.wrecks.fromRobot({
       rig: this.rig, pos: this.pos, typeId: this.def.id, bodyColor: this.def.bodyColor, scale: this.def.scale,
       battery: Math.max(0, this.battery) * BALANCE.wreck.batteryRecovery, scrap: this.def.drops.steel + this.carriedScrap, parts,
@@ -1753,12 +1765,38 @@ export class Enemy implements Combatant {
     this.rig.root.position.copy(this.pos);
     const moveYaw = loco.speed < 0.3 && !loco.instantHeading ? this.facing : loco.heading;
     this.ride = damp(this.ride, terrainRideHeight(legs, this.pos, this.radius, g.obstacles), 12, dt);
-    const crouch = this.mode === 'graft' ? 1 : this.mode === 'salvage' && this.job?.arrived ? 0.6 : this.mode === 'dormant' ? 0.5 : 0;
-    this.rig.crouch = damp(this.rig.crouch, crouch, 6, dt);
+    this.rig.action = this.updateRigAction();
+    this.rig.setDamage(Math.max(0, this.hp) / this.def.hp, this.lastHitDir);
     this.rig.update(dt, {
       speed: loco.speed, speed01: clamp(loco.speed01, 0, 1.5), moveYaw, aimYaw: this.facing,
       airborne: Math.max(this.loco.airborne, this.ride), ability: loco.abilityActive, instantLegs: loco.instantHeading,
     });
+  }
+
+  /** Phase 6: interaction pose for the rig (graft progress, salvage kneel, dormant slump). */
+  private updateRigAction(): RigAction {
+    const a = this.rigAction;
+    const j = this.job;
+    a.newPartId = null;
+    a.slot = undefined;
+    a.lookYaw = null;
+    if ((this.mode === 'graft' || this.mode === 'salvage') && j?.arrived) {
+      const tp = j.wreck ? j.wreck.pos : j.pickup ? j.pickup.group.position : null;
+      if (tp) a.lookYaw = yawOf(tp.x - this.pos.x, tp.z - this.pos.z);
+      a.progress = clamp(j.t / Math.max(0.01, j.channel), 0, 1);
+      if (this.mode === 'graft' && j.mySlot && j.partId) {
+        a.kind = j.mySlot === 'legs' ? 'graftLegs' : j.mySlot === 'extra' ? 'graftExtra' : 'graftArm';
+        a.slot = j.mySlot;
+        a.newPartId = j.partId;
+      } else a.kind = 'salvage';
+      return a;
+    }
+    if (this.mode === 'dormant') {
+      a.kind = 'dormant';
+      a.progress = 1;
+      return a;
+    }
+    return NO_ACTION;
   }
 
   /** Movement code: the current intent heads to (x, z). */
@@ -1820,7 +1858,7 @@ export class Enemy implements Combatant {
         const frac = winding && this.act === 'windup' ? clamp(this.actT / this.current!.windup, 0, 1) : null;
         angle = frac !== null || this.sinceStrike[slot] < 2 ? armAngle(style, frac, this.sinceStrike[slot]) : REST_ANGLE[style];
       }
-      this.rig.setArmAngle(slot, angle);
+      this.rig.setArmAngle(slot, angle, this.sinceStrike[slot]);
     }
     if (this.act !== 'windup') { this.teleCone.visible = false; this.teleLine.visible = false; }
     if (this.act !== 'beam') this.beam.visible = false;

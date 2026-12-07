@@ -12,6 +12,8 @@ import { t } from '../i18n';
  * Phase 1 framing until the developer picks one.
  */
 export interface CameraPreset {
+  /** Stable id (saved setting). */
+  readonly key: string;
   /** Translated display name. */
   readonly name: string;
   type: 'persp' | 'ortho';
@@ -24,12 +26,19 @@ export interface CameraPreset {
 }
 
 /** Display names come from the i18n table (`camera.<key>`), resolved when read. */
-const preset = (key: string, p: Omit<CameraPreset, 'name'>): CameraPreset => ({
+const preset = (key: string, p: Omit<CameraPreset, 'name' | 'key'>): CameraPreset => ({
   ...p,
+  key,
   get name() { return t(`camera.${key}`); },
 });
 
+/**
+ * Phase 6: lower / closer candidates (35°, 45°) added for judging joints and armour damage in play.
+ * The default stays 52° until the developer compares them (not decided by the agent).
+ */
 export const CAMERA_PRESETS: CameraPreset[] = [
+  preset('persp35', { type: 'persp', pitchDeg: 35, fov: 40, distance: 15 }),
+  preset('persp45', { type: 'persp', pitchDeg: 45, fov: 40, distance: 17 }),
   preset('persp52', { type: 'persp', pitchDeg: 52, fov: 40, distance: 20 }),
   preset('persp60', { type: 'persp', pitchDeg: 60, fov: 36, distance: 22 }),
   preset('persp65', { type: 'persp', pitchDeg: 65, fov: 34, distance: 23 }),
@@ -39,6 +48,10 @@ export const CAMERA_PRESETS: CameraPreset[] = [
 
 const ORTHO_SCALE = 0.72;
 const PRESET_KEY = 'powerdivide.cameraPreset';
+/** Phase 6: saved by preset key. Phase 2-5 saved a numeric index into this older order. */
+const PRESET_KEY_V2 = 'powerdivide.cameraPresetKey';
+const LEGACY_ORDER = ['persp52', 'persp60', 'persp65', 'persp70', 'ortho60'];
+const DEFAULT_PRESET = 'persp52';
 
 export class CameraRig {
   private persp: THREE.PerspectiveCamera;
@@ -49,15 +62,21 @@ export class CameraRig {
   private shake = 0;
   private pitch = 0;
   private aspect: number;
-  presetIndex = 0;
+  presetIndex = CAMERA_PRESETS.findIndex((p) => p.key === DEFAULT_PRESET);
 
   constructor(aspect: number) {
     this.aspect = aspect;
     this.persp = new THREE.PerspectiveCamera(BALANCE.camera.fov, aspect, 0.5, 250);
     this.ortho = new THREE.OrthographicCamera(-10, 10, 10, -10, 0.5, 250);
-    let saved = 0;
-    try { saved = Number(localStorage.getItem(PRESET_KEY) ?? 0) || 0; } catch { /* storage unavailable */ }
-    this.setPreset(saved);
+    let key = DEFAULT_PRESET;
+    try {
+      const v2 = localStorage.getItem(PRESET_KEY_V2);
+      const old = localStorage.getItem(PRESET_KEY);
+      if (v2) key = v2;
+      else if (old !== null) key = LEGACY_ORDER[Number(old) || 0] ?? DEFAULT_PRESET;
+    } catch { /* storage unavailable */ }
+    const i = CAMERA_PRESETS.findIndex((p) => p.key === key);
+    this.setPreset(i >= 0 ? i : this.presetIndex);
   }
 
   /** The active camera (perspective or orthographic). */
@@ -74,7 +93,7 @@ export class CameraRig {
     this.persp.fov = p.fov || BALANCE.camera.fov;
     this.persp.updateProjectionMatrix();
     this.distance = this.targetDistance = p.distance;
-    try { localStorage.setItem(PRESET_KEY, String(this.presetIndex)); } catch { /* ignore */ }
+    try { localStorage.setItem(PRESET_KEY_V2, p.key); } catch { /* ignore */ }
     this.updateOrthoFrustum();
     this.apply();
   }

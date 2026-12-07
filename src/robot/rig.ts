@@ -418,6 +418,12 @@ export class RobotRig {
     }
   }
 
+  /** Phase 6: drops any interaction pose and graft preview right away (death -> wreck, restart). */
+  clearAction() {
+    this.action = NO_ACTION;
+    this.endGraft();
+  }
+
   /** Builds / disposes the assembling part preview from `action` (graftArm / graftLegs / graftExtra). */
   private updateGraft() {
     const a = this.action;

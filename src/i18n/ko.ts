@@ -86,7 +86,9 @@ export const KO: Record<string, string> = {
   'zone.packPrey': '④ 무리 사냥감 · 강적 회피 관찰',
 
   // ---- camera presets (core/cameraRig.ts)
-  'camera.persp52': '원근 52° (Phase 1)',
+  'camera.persp35': '원근 35° 근접 (Phase 6 후보)',
+  'camera.persp45': '원근 45° (Phase 6 후보)',
+  'camera.persp52': '원근 52° (기본)',
   'camera.persp60': '원근 60°',
   'camera.persp65': '원근 65°',
   'camera.persp70': '원근 70°',
