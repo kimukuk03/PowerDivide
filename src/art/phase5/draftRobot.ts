@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { GUARD_RAISED_ANGLE, REST_ANGLE, SOCKET_LAYOUT } from '../robot/rig';
-import type { AttackStyle } from '../config/parts';
+import { GUARD_RAISED_ANGLE, REST_ANGLE, SOCKET_LAYOUT } from '../../robot/rig';
+import type { AttackStyle } from '../../config/parts';
 import { disposeTree, makePalette, node, type Tier } from './kit';
 import { buildTorso, type TorsoId } from './upperDrafts';
 import { buildHeadDraft, HEAD_SCALE, type HeadId } from './heads';
