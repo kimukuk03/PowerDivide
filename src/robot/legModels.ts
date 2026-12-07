@@ -1,63 +1,73 @@
 import * as THREE from 'three';
 import type { PartDef } from '../config/parts';
-import type { RobotLook } from './contract';
-import { clamp, damp, mesh, stdMat } from '../core/utils';
-import type { LegsAnim, PartModel } from './partModels';
+import { tagArmor, tagFrame, type ArmorTag, type RobotLook } from './contract';
+import { clamp, damp, lerp } from '../core/utils';
+import type { LegsAnim, LegsOut, PartModel } from './partModels';
 
 /**
- * Leg / chassis models.
+ * Leg / chassis models (Agent A owns this file): geometry + procedural animation.
  * Convention: origin = ground centre under the robot, forward = +Z, robot's left = +X.
- * Each model reports `hipHeight` (where the upper body sits) and animates itself via `animate`.
- * `look` is the robot's visual identity (frame colour, tier) so legs match the owner.
- * Phase 6 (Agent A owns this file): bipeds expose hip / knee / ankle joints, armour is tagged with
- * tagArmor() (zones thigh / shin / foot / pelvis, chassisOuter / chassis), animate() gets LegsAnim.
+ * Each model reports `hipHeight` (where the upper body sits) and animates itself via `animate`,
+ * returning a LegsOut {bob, pitch, roll} (pitch / roll in the LEGS frame; positive pitch = lean
+ * forward, positive roll = lean toward the robot's left).
+ *
+ * Structure: an inner frame (struts, joints, pistons — never tagged, always stays) plus separate
+ * armour plates tagged with tagArmor() (zones pelvis / thigh / shin / foot for bipeds,
+ * chassisOuter / chassis for vehicles) that the damage system strips.
+ *
+ * Resources: geometries are cached module-wide and shared by every robot (meshes flagged
+ * `userData.sharedResources`, so disposeObject skips them); materials are created per robot (the
+ * rig flashes emissive per material) and released through one hidden "keeper" mesh each.
  */
 export type LegsBuilder = (def: PartDef, look: RobotLook) => PartModel;
 
-function biped(_def: PartDef, look: RobotLook): PartModel {
-  const bodyColor = look.bodyColor;
-  const g = new THREE.Group();
-  const body = stdMat(bodyColor);
-  const dark = stdMat(0x2a2c31);
-  const h = 0.95;
-  g.add(mesh(new THREE.BoxGeometry(0.62, 0.25, 0.38), dark, 0, h, 0));
-  const legs: THREE.Group[] = [];
-  for (const x of [0.2, -0.2]) {
-    const leg = new THREE.Group();
-    leg.position.set(x, h - 0.05, 0);
-    leg.add(mesh(new THREE.BoxGeometry(0.22, 0.48, 0.26), body, 0, -0.24, 0));
-    leg.add(mesh(new THREE.BoxGeometry(0.17, 0.42, 0.2), dark, 0, -0.66, 0));
-    leg.add(mesh(new THREE.BoxGeometry(0.26, 0.1, 0.38), body, 0, -0.86, 0.05));
-    g.add(leg);
-    legs.push(leg);
-  }
-  let phase = 0;
-  const tip = new THREE.Object3D();
-  g.add(tip);
-  return {
-    object: g, tip, glow: [], hipHeight: h,
-    animate(a: LegsAnim) {
-      phase += a.dt * (4 + 7 * a.speed01) * (a.speed01 > 0.05 ? 1 : 0);
-      const swing = Math.sin(phase) * 0.65 * a.speed01;
-      legs[0].rotation.x = swing;
-      legs[1].rotation.x = -swing;
-      return Math.abs(Math.sin(phase)) * 0.06 * a.speed01; // body bob
-    },
-  };
+// ------------------------------------------------------------------ shared resources
+const GEO = new Map<string, THREE.BufferGeometry>();
+function geo(key: string, make: () => THREE.BufferGeometry): THREE.BufferGeometry {
+  let g = GEO.get(key);
+  if (!g) { g = make(); GEO.set(key, g); }
+  return g;
 }
 
-// ------------------------------------------------------------------ shared bits
-/** Cylinder whose axis runs along X (wheels, rollers). Spin it with rotation.x. */
-function cylX(r: number, w: number, seg = 12) {
-  return new THREE.CylinderGeometry(r, r, w, seg).rotateZ(Math.PI / 2);
+/** Shared-geometry mesh (not disposed with the robot). */
+function sm(g: THREE.BufferGeometry, mat: THREE.Material, x = 0, y = 0, z = 0, shadow = true): THREE.Mesh {
+  const m = new THREE.Mesh(g, mat);
+  m.position.set(x, y, z);
+  m.castShadow = shadow;
+  m.receiveShadow = shadow;
+  m.userData.sharedResources = true;
+  return m;
 }
+
+/** One hidden mesh per material so disposeObject still releases the per-robot materials. */
+function keepMaterials(root: THREE.Object3D, mats: THREE.Material[]) {
+  for (const mat of mats) {
+    const k = new THREE.Mesh(new THREE.BufferGeometry(), mat);
+    k.visible = false;
+    k.name = 'matKeeper';
+    root.add(k);
+  }
+}
+
+function plate(tag: ArmorTag, ...meshes: THREE.Object3D[]): THREE.Group {
+  const g = new THREE.Group();
+  for (const m of meshes) g.add(m);
+  return tagArmor(g, tag);
+}
+
+const box = (w: number, h: number, d: number) => geo(`box:${w}:${h}:${d}`, () => new THREE.BoxGeometry(w, h, d));
+/** Cylinder whose axis runs along X (wheels, rollers, hinge pins). Spin it with rotation.x. */
+const cylX = (r: number, w: number, seg = 12) => geo(`cylX:${r}:${w}:${seg}`, () => new THREE.CylinderGeometry(r, r, w, seg).rotateZ(Math.PI / 2));
+const cyl = (rt: number, rb: number, h: number, seg = 10) => geo(`cyl:${rt}:${rb}:${h}:${seg}`, () => new THREE.CylinderGeometry(rt, rb, h, seg));
 
 /** Cone with its base at the origin and its tip along `axis` (length 1; scale that axis to stretch). */
 function flameGeo(r: number, axis: 'down' | 'back') {
-  const g = new THREE.ConeGeometry(r, 1, 8, 1, true);
-  if (axis === 'down') g.rotateX(Math.PI).translate(0, -0.5, 0);
-  else g.rotateX(-Math.PI / 2).translate(0, 0, -0.5);
-  return g;
+  return geo(`flame:${r}:${axis}`, () => {
+    const g = new THREE.ConeGeometry(r, 1, 8, 1, true);
+    if (axis === 'down') g.rotateX(Math.PI).translate(0, -0.5, 0);
+    else g.rotateX(-Math.PI / 2).translate(0, 0, -0.5);
+    return g;
+  });
 }
 
 function flameMat(color: number, opacity = 0.85) {
@@ -66,55 +76,364 @@ function flameMat(color: number, opacity = 0.85) {
   });
 }
 
-// ------------------------------------------------------------------ tracked
+/** Toothed drive sprocket (axis X): disc + teeth merged into one geometry. */
+function sprocketGeo(r: number, w: number, teeth: number) {
+  return geo(`sprocket:${r}:${w}:${teeth}`, () => {
+    const parts: THREE.BufferGeometry[] = [new THREE.CylinderGeometry(r, r, w, 16).rotateZ(Math.PI / 2).toNonIndexed()];
+    for (let i = 0; i < teeth; i++) {
+      const a = (i / teeth) * Math.PI * 2;
+      const t = new THREE.BoxGeometry(w * 0.7, 0.07, 0.06).toNonIndexed();
+      t.translate(0, r + 0.025, 0);
+      t.rotateX(a);
+      parts.push(t);
+    }
+    // hub spokes (shows the spin)
+    for (let i = 0; i < 3; i++) {
+      const s = new THREE.BoxGeometry(w + 0.03, r * 1.5, 0.05).toNonIndexed();
+      s.rotateX((i / 3) * Math.PI);
+      parts.push(s);
+    }
+    return mergeGeos(parts);
+  });
+}
+
+/** Minimal merge for non-indexed geometries with position + normal (+uv) attributes. */
+function mergeGeos(list: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  let n = 0;
+  for (const g of list) n += g.getAttribute('position').count;
+  const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), uv = new Float32Array(n * 2);
+  let o = 0;
+  for (const g of list) {
+    const p = g.getAttribute('position'), q = g.getAttribute('normal'), u = g.getAttribute('uv');
+    pos.set(p.array as Float32Array, o * 3);
+    nor.set(q.array as Float32Array, o * 3);
+    if (u) uv.set(u.array as Float32Array, o * 2);
+    o += p.count;
+    g.dispose();
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  out.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  out.computeBoundingSphere();
+  return out;
+}
+
+/** Several boxes / cylinders at fixed offsets merged into one shared geometry. */
+function mergedGeo(key: string, make: () => THREE.BufferGeometry[]) {
+  return geo(key, () => mergeGeos(make().map((g) => g.index ? g.toNonIndexed() : g)));
+}
+
+/** Per-robot material set for legs. */
+function legMats(def: PartDef, look: RobotLook) {
+  const upper = look.tier === 'upper';
+  const armorCol = new THREE.Color(look.bodyColor);
+  const armor = new THREE.MeshStandardMaterial({ color: armorCol, roughness: upper ? 0.4 : 0.75, metalness: upper ? 0.5 : 0.35 });
+  const armor2 = new THREE.MeshStandardMaterial({ color: armorCol.clone().multiplyScalar(0.72), roughness: upper ? 0.45 : 0.8, metalness: 0.4 });
+  const frame = new THREE.MeshStandardMaterial({ color: 0x2c2e33, roughness: 0.6, metalness: 0.6 });
+  const strut = new THREE.MeshStandardMaterial({ color: 0x4a4e55, roughness: 0.55, metalness: 0.65 });
+  const rod = new THREE.MeshStandardMaterial({ color: 0xb8bcc0, roughness: 0.3, metalness: 0.9 });
+  const accentCol = look.paint ?? def.visual.accent;
+  const accent = new THREE.MeshStandardMaterial({ color: accentCol, roughness: 0.55, metalness: 0.4 });
+  return { armor, armor2, frame, strut, rod, accent, all: [armor, armor2, frame, strut, rod, accent] as THREE.Material[] };
+}
+
+const smooth = (t: number) => t * t * (3 - 2 * t);
+
+// ================================================================== BIPED
+/** Biped tunables (m, s, rad). Stride = distance travelled per full gait cycle. */
+export const BIPED = {
+  hip: 0.95,
+  thigh: 0.4,
+  shin: 0.4,
+  ankleH: 0.09,
+  hipX: 0.2,
+  /** Stride length L(v) = min(strideBase + stridePerSpeed * v, strideMax); cadence = v / L. */
+  strideBase: 0.55,
+  stridePerSpeed: 0.28,
+  strideMax: 2.3,
+  /** Max foot travel during one stance (keeps the leg inside its reach). */
+  sweepMax: 0.78,
+  /** Duty factor: walk 0.6 -> run 0.38. */
+  dutyWalk: 0.6,
+  dutyRun: 0.38,
+  liftBase: 0.1,
+  liftPerSpeed: 0.02,
+  minCadence: 1.4,
+};
+
+interface LegRig {
+  side: 1 | -1;
+  hip: THREE.Group;
+  knee: THREE.Group;
+  ankle: THREE.Group;
+  /** Foot (ankle) position in the legs frame + stance bookkeeping. */
+  px: number; pz: number; stance: boolean; sx0: number; sz0: number;
+}
+
+function biped(def: PartDef, look: RobotLook): PartModel {
+  const B = BIPED;
+  const M = legMats(def, look);
+  const g = new THREE.Group();
+  const h = B.hip;
+  const T = B.thigh, S = B.shin;
+
+  // ---- pelvis (bob / sway / twist node)
+  const pelvis = new THREE.Group();
+  pelvis.position.y = h;
+  pelvis.name = 'pelvis';
+  g.add(pelvis);
+  pelvis.add(tagFrame(sm(box(0.34, 0.16, 0.24), M.frame, 0, -0.05, 0)));
+  pelvis.add(tagFrame(sm(cylX(0.055, 0.5), M.strut, 0, -0.1, 0, false)));
+  pelvis.add(plate({ id: 'pelvis.F', region: 'legs', zone: 'pelvis' }, sm(box(0.46, 0.2, 0.08), M.armor2, 0, -0.08, 0.15)));
+  pelvis.add(plate({ id: 'pelvis.B', region: 'legs', zone: 'pelvis', order: 1 }, sm(box(0.5, 0.18, 0.09), M.armor, 0, -0.05, -0.15)));
+
+  const legs: LegRig[] = [];
+  for (const side of [1, -1] as const) {
+    const region = side > 0 ? 'legL' : 'legR';
+    const sfx = side > 0 ? 'L' : 'R';
+    const hip = new THREE.Group();
+    hip.name = 'hip' + sfx;
+    hip.rotation.order = 'ZXY';
+    hip.position.set(side * B.hipX, -0.1, 0);
+    pelvis.add(hip);
+    // frame: hinge housing, thigh strut, actuator
+    hip.add(tagFrame(sm(cylX(0.085, 0.15), M.frame, 0, 0, 0)));
+    hip.add(tagFrame(sm(box(0.1, T, 0.1), M.strut, 0, -T / 2, 0)));
+    hip.add(tagFrame(sm(cyl(0.035, 0.035, 0.26), M.rod, 0, -T * 0.45, -0.075, false)));
+    // armour: thigh shell + front plate
+    hip.add(plate({ id: 'thigh' + sfx, region, zone: 'thigh' }, sm(box(0.22, T * 0.72, 0.24), M.armor, 0, -T * 0.47, 0.01)));
+    hip.add(plate({ id: 'thigh' + sfx + '.F', region, zone: 'thigh', order: 1 }, sm(box(0.17, T * 0.55, 0.05), M.armor2, 0, -T * 0.45, 0.15)));
+
+    const knee = new THREE.Group();
+    knee.name = 'knee' + sfx;
+    knee.position.y = -T;
+    hip.add(knee);
+    knee.add(tagFrame(sm(cylX(0.075, 0.16), M.frame, 0, 0, 0)));
+    knee.add(tagFrame(sm(box(0.09, S, 0.09), M.strut, 0, -S / 2, 0)));
+    knee.add(tagFrame(sm(cyl(0.03, 0.03, 0.24), M.rod, 0, -S * 0.5, -0.07, false)));
+    const kneePad = sm(box(0.17, 0.15, 0.07), M.accent, 0, 0.01, 0.1);
+    kneePad.rotation.x = -0.25;
+    knee.add(plate({ id: 'knee' + sfx, region, zone: 'shin', order: 1 }, kneePad));
+    knee.add(plate({ id: 'shin' + sfx, region, zone: 'shin' },
+      sm(geo('shinShell', () => new THREE.CylinderGeometry(0.135, 0.165, S * 0.72, 4).rotateY(Math.PI / 4)), M.armor, 0, -S * 0.52, 0)));
+    knee.add(plate({ id: 'shin' + sfx + '.F', region, zone: 'shin', order: 2 }, sm(box(0.16, S * 0.55, 0.05), M.armor2, 0, -S * 0.45, 0.13)));
+
+    const ankle = new THREE.Group();
+    ankle.name = 'ankle' + sfx;
+    ankle.rotation.order = 'XZY';
+    ankle.position.y = -S;
+    knee.add(ankle);
+    ankle.add(tagFrame(sm(cylX(0.055, 0.14), M.frame, 0, 0, 0)));
+    ankle.add(tagFrame(sm(box(0.17, 0.045, 0.42), M.strut, 0, -B.ankleH + 0.0225, 0.07)));
+    ankle.add(plate({ id: 'foot' + sfx, region, zone: 'foot' },
+      sm(box(0.23, 0.09, 0.26), M.armor, 0, -0.035, 0.13),
+      sm(box(0.21, 0.08, 0.11), M.armor2, 0, -0.045, -0.1)));
+    legs.push({ side, hip, knee, ankle, px: side * (B.hipX + 0.02), pz: 0.02, stance: true, sx0: 0, sz0: 0 });
+  }
+  keepMaterials(g, M.all);
+
+  // ---- gait state
+  let phase = 0, gw = 0, kneel = 0, crouchS = 0, idleT = Math.random() * 10;
+  let svx = 0, svz = 0, sw = 0;
+  const out: LegsOut = { bob: 0, pitch: 0, roll: 0 };
+  const foot = { x: 0, y: 0, z: 0, pitch: 0 };
+  const hipW = new THREE.Vector3();
+
+  /** 2-bone IK: places `leg`'s ankle at (tx, ty, tz) given in pelvis space; foot pitch fp (+ = toe down). */
+  const solveLeg = (leg: LegRig, tx: number, ty: number, tz: number, fp: number) => {
+    hipW.copy(leg.hip.position);
+    const dx = tx - hipW.x, dy = ty - hipW.y, dz = tz - hipW.z;
+    const roll = Math.atan2(dx, -dy);
+    const down = Math.sqrt(dx * dx + dy * dy);
+    let dist = Math.sqrt(down * down + dz * dz);
+    dist = clamp(dist, 0.12, (T + S) * 0.999);
+    const cosK = clamp((T * T + S * S - dist * dist) / (2 * T * S), -1, 1);
+    const knee = Math.PI - Math.acos(cosK);
+    const cosA = clamp((T * T + dist * dist - S * S) / (2 * T * dist), -1, 1);
+    const phi = Math.atan2(dz, down);
+    const hipP = -phi - Math.acos(cosA);
+    leg.hip.rotation.set(hipP, 0, roll);
+    leg.knee.rotation.x = knee;
+    leg.ankle.rotation.set(-(hipP + knee) + fp, 0, -roll);
+  };
+
+  return {
+    object: g, tip: pelvis, glow: [], hipHeight: h,
+    animate(a: LegsAnim): LegsOut {
+      const dt = a.dt;
+      idleT += dt;
+      // velocity (legs frame); treadmill fallback when the rig doesn't move but claims speed
+      let vx = a.localVel.x, vz = a.localVel.z;
+      const vm0 = Math.hypot(vx, vz);
+      if (a.speed > 0.3 && vm0 < a.speed * 0.25) { vx = 0; vz = a.speed; }
+      svx = damp(svx, vx, 12, dt);
+      svz = damp(svz, vz, 12, dt);
+      const vm = Math.hypot(svx, svz);
+      const w = clamp(a.turnRate, -6, 6);
+
+      // interaction poses
+      const act = a.action.kind;
+      const kneelT = act === 'salvage' ? 1 : 0;
+      // rig.crouch is the generic NPC request; during an action the action decides the pose
+      let crouchT = act === 'none' ? a.crouch * 0.8 : 0;
+      if (act === 'graftArm' || act === 'graftExtra') crouchT = Math.max(crouchT, 0.35);
+      else if (act === 'graftLegs') crouchT = Math.max(crouchT, 0.55);
+      else if (act === 'detach') crouchT = Math.max(crouchT, 0.45);
+      else if (act === 'repair') crouchT = Math.max(crouchT, 0.15);
+      else if (act === 'dormant') crouchT = Math.max(crouchT, 0.6);
+      else if (act === 'grab') crouchT = Math.max(crouchT, 0.75 * Math.sin(Math.PI * clamp(a.action.progress / 0.9, 0, 1)));
+      kneel = damp(kneel, kneelT, 7, dt);
+      crouchS = damp(crouchS, crouchT, 8, dt);
+
+      // gait weight + cadence
+      const se = Math.max(vm, Math.abs(w) * 0.35);
+      const busy = Math.max(kneel, act !== 'none' && act !== 'grab' ? 1 : 0);
+      gw = damp(gw, se > 0.25 && busy < 0.5 ? 1 : 0, se > 0.25 ? 8 : 5, dt);
+      const lat = vm > 0.05 ? Math.abs(svx) / vm * (vm / Math.max(se, 1e-3)) : 0;
+      const run = clamp((vm - 2) / 4, 0, 1);
+      const duty = lerp(B.dutyWalk, B.dutyRun, run);
+      const L = Math.min(B.strideBase + B.stridePerSpeed * se, B.strideMax) * (1 - 0.45 * lat);
+      // cadence: v / stride, raised when a stance would exceed the leg's reach (no foot sliding)
+      const uMax = vm + Math.abs(w) * 0.45;
+      const f = Math.max(se / L, uMax * duty / B.sweepMax, gw > 0.02 ? B.minCadence : 0);
+      phase = (phase + f * dt) % 1;
+      const liftH = (B.liftBase + B.liftPerSpeed * Math.min(vm, 5)) * gw;
+
+      // pelvis: bob, sway, twist
+      const bobA = (0.022 + 0.02 * Math.min(vm / 4, 1)) * gw;
+      const sway = 0.035 * gw * (1 - run * 0.7);
+      const idleShift = Math.sin(idleT * 0.8) * 0.018 * (1 - gw) * (1 - kneel);
+      const swayX = sway * Math.cos(2 * Math.PI * (phase - duty / 2)) + idleShift;
+      sw = swayX;
+      const drop = 0.07 * run * gw + crouchS * 0.27 + kneel * 0.38;
+      const pelvisY = h - bobA * Math.cos(4 * Math.PI * phase) - drop + Math.sin(idleT * 1.9) * 0.006 * (1 - gw);
+      const twist = -0.12 * gw * Math.cos(2 * Math.PI * phase) * Math.min(vm / 2, 1) * (svz >= 0 ? 1 : -1);
+      pelvis.position.set(swayX, pelvisY, 0);
+      pelvis.rotation.set(0, twist, 0);
+      const cT = Math.cos(-twist), sT = Math.sin(-twist);
+
+      for (const leg of legs) {
+        const sx = leg.side;
+        const lp = (phase + (sx > 0 ? 0 : 0.5)) % 1;
+        const nx = sx * (B.hipX + 0.02 + crouchS * 0.05), nz = 0.02;
+        let lift = 0, fp = 0;
+        if (lp < duty) {
+          // planted: the foot stays fixed on the ground -> in the legs frame it moves by -(v + w x p)
+          if (!leg.stance) { leg.stance = true; }
+          const ox = leg.px, oz = leg.pz;
+          leg.px += (-svx - w * oz) * dt;
+          leg.pz += (-svz + w * ox) * dt;
+          const s = lp / duty;
+          // heel strike -> flat -> toe-off (heel rises late in the stance)
+          fp = (s > 0.75 ? (s - 0.75) * 1.4 : 0) * gw * (svz >= -0.1 ? 1 : -1);
+        } else {
+          if (leg.stance) { leg.stance = false; leg.sx0 = leg.px; leg.sz0 = leg.pz; }
+          const s = (lp - duty) / (1 - duty);
+          const e = 0.5 - 0.5 * Math.cos(Math.PI * Math.min(1, s * 1.08));
+          // landing point: ahead of neutral by half a stance travel (foot ground velocity v + w x r)
+          const Tc = 1 / Math.max(f, 1e-3);
+          const ux = svx + w * nz, uz = svz - w * nx;
+          let lx = ux * duty * Tc * 0.5, lz = uz * duty * Tc * 0.5;
+          const ll = Math.hypot(lx, lz), lim = B.sweepMax * 0.5;
+          if (ll > lim) { lx *= lim / ll; lz *= lim / ll; }
+          leg.px = lerp(leg.sx0, nx + lx * gw, e);
+          leg.pz = lerp(leg.sz0, nz + lz * gw, e);
+          lift = liftH * Math.sin(Math.PI * s);
+          fp = -0.35 * Math.sin(Math.PI * s * 0.8 + 0.6) * gw * Math.min(vm / 2, 1);
+        }
+        // settle to the neutral stance when the gait fades out; never leave the leg's reach
+        const settle = 1 - Math.exp(-(1 - gw) * 10 * dt);
+        leg.px = lerp(leg.px, nx, settle);
+        leg.pz = lerp(leg.pz, nz, settle);
+        const ex = leg.px - nx, ez = leg.pz - nz, el = Math.hypot(ex, ez);
+        if (el > B.sweepMax * 0.55) { leg.px = nx + ex * B.sweepMax * 0.55 / el; leg.pz = nz + ez * B.sweepMax * 0.55 / el; }
+        let fx = leg.px + (lp >= duty ? sx * 0.05 * Math.sin(Math.PI * (lp - duty) / (1 - duty)) * lat : 0);
+        // neutral stance (wider when crouching)
+        let fy = B.ankleH + lift;
+        let fz = leg.pz;
+        let fpitch = fp;
+        // kneel (salvage): right knee down, left foot forward
+        if (kneel > 0.001) {
+          const kx = sx > 0 ? 0.22 : -0.2, ky = sx > 0 ? B.ankleH : 0.16, kz = sx > 0 ? 0.3 : -0.42, kp = sx > 0 ? 0 : 0.95;
+          const k = smooth(kneel);
+          fx = lerp(fx, kx, k); fy = lerp(fy, ky, k); fz = lerp(fz, kz, k); fpitch = lerp(fpitch, kp, k);
+        }
+        foot.x = fx; foot.y = fy; foot.z = fz; foot.pitch = fpitch;
+        // legs space -> pelvis space (undo sway, height, twist)
+        const px = foot.x - swayX, py = foot.y - pelvisY, pz = foot.z;
+        const tx = px * cT + pz * sT, tz = -px * sT + pz * cT;
+        solveLeg(leg, tx, py, tz, foot.pitch);
+      }
+
+      out.bob = pelvisY - h;
+      out.pitch = 0;
+      out.roll = sw * 0.9;
+      return out;
+    },
+  };
+}
+
+// ================================================================== TRACKED
 /**
- * Two tread units with plates running around a stadium-shaped loop, road-wheel hubs that roll,
- * and a hazard-coloured dozer blade in front. Left/right treads run at different speeds while turning.
+ * Long low tread loops with a big toothed drive sprocket (rear), an idler (front), road wheels,
+ * return rollers and armoured side skirts. Treads run from localVel.z with left/right differential
+ * while turning; the hull pitches on acceleration / braking and bumps when riding obstacles.
  */
 function tracked(def: PartDef, look: RobotLook): PartModel {
-  const bodyColor = look.bodyColor;
+  const M = legMats(def, look);
   const g = new THREE.Group();
-  const frame = stdMat(bodyColor);
-  const rubber = stdMat(def.visual.color, { roughness: 0.95, metalness: 0.1 });
-  const plateMat = stdMat(0x1b1c1f, { roughness: 0.8, metalness: 0.5 });
-  const accent = stdMat(def.visual.accent, { metalness: 0.5, roughness: 0.5 });
+  const rubber = new THREE.MeshStandardMaterial({ color: def.visual.color, roughness: 0.95, metalness: 0.1 });
+  const treadMat = new THREE.MeshStandardMaterial({ color: 0x1b1c1f, roughness: 0.8, metalness: 0.5 });
+  const accent = new THREE.MeshStandardMaterial({ color: def.visual.accent, metalness: 0.5, roughness: 0.5 });
   const h = 0.75;
-  const R = 0.26, L = 0.92, C = R + 0.025, X = 0.5, W = 0.32;
+  const R = 0.2, L = 1.2, C = R + 0.03, X = 0.5, W = 0.3;
   const P = 2 * L + 2 * Math.PI * R;
-  const N = 11;
+  const N = 13;
 
-  // hull, deck, dozer blade, exhausts
-  g.add(mesh(new THREE.BoxGeometry(0.68, 0.32, 1.1), frame, 0, 0.5, 0));
-  g.add(mesh(new THREE.BoxGeometry(0.84, 0.08, 0.86), plateMat, 0, h - 0.04, -0.02));
-  const blade = mesh(new THREE.BoxGeometry(1.4, 0.36, 0.1), accent, 0, 0.3, L / 2 + R + 0.12);
-  blade.rotation.x = -0.3;
-  g.add(blade);
-  for (const x of [0.28, -0.28]) g.add(mesh(new THREE.BoxGeometry(0.08, 0.08, 0.4), frame, x, 0.36, L / 2 + R - 0.12));
-  for (const x of [0.16, -0.16]) g.add(mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.34, 8), plateMat, x, 0.8, -0.5));
+  // hull (suspended: pitches on accel / brake)
+  const hull = new THREE.Group();
+  g.add(hull);
+  hull.add(tagFrame(sm(box(0.6, 0.3, 1.15), M.frame, 0, 0.48, 0)));
+  hull.add(tagFrame(sm(box(0.42, 0.12, 0.5), M.strut, 0, h - 0.06, 0)));
+  hull.add(plate({ id: 'deck', region: 'legs', zone: 'chassis' }, sm(box(0.82, 0.07, 1.0), M.armor, 0, h - 0.07, -0.05)));
+  const glacis = sm(box(0.7, 0.32, 0.08), accent, 0, 0.5, 0.7);
+  glacis.rotation.x = -0.45;
+  hull.add(plate({ id: 'glacis', region: 'legs', zone: 'chassis', order: 1 }, glacis));
+  hull.add(sm(mergedGeo('trkExhaust', () => [
+    new THREE.CylinderGeometry(0.045, 0.055, 0.34, 8).translate(0.17, 0.82, -0.52),
+    new THREE.CylinderGeometry(0.045, 0.055, 0.34, 8).translate(-0.17, 0.82, -0.52),
+  ]), M.frame, 0, 0, 0, false));
 
-  const plateGeo = new THREE.BoxGeometry(W + 0.03, 0.05, (P / N) * 0.62);
-  const hubGeo = cylX(R * 0.62, 0.05, 6);
-  const sides: { plates: THREE.Mesh[]; hubs: THREE.Mesh[]; off: number }[] = [];
-  for (const sx of [1, -1]) {
+  const plateGeo = box(W + 0.04, 0.05, (P / N) * 0.6);
+  const sides: { plates: THREE.Mesh[]; spin: THREE.Mesh[]; off: number }[] = [];
+  for (const sx of [1, -1] as const) {
     const t = new THREE.Group();
     t.position.x = sx * X;
     g.add(t);
-    t.add(mesh(new THREE.BoxGeometry(W - 0.04, 2 * R - 0.06, L), rubber, 0, C, 0));
-    for (const z of [L / 2, -L / 2]) t.add(mesh(cylX(R - 0.03, W - 0.04, 14), rubber, 0, C, z));
+    t.add(tagFrame(sm(box(W - 0.06, 2 * R - 0.08, L), rubber, 0, C, 0)));
+    // road wheels + return rollers (static, merged)
+    t.add(sm(mergedGeo('trkRoad', () => [-0.42, -0.14, 0.14, 0.42].map((z) => new THREE.CylinderGeometry(0.11, 0.11, W - 0.02, 10).rotateZ(Math.PI / 2).translate(0, 0.13, z))), M.strut, 0, 0, 0, false));
+    t.add(sm(mergedGeo('trkRet', () => [-0.3, 0.3].map((z) => new THREE.CylinderGeometry(0.05, 0.05, W - 0.06, 8).rotateZ(Math.PI / 2).translate(0, C + R - 0.04, z))), M.rod, 0, 0, 0, false));
+    // big toothed drive sprocket (rear) + idler (front)
+    const sprocket = sm(sprocketGeo(R - 0.01, W - 0.02, 10), accent, 0, C, -L / 2);
+    const idler = sm(geo('trkIdler', () => mergeGeos([
+      new THREE.CylinderGeometry(R - 0.04, R - 0.04, W - 0.04, 14).rotateZ(Math.PI / 2).toNonIndexed(),
+      new THREE.BoxGeometry(W, R * 1.3, 0.05).toNonIndexed(),
+    ])), M.strut, 0, C, L / 2);
+    t.add(sprocket, idler);
     const plates: THREE.Mesh[] = [];
     for (let i = 0; i < N; i++) {
-      const m = mesh(plateGeo, plateMat);
+      const m = sm(plateGeo, treadMat, 0, 0, 0, false);
       t.add(m);
       plates.push(m);
     }
-    const hubs: THREE.Mesh[] = [];
-    for (const z of [-L / 2, 0, L / 2]) {
-      const m = mesh(hubGeo, accent, sx * (W / 2 + 0.005), C, z);
-      t.add(m);
-      hubs.push(m);
-    }
-    sides.push({ plates, hubs, off: 0 });
+    // armoured side skirt over the upper run
+    t.add(plate({ id: 'skirt' + (sx > 0 ? 'L' : 'R'), region: 'legs', zone: 'chassisOuter' },
+      sm(box(0.05, 0.24, L + 0.3), M.armor, sx * (W / 2 + 0.04), C + 0.12, 0)));
+    sides.push({ plates, spin: [sprocket, idler], off: 0 });
   }
+  keepMaterials(g, [...M.all, rubber, treadMat, accent]);
 
   /** Places a plate at arc-length s on the loop (bottom run moves backward as s grows). */
   const place = (m: THREE.Mesh, s: number) => {
@@ -123,194 +442,293 @@ function tracked(def: PartDef, look: RobotLook): PartModel {
     s -= L;
     if (s < Math.PI * R) { const a = s / R; m.position.set(0, C - R * Math.cos(a), -L / 2 - R * Math.sin(a)); m.rotation.x = a; return; }
     s -= Math.PI * R;
-    if (s < L) { m.position.set(0, C + R, -L / 2 + s); m.rotation.x = 0; return; }
+    if (s < L) { m.position.set(0, C + R, -L / 2 + s); m.rotation.x = Math.PI; return; }
     s -= L;
     const a = s / R;
     m.position.set(0, C + R * Math.cos(a), L / 2 + R * Math.sin(a));
-    m.rotation.x = a;
+    m.rotation.x = Math.PI + a;
   };
   const layout = () => {
     for (const side of sides) for (let i = 0; i < N; i++) place(side.plates[i], side.off + (i / N) * P);
   };
   layout();
 
-  let t = 0;
+  let t = 0, sv = 0, acc = 0, pitch = 0, pv = 0, lastAir = 0, rough = 0;
+  const out: LegsOut = { bob: 0, pitch: 0, roll: 0 };
   const tip = new THREE.Object3D();
   tip.position.set(0, 0.3, L / 2 + R + 0.2);
   g.add(tip);
   return {
     object: g, tip, glow: [], hipHeight: h,
-    animate(a: LegsAnim) {
-      t += a.dt;
+    animate(a: LegsAnim): LegsOut {
+      const dt = a.dt;
+      t += dt;
+      let vz = a.localVel.z;
+      if (a.speed > 0.3 && Math.abs(vz) < a.speed * 0.25) vz = a.speed;
+      const nsv = damp(sv, vz, 10, dt);
+      if (dt > 0) acc = damp(acc, (nsv - sv) / dt, 5, dt);
+      sv = nsv;
       // differential: turning left (turnRate > 0) runs the right tread faster
-      const diff = clamp(a.turnRate, -8, 8) * X;
-      sides[0].off += (a.speed - diff) * a.dt;
-      sides[1].off += (a.speed + diff) * a.dt;
-      for (const side of sides) for (const hb of side.hubs) hb.rotation.x = side.off / (R * 0.62);
+      const w = clamp(a.turnRate, -8, 8);
+      sides[0].off += (sv - w * X) * dt;
+      sides[1].off += (sv + w * X) * dt;
+      for (const side of sides) {
+        side.spin[0].rotation.x = side.off / (R - 0.01);
+        side.spin[1].rotation.x = side.off / (R - 0.04);
+      }
       layout();
-      const work = Math.min(1, a.speed01 + Math.abs(a.turnRate) * 0.15);
-      return Math.sin(t * 38) * 0.012 * work + (a.abilityActive ? 0.03 : 0);
+      // suspension: accel -> nose up (lean back), brake -> nose dive; obstacle ride -> bump
+      const air = a.airborne;
+      const climb = dt > 0 ? (air - lastAir) / dt : 0;
+      lastAir = air;
+      const target = clamp(-acc * 0.012, -0.09, 0.09) + clamp(-climb * 0.08, -0.12, 0.12) + (a.abilityActive ? 0.05 : 0);
+      // damped spring for a heavy feel
+      pv += ((target - pitch) * 90 - pv * 12) * dt;
+      pitch += pv * dt;
+      hull.rotation.x = pitch * 0.6;
+      const work = Math.min(1, Math.abs(sv) / 5 + Math.abs(w) * 0.15);
+      rough = air > 0.02 ? Math.sin(t * 23) * 0.012 : 0;
+      out.bob = Math.sin(t * 38) * 0.01 * work + rough + (a.abilityActive ? 0.02 : 0);
+      out.pitch = pitch;
+      out.roll = clamp(-sv * w * 0.006, -0.05, 0.05);
+      return out;
     },
   };
 }
 
-// ------------------------------------------------------------------ thruster
+// ================================================================== WHEELED
+/**
+ * Four big exposed wheels on visible suspension arms + shocks around a slim raised chassis.
+ * Front wheels steer; the chassis squats on acceleration, dives on braking and rolls in corners
+ * (the arms re-aim at the wheel hubs so nothing detaches). Nitro: big twin exhaust flames.
+ */
+function wheeled(def: PartDef, look: RobotLook): PartModel {
+  const M = legMats(def, look);
+  const g = new THREE.Group();
+  const tireMat = new THREE.MeshStandardMaterial({ color: 0x18191b, roughness: 0.95, metalness: 0.05 });
+  const chassisMat = new THREE.MeshStandardMaterial({ color: def.visual.color, metalness: 0.5, roughness: 0.5 });
+  const accent = new THREE.MeshStandardMaterial({ color: def.visual.accent, metalness: 0.4, roughness: 0.45 });
+  const flame = flameMat(0xff7a30);
+  const flameCore = flameMat(0xffe0a0, 0.9);
+  const h = 0.86;
+  const R = 0.36, Wd = 0.26, X = 0.64, Zf = 0.56, Zb = -0.56;
+
+  const chassis = new THREE.Group();
+  g.add(chassis);
+  chassis.add(tagFrame(sm(box(0.34, 0.2, 1.36), chassisMat, 0, 0.6, 0)));
+  chassis.add(tagFrame(sm(box(0.4, 0.14, 0.42), M.strut, 0, h - 0.07, 0)));
+  chassis.add(plate({ id: 'deck', region: 'legs', zone: 'chassis' }, sm(box(0.6, 0.07, 0.72), M.armor, 0, h - 0.06, -0.04)));
+  chassis.add(plate({ id: 'nose', region: 'legs', zone: 'chassis', order: 1 }, sm(box(0.44, 0.14, 0.3), accent, 0, 0.6, 0.78)));
+  chassis.add(plate({ id: 'spoiler', region: 'legs', zone: 'chassisOuter', order: 1 },
+    sm(mergedGeo('whlSpoiler', () => [
+      new THREE.BoxGeometry(0.9, 0.05, 0.22).translate(0, 0.98, -0.78),
+      new THREE.BoxGeometry(0.05, 0.26, 0.07).translate(0.26, 0.84, -0.76),
+      new THREE.BoxGeometry(0.05, 0.26, 0.07).translate(-0.26, 0.84, -0.76),
+    ]), accent, 0, 0, 0)));
+  chassis.add(sm(mergedGeo('whlPipes', () => [
+    new THREE.CylinderGeometry(0.06, 0.06, 0.26, 8).rotateX(Math.PI / 2).translate(0.12, 0.55, -0.78),
+    new THREE.CylinderGeometry(0.06, 0.06, 0.26, 8).rotateX(Math.PI / 2).translate(-0.12, 0.55, -0.78),
+  ]), M.frame, 0, 0, 0, false));
+
+  const tireGeo = cylX(R, Wd, 18);
+  const hubGeo = geo('whlHub', () => mergeGeos([
+    new THREE.CylinderGeometry(R * 0.55, R * 0.55, Wd + 0.03, 8).rotateZ(Math.PI / 2).toNonIndexed(),
+    new THREE.BoxGeometry(Wd + 0.05, R * 1.6, 0.07).toNonIndexed(),
+    new THREE.BoxGeometry(Wd + 0.05, 0.07, R * 1.6).toNonIndexed(),
+  ]));
+  const armGeo = geo('whlArm', () => new THREE.BoxGeometry(1, 0.06, 0.12).translate(0.5, 0, 0));
+  const shockGeo = geo('whlShock', () => new THREE.CylinderGeometry(0.035, 0.035, 1, 8).translate(0, 0.5, 0));
+
+  interface Corner { steer: THREE.Group; spin: THREE.Group; arm: THREE.Mesh; shock: THREE.Mesh; pivot: THREE.Vector3; top: THREE.Vector3; hub: THREE.Vector3; front: boolean; sx: number }
+  const corners: Corner[] = [];
+  for (const z of [Zf, Zb]) {
+    for (const sx of [1, -1] as const) {
+      const hub = new THREE.Vector3(sx * X, R, z);
+      const steer = new THREE.Group();
+      steer.position.copy(hub);
+      g.add(steer);
+      const spin = new THREE.Group();
+      steer.add(spin);
+      spin.add(sm(tireGeo, tireMat));
+      spin.add(sm(hubGeo, accent, 0, 0, 0, false));
+      // suspension arm + shock live in the legs frame, re-aimed every frame
+      const arm = sm(armGeo, M.strut, 0, 0, 0, false);
+      arm.rotation.order = 'YZX';
+      const shock = sm(shockGeo, M.rod, 0, 0, 0, false);
+      g.add(arm, shock);
+      // fender (armour)
+      const fender = sm(geo('whlFender', () => new THREE.CylinderGeometry(R + 0.08, R + 0.08, Wd + 0.06, 12, 1, true, -Math.PI / 2.4, Math.PI / 1.2).rotateZ(Math.PI / 2)), M.armor, sx * X, R, z, false);
+      g.add(plate({ id: `fender${z > 0 ? 'F' : 'B'}${sx > 0 ? 'L' : 'R'}`, region: 'legs', zone: 'chassisOuter' }, fender));
+      corners.push({
+        steer, spin, arm, shock, front: z > 0, sx,
+        pivot: new THREE.Vector3(sx * 0.17, 0.56, z), top: new THREE.Vector3(sx * 0.15, 0.74, z - Math.sign(z) * 0.12), hub,
+      });
+    }
+  }
+  const flames: THREE.Mesh[] = [];
+  for (const x of [0.12, -0.12]) {
+    const f = sm(flameGeo(0.075, 'back'), flame, x, 0.55, -0.92, false);
+    const fc = sm(flameGeo(0.04, 'back'), flameCore, x, 0.55, -0.92, false);
+    f.visible = fc.visible = false;
+    chassis.add(f, fc);
+    flames.push(f, fc);
+  }
+  keepMaterials(g, [...M.all, tireMat, chassisMat, accent, flame, flameCore]);
+
+  const _p = new THREE.Vector3(), _q = new THREE.Vector3();
+  let roll = 0, steerA = 0, t = 0, sv = 0, acc = 0, pitch = 0, pv = 0, bank = 0, nitro = 0;
+  const out: LegsOut = { bob: 0, pitch: 0, roll: 0 };
+  const tip = new THREE.Object3D();
+  tip.position.set(0, 0.45, 0.95);
+  g.add(tip);
+  return {
+    object: g, tip, glow: [], hipHeight: h,
+    animate(a: LegsAnim): LegsOut {
+      const dt = a.dt;
+      t += dt;
+      let vz = a.localVel.z;
+      if (a.speed > 0.3 && Math.abs(vz) < a.speed * 0.25) vz = a.speed;
+      const nsv = damp(sv, vz, 10, dt);
+      if (dt > 0) acc = damp(acc, (nsv - sv) / dt, 5, dt);
+      sv = nsv;
+      roll += (sv / R) * dt;
+      for (const c of corners) c.spin.rotation.x = roll;
+      const w = clamp(a.turnRate, -6, 6);
+      steerA = damp(steerA, clamp(w * 0.14 * Math.sign(sv || 1), -0.5, 0.5), 14, dt);
+      for (const c of corners) c.steer.rotation.y = c.front ? steerA : -steerA * 0.25;
+      // squat / dive (spring) + cornering roll (lean out of the turn)
+      const target = clamp(-acc * 0.009, -0.07, 0.07);
+      pv += ((target - pitch) * 120 - pv * 14) * dt;
+      pitch += pv * dt;
+      bank = damp(bank, clamp(-sv * w * 0.012, -0.09, 0.09), 6, dt);
+      chassis.rotation.set(pitch * 0.8, 0, -bank * 0.8);
+      chassis.updateMatrix();
+      // re-aim suspension arms / shocks from the (tilted) chassis to the fixed hubs
+      for (const c of corners) {
+        _p.copy(c.pivot).applyMatrix4(chassis.matrix);
+        const dx = c.hub.x - _p.x, dy = c.hub.y - _p.y, dz = c.hub.z - _p.z;
+        c.arm.position.copy(_p);
+        c.arm.rotation.set(0, Math.atan2(-dz, Math.abs(dx)) * c.sx, Math.atan2(dy, Math.abs(dx)) * c.sx);
+        c.arm.scale.x = Math.hypot(dx, dy, dz) * c.sx;
+        _q.copy(c.top).applyMatrix4(chassis.matrix);
+        const ex = c.hub.x * 0.75 - _q.x, ey = c.hub.y + 0.05 - _q.y, ez = c.hub.z - _q.z;
+        const len = Math.hypot(ex, ey, ez);
+        c.shock.position.copy(_q);
+        c.shock.scale.set(1, len, 1);
+        c.shock.quaternion.setFromUnitVectors(UP, _p.set(ex / len, ey / len, ez / len));
+      }
+      nitro = damp(nitro, a.abilityActive ? 1 : 0, a.abilityActive ? 20 : 8, dt);
+      const len = nitro * (1.1 + Math.random() * 0.6);
+      for (let i = 0; i < flames.length; i++) {
+        const f = flames[i];
+        f.visible = len > 0.05;
+        const core = i % 2 === 1;
+        f.scale.set(1 + nitro * 0.6, 1 + nitro * 0.6, core ? len * 0.6 : len);
+      }
+      out.bob = Math.sin(t * 30) * 0.007 * Math.min(1, Math.abs(sv) / 6);
+      out.pitch = pitch;
+      out.roll = bank;
+      return out;
+    },
+  };
+}
+const UP = new THREE.Vector3(0, 1, 0);
+
+// ================================================================== THRUSTER
 /**
  * Hover pod: round skirt with a glowing ring, twin side nacelles with rear and down jets, and a ground
- * glow that stays on the floor while the pod lifts. Flames swell during the boost.
+ * glow that stays on the floor while the pod lifts. Tilts toward its velocity, banks in turns,
+ * lifts on boost and settles softly (spring) after landing. Flames follow speed / boost.
  */
 function thruster(def: PartDef, look: RobotLook): PartModel {
-  const bodyColor = look.bodyColor;
+  const M = legMats(def, look);
   const g = new THREE.Group();
   const pod = new THREE.Group();
   g.add(pod);
-  const frame = stdMat(bodyColor);
-  const shell = stdMat(def.visual.color, { metalness: 0.6, roughness: 0.4 });
-  const dark = stdMat(0x1e2024, { metalness: 0.5 });
+  const shell = new THREE.MeshStandardMaterial({ color: def.visual.color, metalness: 0.6, roughness: 0.4 });
   const ringMat = new THREE.MeshBasicMaterial({ color: def.visual.accent });
   const flame = flameMat(def.visual.accent);
   const h = 1.0;
 
-  pod.add(mesh(new THREE.CylinderGeometry(0.62, 0.42, 0.32, 18), frame, 0, 0.6, 0));
-  pod.add(mesh(new THREE.CylinderGeometry(0.5, 0.56, 0.14, 18), dark, 0, h - 0.07, 0));
-  pod.add(mesh(new THREE.CylinderGeometry(0.3, 0.2, 0.2, 12), dark, 0, 0.36, 0));
-  const ring = mesh(new THREE.TorusGeometry(0.62, 0.045, 6, 28), ringMat, 0, 0.77, 0, false);
-  ring.rotation.x = Math.PI / 2;
+  pod.add(tagFrame(sm(cyl(0.42, 0.3, 0.3, 14), M.frame, 0, 0.6, 0)));
+  pod.add(tagFrame(sm(cyl(0.36, 0.4, 0.14, 14), M.strut, 0, h - 0.07, 0)));
+  pod.add(plate({ id: 'skirt', region: 'legs', zone: 'chassisOuter' }, sm(cyl(0.64, 0.46, 0.26, 16), M.armor, 0, 0.64, 0)));
+  pod.add(plate({ id: 'collar', region: 'legs', zone: 'chassis' }, sm(cyl(0.5, 0.56, 0.1, 16), M.armor2, 0, h - 0.15, 0)));
+  pod.add(sm(cyl(0.3, 0.2, 0.2, 12), M.frame, 0, 0.36, 0, false));
+  const ring = sm(geo('thrRing', () => new THREE.TorusGeometry(0.62, 0.04, 6, 28).rotateX(Math.PI / 2)), ringMat, 0, 0.62, 0, false);
   pod.add(ring);
 
   const downFlames: THREE.Mesh[] = [];
   const rearFlames: THREE.Mesh[] = [];
-  const main = mesh(flameGeo(0.17, 'down'), flame, 0, 0.26, 0, false);
+  const main = sm(flameGeo(0.17, 'down'), flame, 0, 0.26, 0, false);
   pod.add(main);
   downFlames.push(main);
   for (const sx of [1, -1]) {
     const n = new THREE.Group();
     n.position.set(sx * 0.74, 0.62, -0.05);
     pod.add(n);
-    pod.add(mesh(new THREE.BoxGeometry(0.24, 0.1, 0.34), frame, sx * 0.56, 0.66, -0.05));
-    const body = mesh(new THREE.CylinderGeometry(0.15, 0.17, 0.78, 10), shell, 0, 0, 0);
-    body.rotation.x = Math.PI / 2;
-    n.add(body);
-    n.add(mesh(new THREE.TorusGeometry(0.15, 0.03, 6, 14), ringMat, 0, 0, 0.39, false));
-    const nozzle = mesh(new THREE.CylinderGeometry(0.17, 0.12, 0.12, 10), dark, 0, 0, -0.44);
-    nozzle.rotation.x = Math.PI / 2;
-    n.add(nozzle);
-    const rf = mesh(flameGeo(0.11, 'back'), flame, 0, 0, -0.5, false);
+    pod.add(tagFrame(sm(box(0.24, 0.1, 0.34), M.strut, sx * 0.56, 0.66, -0.05, false)));
+    n.add(plate({ id: 'nacelle' + (sx > 0 ? 'L' : 'R'), region: 'legs', zone: 'chassisOuter', order: 1 },
+      sm(geo('thrNacelle', () => new THREE.CylinderGeometry(0.15, 0.17, 0.78, 10).rotateX(Math.PI / 2)), shell, 0, 0, 0)));
+    n.add(tagFrame(sm(geo('thrNozzle', () => new THREE.CylinderGeometry(0.17, 0.12, 0.12, 10).rotateX(Math.PI / 2)), M.frame, 0, 0, -0.44, false)));
+    const rf = sm(flameGeo(0.11, 'back'), flame, 0, 0, -0.5, false);
     n.add(rf);
     rearFlames.push(rf);
-    const df = mesh(flameGeo(0.1, 'down'), flame, 0, -0.15, 0, false);
+    const df = sm(flameGeo(0.1, 'down'), flame, 0, -0.15, 0, false);
     n.add(df);
     downFlames.push(df);
   }
 
   // ground glow (outside the pod: it stays on the floor as the robot lifts)
   const glowMat = new THREE.MeshBasicMaterial({ color: def.visual.accent, transparent: true, opacity: 0.3, depthWrite: false, blending: THREE.AdditiveBlending });
-  const groundGlow = mesh(new THREE.CircleGeometry(0.72, 24), glowMat, 0, 0.03, 0, false);
-  groundGlow.rotation.x = -Math.PI / 2;
+  const groundGlow = sm(geo('thrGlow', () => new THREE.CircleGeometry(0.72, 24).rotateX(-Math.PI / 2)), glowMat, 0, 0.03, 0, false);
   g.add(groundGlow);
+  keepMaterials(g, [...M.all, shell, ringMat, flame, glowMat]);
 
   let t = Math.random() * 10;
-  let lean = 0, bank = 0, boost = 0;
+  let tiltX = 0, tiltZ = 0, bank = 0, boost = 0, lift = 0, liftV = 0, lastAir = 0, sv = 0, acc = 0;
+  const out: LegsOut = { bob: 0, pitch: 0, roll: 0 };
   const tip = new THREE.Object3D();
   tip.position.set(0, 0.5, 0);
   g.add(tip);
   return {
     object: g, tip, glow: [], hipHeight: h,
-    animate(a: LegsAnim) {
-      t += a.dt;
-      boost = damp(boost, a.abilityActive ? 1 : 0, a.abilityActive ? 25 : 6, a.dt);
+    animate(a: LegsAnim): LegsOut {
+      const dt = a.dt;
+      t += dt;
+      boost = damp(boost, a.abilityActive ? 1 : 0, a.abilityActive ? 25 : 6, dt);
+      let vx = a.localVel.x, vz = a.localVel.z;
+      if (a.speed > 0.3 && Math.hypot(vx, vz) < a.speed * 0.25) { vx = 0; vz = a.speed; }
+      const nsv = damp(sv, vz, 8, dt);
+      if (dt > 0) acc = damp(acc, (nsv - sv) / dt, 5, dt);
+      sv = nsv;
+      // lift on boost, soft landing settle (spring)
+      const air = a.airborne;
+      if (lastAir > 0.05 && air < 0.02) liftV -= 0.9;
+      lastAir = air;
+      liftV += ((boost * 0.12 - lift) * 70 - liftV * 9) * dt;
+      lift += liftV * dt;
       const bob = Math.sin(t * 3.1) * 0.045 + Math.sin(t * 7.3) * 0.012;
-      pod.position.y = bob;
-      lean = damp(lean, Math.min(1, a.speed01) * 0.16 + boost * 0.18, 6, a.dt);
-      bank = damp(bank, clamp(-a.turnRate * 0.05, -0.3, 0.3), 6, a.dt);
-      pod.rotation.x = lean;
-      pod.rotation.z = bank;
+      pod.position.y = bob + lift;
+      // tilt toward the velocity, bank into turns
+      tiltX = damp(tiltX, clamp(vz * 0.03 + acc * 0.01, -0.15, 0.22) + boost * 0.12, 6, dt);
+      tiltZ = damp(tiltZ, clamp(-vx * 0.03, -0.18, 0.18), 6, dt);
+      bank = damp(bank, clamp(-a.turnRate * 0.06 * Math.min(1, Math.abs(sv) / 2 + 0.3), -0.3, 0.3), 6, dt);
+      pod.rotation.set(tiltX, 0, tiltZ + bank);
+      const sp = Math.min(1, Math.hypot(vx, vz) / 5.5);
       const flick = 0.85 + Math.random() * 0.3;
-      const down = (0.3 + 0.2 * Math.min(1, a.speed01) + boost * 0.45) * flick;
-      for (const f of downFlames) f.scale.set(1 + boost * 0.2, down, 1 + boost * 0.2);
-      const rear = (0.12 + 0.3 * Math.min(1, a.speed01) + boost * 0.75) * flick;
-      for (const f of rearFlames) f.scale.set(1 + boost * 0.25, 1 + boost * 0.25, rear);
+      const down = (0.3 + 0.2 * sp + boost * 0.55 + Math.max(0, liftV) * 0.3) * flick;
+      for (const f of downFlames) f.scale.set(1 + boost * 0.25, down, 1 + boost * 0.25);
+      const rear = (0.12 + 0.35 * sp + boost * 0.8) * flick;
+      for (const f of rearFlames) f.scale.set(1 + boost * 0.3, 1 + boost * 0.3, rear);
       groundGlow.position.y = 0.03 - a.airborne;
       groundGlow.scale.setScalar(1 + boost * 0.15);
       glowMat.opacity = (0.16 + boost * 0.14) * (1 - Math.min(0.7, a.airborne * 0.4)) * flick;
-      return bob;
-    },
-  };
-}
-
-// ------------------------------------------------------------------ wheeled
-/**
- * Four big wheels at the corners of a low frame (an X-shaped footprint from above), front-wheel
- * steering, spinning hub spokes, accent nose and spoiler, twin exhausts that flame during nitro.
- */
-function wheeled(def: PartDef, look: RobotLook): PartModel {
-  const bodyColor = look.bodyColor;
-  const g = new THREE.Group();
-  const frame = stdMat(bodyColor);
-  const tireMat = stdMat(0x18191b, { roughness: 0.95, metalness: 0.05 });
-  const chassis = stdMat(def.visual.color, { metalness: 0.5 });
-  const accent = stdMat(def.visual.accent, { metalness: 0.4, roughness: 0.45 });
-  const flame = flameMat(0xff7a30);
-  const h = 0.8;
-  const R = 0.33, Wd = 0.28, X = 0.66, Zf = 0.6, Zb = -0.6;
-
-  g.add(mesh(new THREE.BoxGeometry(0.76, 0.24, 1.5), chassis, 0, 0.5, 0));
-  g.add(mesh(new THREE.BoxGeometry(0.82, 0.08, 0.8), frame, 0, h - 0.04, 0));
-  g.add(mesh(new THREE.BoxGeometry(0.66, 0.18, 0.26), accent, 0, 0.44, 0.86));
-  for (const z of [Zf, Zb]) g.add(mesh(new THREE.BoxGeometry(2 * X - 0.1, 0.09, 0.1), chassis, 0, R, z));
-  // spoiler
-  g.add(mesh(new THREE.BoxGeometry(1.12, 0.06, 0.24), accent, 0, 0.9, -0.84));
-  for (const x of [0.3, -0.3]) g.add(mesh(new THREE.BoxGeometry(0.06, 0.28, 0.08), frame, x, 0.74, -0.82));
-
-  const tireGeo = cylX(R, Wd, 16);
-  const hubGeo = cylX(R * 0.55, Wd + 0.03, 6);
-  const spokeGeo = new THREE.BoxGeometry(Wd + 0.05, R * 1.7, 0.08);
-  const spins: THREE.Group[] = [];
-  const steers: THREE.Group[] = [];
-  for (const z of [Zf, Zb]) {
-    for (const sx of [1, -1]) {
-      const steer = new THREE.Group();
-      steer.position.set(sx * X, R, z);
-      g.add(steer);
-      const spin = new THREE.Group();
-      steer.add(spin);
-      spin.add(mesh(tireGeo, tireMat));
-      spin.add(mesh(hubGeo, accent));
-      spin.add(mesh(spokeGeo, frame));
-      spins.push(spin);
-      if (z === Zf) steers.push(steer);
-    }
-  }
-
-  const flames: THREE.Mesh[] = [];
-  for (const x of [0.2, -0.2]) {
-    const pipe = mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.3, 8), frame, x, 0.45, -0.82);
-    pipe.rotation.x = Math.PI / 2;
-    g.add(pipe);
-    const f = mesh(flameGeo(0.08, 'back'), flame, x, 0.45, -0.97, false);
-    f.visible = false;
-    g.add(f);
-    flames.push(f);
-  }
-
-  let roll = 0, steerA = 0, t = 0;
-  const tip = new THREE.Object3D();
-  tip.position.set(0, 0.45, 0.95);
-  g.add(tip);
-  return {
-    object: g, tip, glow: [], hipHeight: h,
-    animate(a: LegsAnim) {
-      t += a.dt;
-      roll += (a.speed / R) * a.dt;
-      for (const s of spins) s.rotation.x = roll;
-      steerA = damp(steerA, clamp(a.turnRate * 0.12, -0.5, 0.5), 14, a.dt);
-      for (const s of steers) s.rotation.y = steerA;
-      const len = a.abilityActive ? 0.6 + Math.random() * 0.4 : 0;
-      for (const f of flames) {
-        f.visible = len > 0;
-        f.scale.set(1, 1, len);
-      }
-      return Math.sin(t * 30) * 0.008 * Math.min(1, a.speed01);
+      out.bob = bob + lift;
+      // upper body follows the pod tilt partially (legs frame)
+      out.pitch = tiltX * 0.5;
+      out.roll = -(tiltZ + bank) * 0.5;
+      return out;
     },
   };
 }
