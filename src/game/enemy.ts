@@ -402,6 +402,13 @@ export class Enemy implements Combatant {
     if (!this.alive) return;
     const g = this.game;
     const player = g.player;
+    // Phase 6 debug: AI frozen (no decisions, no drain); the rig keeps animating in place.
+    if (g.debug.aiPaused) {
+      this.wantMove.set(0, 0, 0);
+      this.rig.root.position.copy(this.pos);
+      this.rig.update(dt, { speed: 0, speed01: 0, moveYaw: this.facing, aimYaw: this.facing });
+      return;
+    }
     this.clock += dt;
     this.modeT += dt;
     this.actT += dt;

@@ -28,6 +28,7 @@ import { Projectiles } from './projectiles';
 import { Terrain } from './terrain';
 import { Audio } from '../core/audio';
 import { DEBUG_AVAILABLE, DebugState } from '../debug/flags';
+import { LIGHTING } from '../config/lighting';
 
 type State = 'title' | 'playing' | 'gameover' | 'cleared';
 
@@ -69,6 +70,8 @@ export class Game {
   readonly progression: Progression;
   nav!: Nav;
   private sun: THREE.DirectionalLight;
+  private fill: THREE.DirectionalLight;
+  private fillDir = new THREE.Vector3();
   private reticle: THREE.Group;
   private raycaster = new THREE.Raycaster();
   private aimPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -BALANCE.aimHeight);
@@ -89,8 +92,13 @@ export class Game {
 
     this.scene.background = new THREE.Color(0x15171a);
     this.scene.fog = new THREE.Fog(0x15171a, 35, 70);
-    this.scene.add(new THREE.HemisphereLight(0xb8c4d0, 0x3a3020, 1.1));
-    this.sun = new THREE.DirectionalLight(0xfff0d8, 2.0);
+    // Phase 6: brighter hemisphere + camera-side fill so joints / armour read at quarter-view scale
+    const L = LIGHTING.phase6;
+    this.scene.add(new THREE.HemisphereLight(L.hemiSky, L.hemiGround, L.hemiIntensity));
+    this.fill = new THREE.DirectionalLight(L.fillColor, L.fillIntensity);
+    this.fillDir.set(...L.fillDir).normalize();
+    this.scene.add(this.fill, this.fill.target);
+    this.sun = new THREE.DirectionalLight(L.sunColor, L.sunIntensity);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(1024, 1024);
     const sc = this.sun.shadow.camera;
@@ -209,6 +217,26 @@ export class Game {
     this.showOverlay('title');
   }
 
+  // ------------------------------------------------------------------ Phase 6 debug API (debug/panel.ts)
+  /** Debug: spawns an NPC of `type` (config/enemies.ts id) at (x, z). */
+  spawnDebugEnemy(type: string, x: number, z: number): Enemy | null {
+    if (!ENEMIES[type]) return null;
+    const e = new Enemy(this, type, x, z, {});
+    this.enemies.push(e);
+    this.refreshRobots();
+    return e;
+  }
+
+  /** Debug: moves the player to (x, z) (drops any action / menu) and snaps the camera. */
+  debugTeleport(x: number, z: number) {
+    const p = this.player;
+    if (p.action) p.cancelAction(true);
+    p.menu = null;
+    p.pos.set(x, 0, z);
+    p.loco.vel.set(0, 0, 0);
+    this.camera.snapTo(p.pos);
+  }
+
   hitstop(t: number) {
     this.hitstopT = Math.max(this.hitstopT, t);
   }
@@ -260,6 +288,8 @@ export class Game {
     this.updateAim();
     this.sun.position.set(this.player.pos.x + 12, 25, this.player.pos.z + 8);
     this.sun.target.position.set(this.player.pos.x, 0, this.player.pos.z);
+    this.fill.target.position.set(this.player.pos.x, 0, this.player.pos.z);
+    this.fill.position.copy(this.fill.target.position).addScaledVector(this.fillDir, 20);
     this.reticle.position.set(this.aimPoint.x, 0.05, this.aimPoint.z);
     this.reticle.visible = this.state === 'playing' && this.player.alive;
     this.progression.updateVisual(dt);

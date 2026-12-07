@@ -171,6 +171,7 @@ export class Player implements WeaponOwner, Combatant {
   /** @param dir direction the hit travels (attacker -> player). */
   takeDamage(amount: number, dir: THREE.Vector3, knockback: number, _source?: Combatant | null) {
     if (!this.alive || this.iFrames > 0) return;
+    if (this.game.debug.invincible) amount = 0;
     if (_source) this.game.emitNoise(this.pos, 'combat', _source);
     const through = applyShield(this.game, this, this.loadout, this.arms, dir, amount, this.held);
     const blockedMost = through < amount * 0.5;
@@ -246,6 +247,7 @@ export class Player implements WeaponOwner, Combatant {
 
     // --- battery drain (frame-rate independent: everything scaled by dt) ---
     this.drain(this.upkeep * dt);
+    if (this.game.debug.infiniteBattery) this.battery = BALANCE.battery.max;
 
     // --- Phase 5: automatic battery absorption from nearby wrecks ---
     this.absorbWrecks(dt);
@@ -727,6 +729,24 @@ export class Player implements WeaponOwner, Combatant {
     else this.rig.socketWorld(slot, p);
     fx(p);
     this.action = null;
+  }
+
+  /**
+   * Phase 6 debug: installs `partId` (or the slot default when null) instantly. The replaced part is
+   * discarded (debug only, no pickup -> no duplication). Cancels any action first.
+   */
+  debugEquip(slot: SlotId, partId: string | null) {
+    if (this.action) this.cancelAction(true);
+    this.menu = null;
+    if (slot === 'armL' || slot === 'armR') {
+      this.stopArm(slot);
+      if (this.held[slot]) { this.held[slot] = null; this.rig.setHeld(slot, null); }
+    }
+    if (slot === 'legs' && !partId) partId = 'legs_biped';
+    this.loadout[slot] = partId;
+    if (slot === 'legs') this.loco = createLocoState(this.pos, this.loco.heading);
+    this.rig.setPart(slot, partId);
+    if (slot === 'armL' || slot === 'armR') this.arms[slot] = newArmRuntime(0.1);
   }
 
   // ------------------------------------------------------------------ death
