@@ -345,6 +345,7 @@ export class RobotRig {
     else if (frac > 0.25) this.coreBase.copy(AMBER);
     else this.coreBase.copy(LOWRED).multiplyScalar(0.5 + 0.5 * Math.abs(Math.sin(performance.now() * 0.008)));
     const e = this.emissives.find((x) => x.mat === this.coreMat);
+    this.coreBase.multiplyScalar(this.armor.coreFlicker); // Phase 6: unstable core at damage stage 3-4
     if (e) e.base.copy(this.coreBase);
   }
 

@@ -115,6 +115,7 @@ export class Player implements WeaponOwner, Combatant {
   private readonly rigAction: RigAction = { kind: 'none', progress: 0, lookYaw: null, newPartId: null };
   /** Phase 6 debug: clip currently force-played on the rig. */
   private clipPlaying: AnimClip | null = null;
+  private appliedForce: number | null = null;
 
   constructor(private game: Game, x: number, z: number) {
     this.pos = new THREE.Vector3(x, 0, z);
@@ -272,7 +273,10 @@ export class Player implements WeaponOwner, Combatant {
     this.rig.root.position.copy(this.pos);
     this.ride = damp(this.ride, terrainRideHeight(legs, this.pos, this.radius, this.game.obstacles), 12, dt);
     this.rig.action = this.updateRigAction(dt);
-    this.rig.armor.forceStage(this.game.debug.forceArmorStage);
+    if (this.game.debug.forceArmorStage !== this.appliedForce) {
+      this.appliedForce = this.game.debug.forceArmorStage;
+      this.rig.armor.forceStage(this.appliedForce);
+    }
     this.rig.setDamage(this.hp01(), this.lastHitDir);
     if (!this.stepDebugClip(dt)) {
       this.rig.update(dt, {
