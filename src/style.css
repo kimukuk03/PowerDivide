@@ -233,3 +233,23 @@ button.secondary { background: rgba(255,255,255,0.12); color: var(--text); }
 #boss-bar.sov .fill.bosshp { background: linear-gradient(90deg, #d8a040, #ffe6a8); }
 #objective.under-boss { top: 74px; }
 #tutorial.under-boss { top: 136px; }
+
+/* ---- Phase 9 cutscenes ---- */
+body.cine-on #hud, body.cine-on #boss-bar, body.cine-on #npc-labels { display: none !important; }
+body.cine-on canvas { cursor: none; }
+#cine { position: fixed; inset: 0; pointer-events: none; z-index: 40; }
+#cine .cine-bar { position: absolute; left: 0; right: 0; height: 0; background: #000; transition: height 0.6s ease; }
+#cine .cine-bar.top { top: 0; }
+#cine .cine-bar.bottom { bottom: 0; }
+#cine.bars .cine-bar { height: 10vh; }
+#cine .cine-fade { position: absolute; inset: 0; background: #000; opacity: 0; }
+#cine .cine-title { position: absolute; left: 0; right: 0; top: 40%; text-align: center; color: #f0ece4; opacity: 0; transition: opacity 1.2s ease; font-family: inherit; }
+#cine .cine-title.show { opacity: 1; }
+#cine .cine-title .t { font-size: 64px; letter-spacing: 0.4em; font-weight: 700; text-shadow: 0 0 24px rgba(0,0,0,0.8); }
+#cine .cine-title .s { font-size: 16px; letter-spacing: 0.3em; margin-top: 10px; opacity: 0.8; }
+#cine .cine-credits { position: absolute; left: 0; right: 0; top: 58%; text-align: center; color: #d8d4cc; font-size: 16px; line-height: 2; opacity: 0; transition: opacity 1.5s ease; }
+#cine .cine-credits.show { opacity: 1; }
+#cine .cine-credits div:first-child { font-size: 22px; letter-spacing: 0.3em; margin-bottom: 8px; }
+#cine .cine-skip { position: absolute; right: 24px; bottom: calc(10vh + 14px); color: rgba(240,236,228,0.75); font-size: 13px; opacity: 0; transition: opacity 0.4s; padding-bottom: 4px; }
+#cine .cine-skip.show { opacity: 1; }
+#cine .cine-skip-bar { position: absolute; left: 0; bottom: 0; height: 2px; width: 0; background: #f0ece4; }

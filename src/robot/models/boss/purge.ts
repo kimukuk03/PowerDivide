@@ -9,6 +9,7 @@ import type { ToolSpec } from '../tools';
 import type { LegsBuilder } from '../../legModels';
 import { ARM_FRAME_VARIANTS, type ArmFrame } from '../armFrame';
 import { Palette, V, bbox, box, cyl, cylX, cylZ, frameSeg, livePiston, part, plate, prism, slab, sph, torus, type Bucket } from '../bodyKit';
+import { lathe, latheSector } from './sov_kit';
 
 /**
  * Phase 8 mid boss "Purge Captain" (Agent A owns this file).
@@ -63,8 +64,11 @@ export const PURGE_LAYOUT = {
 } as const;
 
 const vec = (a: readonly number[]) => new THREE.Vector3(a[0], a[1], a[2]);
-const palOf = (look: RobotLook, part = OLIVE) => new Palette(look, { part, accent: look.paint ?? ORANGE });
-const toolPal = (ctx: ToolCtx) => new Palette(ctx.look, { part: ctx.def.visual.color, accent: ctx.def.visual.accent });
+/** Phase 9: worn military marking paint (burnt orange faded toward the steel) instead of toy orange. */
+const MIL_STEEL = new THREE.Color(0x4e4b42);
+const milPaint = (c: THREE.ColorRepresentation) => new THREE.Color(c).lerp(MIL_STEEL, 0.8).getHex();
+const palOf = (look: RobotLook, part = OLIVE) => new Palette({ ...look, paint: milPaint(look.paint ?? ORANGE) }, { part, accent: milPaint(look.paint ?? ORANGE) });
+const toolPal = (ctx: ToolCtx) => new Palette({ ...ctx.look, paint: milPaint(ctx.look.paint ?? ORANGE) }, { part: ctx.def.visual.color, accent: milPaint(ctx.def.visual.accent ?? ORANGE) });
 
 function node(parent: THREE.Object3D, x = 0, y = 0, z = 0) {
   const o = new THREE.Object3D();
@@ -108,6 +112,7 @@ export function BODY(look: RobotLook): BodyBuild {
   core.userData.pdCore = true;
   torso.add(core);
   torsoArmor(torso, pal, key);
+  buildRams(torso, pal, key);
 
   const head = new THREE.Group();
   const hg = new THREE.Group();
@@ -123,6 +128,39 @@ export function BODY(look: RobotLook): BodyBuild {
     },
     animator: ANIMATOR,
   };
+}
+
+// ------------------------------------------------------------------ live flank rams (Phase 9)
+/** Ram ends (torso space) and travel: the chrome rods visibly extend in the slam wind-up. */
+const RAM_A = [0.62, 0.22, 0.16] as const, RAM_B = [0.84, 0.84, 0.16] as const;
+const RAM_TRAVEL = 0.11;
+function buildRams(torso: THREE.Group, pal: Palette, key: string) {
+  const g = new THREE.Group();
+  g.name = 'purgeRams';
+  torso.add(g);
+  const len = Math.hypot(RAM_B[0] - RAM_A[0], RAM_B[1] - RAM_A[1]);
+  for (const sx of [1, -1]) {
+    const pivot = new THREE.Group();
+    pivot.position.set(sx * RAM_A[0], RAM_A[1], RAM_A[2]);
+    // local +Y along the ram
+    pivot.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(sx * (RAM_B[0] - RAM_A[0]), RAM_B[1] - RAM_A[1], 0).normalize());
+    g.add(pivot);
+    part(pivot, pal, `${key}:ramS`, ZERO, (b) => {
+      b.add('frame', cyl(0.072, 0.072, len * 0.6, 12), 0, len * 0.3, 0);
+      b.add('trim', cyl(0.085, 0.085, 0.04, 12), 0, len * 0.6 - 0.02, 0);
+      b.add('paint', cyl(0.074, 0.074, 0.03, 12), 0, len * 0.18, 0);
+      b.add('rubber', cyl(0.04, 0.04, 0.12, 8), 0.07, len * 0.25, 0);
+    });
+    const rod = new THREE.Group();
+    rod.name = 'ramRod';
+    pivot.add(rod);
+    part(rod, pal, `${key}:ramR`, ZERO, (b) => {
+      b.add('rod', cyl(0.036, 0.036, len * 0.55, 10), 0, len * 0.6 + len * 0.15 - 0.02, 0);
+      b.add('frame', cyl(0.06, 0.06, 0.06, 10), 0, len - 0.03, 0);
+    });
+    // rest: the rod is pulled back by the travel (shown full length only when the ram extends)
+    rod.position.y = -RAM_TRAVEL;
+  }
 }
 
 // ------------------------------------------------------------------ inner frame (always stays)
@@ -157,6 +195,18 @@ function torsoFrame(b: Bucket) {
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * Math.PI * 2;
     b.add('frame', box(0.03, 0.07, 0.07), Math.cos(a) * 0.205, 0.56 + Math.sin(a) * 0.205, 0.36, 0, 0, a + Math.PI / 2, false);
+  }
+  // Phase 9: the core sits deep in a thick armoured bezel behind three guard bars (only slits glow)
+  b.add('frame', torus(0.2, 0.055, 8, 22), 0, 0.56, 0.5, 0, 0, 0, true, 1, 1, 1.6);
+  b.add('trim', torus(0.215, 0.03, 6, 22), 0, 0.56, 0.585, 0, 0, 0, false);
+  for (const dy of [-0.075, 0, 0.075]) b.add('frame', bbox(0.42, 0.032, 0.05, 0.008), 0, 0.56 + dy, 0.62);
+  for (const sx of [1, -1]) b.add('frame', bbox(0.06, 0.4, 0.08, 0.01), sx * 0.21, 0.56, 0.61);
+  for (const sx of [1, -1]) {
+    // heavy shoulder rams (chrome rod, big barrel) from the waist block up to the yoke, outside the ribs
+    b.add('trim', cylZ(0.065, 0.12, 12), sx * 0.62, 0.22, 0.16);
+    b.add('trim', cylZ(0.065, 0.12, 12), sx * 0.84, 0.84, 0.16);
+    // hydraulic lines along the rams
+    b.hose('rubber', [V(sx * 0.58, 0.26, 0.24), V(sx * 0.7, 0.55, 0.26), V(sx * 0.8, 0.8, 0.24)], 0.018, 8);
   }
   // neck column + neck pistons
   b.add('frame', cyl(0.11, 0.14, 0.16, 10), 0, 0.82, 0.1);
@@ -200,7 +250,12 @@ function torsoArmor(torso: THREE.Group, pal: Palette, key: string) {
     const top = V(jx + sx * (DX + RY * Math.sin(0.2)), jy + 0.12 + RY * Math.cos(0.2), 0.02);
     const out = V(jx + sx * (DX + RX * Math.cos(0.2)), jy + 0.12 - RX * Math.sin(0.2), 0.02);
     plate(torso, pal, `${key}:pauldron:${sfx}`, V(jx + sx * 0.1, jy + 0.3, 0), { id: `shoulder.${sfx}`, region: 'torso', zone: 'shoulder', order: 1 }, (b) => {
-      b.add('armor', new THREE.SphereGeometry(1, 10, 5, Math.PI / 10, Math.PI * 2, 0, Math.PI * 0.56), jx + sx * DX, jy + 0.12, 0.02, 0, 0, TL, true, RX, RY, RZ);
+      b.add('armor', new THREE.SphereGeometry(1, 22, 9, Math.PI / 10, Math.PI * 2, 0, Math.PI * 0.56), jx + sx * DX, jy + 0.12, 0.02, 0, 0, TL, true, RX, RY, RZ);
+      // Phase 9: stepped overlapping lames on the dome (front / back) + thick rolled rim
+      for (const [k, ph] of [[1.05, 0.14], [1.1, 0.3]] as const) {
+        b.add(k > 1.07 ? 'armor2' : 'armor', new THREE.SphereGeometry(1, 20, 3, Math.PI / 10, Math.PI * 2, Math.PI * ph, Math.PI * 0.1), jx + sx * DX, jy + 0.12 - (k - 1) * 0.6, 0.02, 0, 0, TL, true, RX * k, RY * k, RZ * k);
+      }
+      b.add('frame', torus(1, 0.035, 6, 26), jx + sx * DX, jy + 0.1, 0.02, Math.PI / 2, 0, TL, true, RX * 1.04, RZ * 1.04, 1);
       b.add('part', cyl(1, 1, 0.1, 10), jx + sx * DX, jy + 0.05, 0.02, 0, 0, TL, true, RX * 1.03, 1, RZ * 1.03);
       b.add('inner', cyl(1, 1, 0.02, 14), jx + sx * DX, jy + 0.0, 0.02, 0, 0, TL, false, RX * 0.9, 1, RZ * 0.9); // dark underside
       b.add('armor2', bbox(0.18, 0.1, RZ * 1.7, 0.03), top.x, top.y - 0.01, 0.02, 0, 0, TL);
@@ -305,21 +360,33 @@ function buildPurgeHead(g: THREE.Group, pal: Palette, k: string) {
   });
   // helmet: low heavy dome with a thick brow over the visor, cheek guards, orange crest stripe
   plate(g, pal, k + ':helmet', V(0, 0.32, -0.02), { id: 'head.helmet', region: 'head', zone: 'headOuter', order: 1 }, (b) => {
-    b.add('armor', bbox(0.5, 0.16, 0.48, 0.05), 0, 0.36, -0.03);
-    b.add('armor2', prism([[-0.24, 0], [0.24, 0], [0.3, 0.05], [0.22, 0.12], [-0.24, 0.12]], 0.52, 0.02), 0, 0.26, 0);
+    // Phase 9: rounded military helmet shell with a flared rolled brim and a deep neck guard
+    b.add('armor', lathe([[0.29, 0.21], [0.3, 0.235], [0.285, 0.27], [0.27, 0.33], [0.235, 0.39], [0.17, 0.44], [0.09, 0.468], [0.001, 0.475]], 24, 1.05), 0, 0, -0.03);
+    b.add('frame', torus(0.29, 0.016, 6, 28), 0, 0.225, -0.03, Math.PI / 2, 0, 0, true, 1, 1.05, 1);
+    b.add('armor2', latheSector([[0.3, 0.1], [0.305, 0.16], [0.3, 0.23]], Math.PI * 0.62, Math.PI * 0.76, 14, 1.05), 0, 0, -0.03);
+    // brow visor over the eye slit + centre ridge
+    b.add('armor2', prism([[-0.02, 0], [0.09, 0.0], [0.11, 0.05], [-0.02, 0.07]], 0.5, 0.015), 0, 0.235, 0.2);
+    b.add('armor2', bbox(0.05, 0.05, 0.5, 0.015), 0, 0.455, -0.03, 0.08, 0, 0);
     for (const sx of [1, -1]) {
       b.add('armor', bbox(0.08, 0.24, 0.36, 0.02), sx * 0.24, 0.22, -0.04, 0, 0, sx * 0.08);
       for (let i = 0; i < 3; i++) b.add('inner', box(0.012, 0.025, 0.24), sx * 0.285, 0.17 + i * 0.045, -0.04, 0, 0, sx * 0.08, false);
     }
-    b.add('paint', box(0.07, 0.02, 0.46), 0, 0.445, -0.03, 0, 0, 0, false);
-    b.add('rust', bbox(0.12, 0.03, 0.1, 0.01), 0.14, 0.44, 0.1, 0.1, 0.3, 0.12); // dent
-    scorch(b, -0.12, 0.44, -0.12, 'y', 0.07);
+    b.add('paint', box(0.06, 0.016, 0.42), 0, 0.483, -0.04, 0.08, 0, 0, false);
+    b.add('rust', bbox(0.12, 0.03, 0.1, 0.01), 0.15, 0.4, 0.1, 0.5, 0.3, 0.5); // dent
+    scorch(b, -0.14, 0.4, -0.12, 'y', 0.07);
   });
   // jaw / respirator guard below the visor
   plate(g, pal, k + ':jaw', V(0, 0.1, 0.14), { id: 'head.jaw', region: 'head', zone: 'headOuter', order: 0 }, (b) => {
-    b.add('armor2', prism([[-0.02, 0.0], [0.12, 0.02], [0.14, 0.12], [-0.02, 0.14]], 0.34, 0.012), 0, 0.03, 0.12);
-    for (let i = 0; i < 4; i++) b.add('inner', box(0.02, 0.08, 0.02), -0.09 + i * 0.06, 0.1, 0.27, 0, 0, 0, false);
-    b.add('paint', box(0.35, 0.02, 0.03), 0, 0.16, 0.255, 0, 0, 0, false);
+    // Phase 9: faceted respirator mask instead of a box: two angled cheek plates meeting at a
+    // forward ridge, a chin guard, twin filter canisters and a grille between them
+    for (const sx of [1, -1]) {
+      b.add('armor2', bbox(0.17, 0.15, 0.03, 0.008), sx * 0.085, 0.1, 0.235, -0.12, sx * 0.42, 0);
+      b.add('frame', cylZ(0.035, 0.07, 10), sx * 0.115, 0.06, 0.25, 0.35, sx * 0.5, 0);
+      b.add('inner', cylZ(0.026, 0.02, 10), sx * 0.13, 0.05, 0.285, 0.35, sx * 0.5, 0, false);
+    }
+    b.add('armor', bbox(0.05, 0.16, 0.05, 0.012), 0, 0.1, 0.275, -0.12, Math.PI / 4, 0);
+    b.add('armor', prism([[-0.02, 0.0], [0.1, 0.0], [0.13, 0.05], [-0.02, 0.06]], 0.22, 0.01), 0, 0.0, 0.14);
+    for (let i = 0; i < 3; i++) b.add('inner', box(0.07, 0.01, 0.012), 0, 0.03 + i * 0.022, 0.29, -0.3, 0, 0, false);
   });
 }
 
@@ -438,26 +505,31 @@ function purgeHammer(ctx: ToolCtx): ToolModel {
   ext.name = 'haftExt';
   g.add(ext);
   const HC = HAMMER_HEAD_Y;
+  const HS = 1.22; // Phase 9: bigger, more imposing head
   part(ext, pal, k + ':head', ZERO, (b) => {
-    b.add('rod', cyl(0.058, 0.058, 0.56, 10), 0, HC + 0.2 + 0.28, 0);                    // telescoping inner haft
-    b.add('frame', cyl(0.12, 0.15, 0.09, 10), 0, HC + 0.22, 0);                           // head socket
-    b.add('part', bbox(0.44, 0.42, 0.62, 0.05), 0, HC, 0);                                // head block
+    b.add('rod', cyl(0.062, 0.062, 0.6, 12), 0, HC + 0.2 * HS + 0.3, 0);                 // telescoping inner haft
+    for (const y of [0.1, 0.16, 0.22]) b.add('rubber', cyl(0.07, 0.07, 0.04, 10), 0, HC + 0.2 * HS + y, 0);
+    b.add('frame', cyl(0.14, 0.18, 0.12, 12), 0, HC + 0.24 * HS, 0);                    // head socket
+    for (const sx of [1, -1]) b.piston(V(sx * 0.1, HC + 0.24 * HS + 0.05, 0), V(sx * 0.2, HC + 0.12, 0.0), 0.026, 'frame'); // socket struts
+    b.add('part', bbox(0.44 * HS, 0.42 * HS, 0.62 * HS, 0.06), 0, HC, 0);                // head block
+    b.add('part2', bbox(0.46 * HS, 0.18, 0.5 * HS, 0.02), 0, HC, 0);                      // reinforcing belt
     for (const z of [1, -1]) {
-      b.add('frame', cylZ(0.28, 0.12, 8), 0, HC, z * 0.36, 0, 0, Math.PI / 8);            // octagonal face drums
-      b.add('trim', cylZ(0.24, 0.03, 8), 0, HC, z * 0.435, 0, 0, Math.PI / 8);
-      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) b.add('frame', box(0.085, 0.085, 0.045), i * 0.12, HC + j * 0.12, z * 0.465, 0, 0, 0, false);
-      b.add('accent', cylZ(0.29, 0.045, 8), 0, HC, z * 0.28, 0, 0, Math.PI / 8);         // orange ring behind the face
+      b.add('frame', cylZ(0.28 * HS, 0.12 * HS, 8), 0, HC, z * 0.36 * HS, 0, 0, Math.PI / 8); // octagonal face drums
+      b.add('trim', cylZ(0.24 * HS, 0.03, 8), 0, HC, z * 0.435 * HS, 0, 0, Math.PI / 8);
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) b.add('frame', box(0.1, 0.1, 0.05), i * 0.145, HC + j * 0.145, z * 0.465 * HS, 0, 0, 0, false);
+      b.add('accent', cylZ(0.29 * HS, 0.045, 8), 0, HC, z * 0.28 * HS, 0, 0, Math.PI / 8);   // marking ring behind the face
     }
     for (const sx of [1, -1]) {
-      b.add('part2', bbox(0.04, 0.32, 0.46, 0.01), sx * 0.225, HC, 0);
-      b.add('energy', box(0.02, 0.05, 0.3), sx * 0.248, HC, 0, 0, 0, 0, false);
-      b.bolts('trim', [[sx * 0.25, HC + 0.11, 0.17], [sx * 0.25, HC - 0.11, 0.17], [sx * 0.25, HC + 0.11, -0.17], [sx * 0.25, HC - 0.11, -0.17]], 'x', 0.024);
+      b.add('part2', bbox(0.05, 0.32 * HS, 0.46 * HS, 0.012), sx * 0.225 * HS, HC, 0);
+      b.add('energy', box(0.02, 0.05, 0.3 * HS), sx * (0.225 * HS + 0.028), HC, 0, 0, 0, 0, false);
+      b.bolts('trim', [[sx * (0.225 * HS + 0.03), HC + 0.13, 0.2], [sx * (0.225 * HS + 0.03), HC - 0.13, 0.2], [sx * (0.225 * HS + 0.03), HC + 0.13, -0.2], [sx * (0.225 * HS + 0.03), HC - 0.13, -0.2]], 'x', 0.026);
     }
-    b.add('hazard', box(0.445, 0.05, 0.2), 0, HC + 0.16, 0, 0, 0, 0, false);
-    scorch(b, 0.1, HC + 0.212, 0.14, 'y', 0.09);
-    b.add('rust', bbox(0.03, 0.14, 0.18, 0.006), -0.23, HC - 0.06, -0.12, 0, 0.1, 0);       // dent
+    b.add('hazard', box(0.445 * HS + 0.005, 0.05, 0.2), 0, HC + 0.16 * HS, 0, 0, 0, 0, false);
+    scorch(b, 0.12, HC + 0.212 * HS + 0.01, 0.16, 'y', 0.1);
+    b.add('rust', bbox(0.03, 0.16, 0.22, 0.006), -0.23 * HS, HC - 0.06, -0.14, 0, 0.1, 0);  // dent
+    b.add('rust', bbox(0.2, 0.03, 0.12, 0.006), 0.05, HC - 0.21 * HS, 0.2, 0, 0.3, 0);      // chipped underside
   });
-  const tip = node(ext, 0, HC, -0.47);
+  const tip = node(ext, 0, HC, -0.47 * HS);
   tip.name = 'tip';
   return { object: g, tip, glow: [pal.get('accent'), pal.get('energy')], fx: { ext, head: ext } };
 }
@@ -907,12 +979,14 @@ interface ClipPose {
   gunW: number;
   /** barrel spin-up 0..1 */
   spin: number;
+  /** Phase 9: flank ram extension 0..1 */
+  ram: number;
 }
 
 const ease = (k: number) => k * k * (3 - 2 * k);
 const easeO = (k: number) => 1 - (1 - k) * (1 - k);
 const mix = (a: readonly number[], b: readonly number[], t: number) => a.map((v, i) => v + (b[i] - v) * t);
-const neutral = (): ClipPose => ({ sx: 0, sy: 0, sz: 0, crouch: 0, step: 0, hp: 0, hy: 0, ham: [...H.rest], hamYaw: null, hamTwist: null, gun: [...G.balance], gunW: 0, spin: 0 });
+const neutral = (): ClipPose => ({ sx: 0, sy: 0, sz: 0, crouch: 0, step: 0, hp: 0, hy: 0, ham: [...H.rest], hamYaw: null, hamTwist: null, gun: [...G.balance], gunW: 0, spin: 0, ram: 0 });
 
 /**
  * Pose of a clip at (phase, k). `hs` = side of the hammer arm (-1 right), `t` = clock for shakes.
@@ -924,12 +998,12 @@ export function purgeClipPose(c: RigClip, hs: number, t: number): ClipPose {
   const ph = c.phase;
   switch (c.name) {
     case 'slam': {
-      const up = (): void => { p.ham = [...H.up]; p.sx = -0.2; p.sy = hs * 0.38; p.crouch = 0.05; p.hp = -0.12; p.gun = [...G.balance]; p.gunW = 1; p.step = 0.4; };
+      const up = (): void => { p.ham = [...H.up]; p.sx = -0.22; p.sy = hs * 0.4; p.crouch = 0.16; p.hp = -0.14; p.gun = [...G.balance]; p.gunW = 1; p.step = 0.75; p.ram = 1; };
       const hit = (): void => { p.ham = [...H.impact]; p.sx = 0.55; p.sy = -hs * 0.22; p.crouch = 0.7; p.hp = 0.35; p.gun = [...G.balance]; p.gunW = 1; p.step = 1; };
       if (ph === 'wind') {
         const u = ease(k);
         up();
-        p.ham = mix(H.rest, H.up, u); p.sx *= u; p.sy *= u; p.crouch = 0.15 * Math.sin(Math.PI * k); p.hp *= u; p.gunW = u; p.step = 0.4 * u;
+        p.ham = mix(H.rest, H.up, u); p.sx *= u; p.sy *= u; p.crouch = 0.16 * u; p.hp *= u; p.gunW = u; p.step = 0.75 * u; p.ram = u;
       } else if (ph === 'hold') {
         up();
         p.ham[0] += 0.03 * Math.sin(t * 40); p.sx -= 0.02 * k;
@@ -937,7 +1011,8 @@ export function purgeClipPose(c: RigClip, hs: number, t: number): ClipPose {
         // accelerate through the arc (k^1.7): the head really travels overhead -> front -> ground
         const u = Math.pow(k, 1.7);
         hit();
-        const a = { sx: -0.2, sy: hs * 0.38, crouch: 0.05, hp: -0.12, step: 0.4 };
+        const a = { sx: -0.22, sy: hs * 0.4, crouch: 0.16, hp: -0.14, step: 0.75 };
+        p.ram = 1 - easeO(k);
         p.ham = mix(H.up, H.impact, u); p.sx = lerp(a.sx, p.sx, u); p.sy = lerp(a.sy, p.sy, u);
         p.crouch = lerp(a.crouch, p.crouch, u); p.hp = lerp(a.hp, p.hp, u); p.step = lerp(a.step, 1, u);
       } else {
@@ -955,7 +1030,7 @@ export function purgeClipPose(c: RigClip, hs: number, t: number): ClipPose {
     case 'sweep': {
       const d = (c.dir ?? 1) >= 0 ? 1 : -1;
       // world-ish horizontal hammer angle phi (0 = forward, + = robot's left) and the spine twist
-      const phi0 = -d * 1.5, phi1 = d * 1.3, tw0 = -d * 0.5, tw1 = d * 0.55;
+      const phi0 = -d * 1.55, phi1 = d * 1.3, tw0 = -d * 0.78, tw1 = d * 0.6; // Phase 9: deeper wind-up twist
       const swing: Key = [-0.95, 0, 0.05, -0.12, -0.3, 0];
       const set = (phi: number, tw: number, armU: number, lean: number, crouch: number) => {
         p.ham = mix(H.rest, swing, armU);
@@ -965,8 +1040,8 @@ export function purgeClipPose(c: RigClip, hs: number, t: number): ClipPose {
         p.hy = -tw * 0.6; p.hp = 0.1 * armU;
         p.gun = [...G.balance]; p.gunW = armU; p.step = 0.6 * armU;
       };
-      if (ph === 'wind') { const u = ease(k); set(phi0 * u, tw0 * u, u, 0.08 * u, 0.3 * u); }
-      else if (ph === 'hold') set(phi0, tw0, 1, 0.08, 0.3);
+      if (ph === 'wind') { const u = ease(k); set(phi0 * u, tw0 * u, u, 0.08 * u, 0.3 * u); p.ram = 0.5 * u; p.sz = d * 0.06 * u; }
+      else if (ph === 'hold') { set(phi0, tw0, 1, 0.08, 0.3); p.ram = 0.5; p.sz = d * 0.06; }
       else if (ph === 'strike') { const u = ease(k); set(lerp(phi0, phi1, u), lerp(tw0, tw1, u), 1, 0.08 + 0.12 * Math.sin(Math.PI * k), 0.3 + 0.1 * Math.sin(Math.PI * k)); }
       else { const u = ease(k); set(phi1 * (1 - u), tw1 * (1 - u), 1 - u, 0.08 * (1 - u), 0.3 * (1 - u)); }
       break;
@@ -1021,7 +1096,7 @@ export function purgeClipPose(c: RigClip, hs: number, t: number): ClipPose {
       };
       if (ph === 'wind') hunch(ease(k));
       else if (ph === 'hold') { hunch(1); p.sx += 0.015 * Math.sin(t * 25); }
-      else if (ph === 'strike') open(easeO(Math.min(1, k * 4)), 0.035);
+      else if (ph === 'strike') { open(easeO(Math.min(1, k * 4)), 0.035); p.ram = 0.6 + 0.25 * Math.sin(t * 14); }
       else {
         const u = ease(k);
         open(1, 0.035 * (1 - u));
@@ -1047,6 +1122,8 @@ interface PurgeState {
   pose: ClipPose;
   hamSlot: 'armL' | 'armR' | null;
   gunSlot: 'armL' | 'armR' | null;
+  rams: THREE.Object3D[] | null;
+  ram: number;
 }
 const STATES = new WeakMap<RobotRig, PurgeState>();
 const SLAM_REST = -0.35;
@@ -1074,7 +1151,7 @@ const ANIMATOR: BodyAnimator = {
   body(rig, dt) {
     let st = STATES.get(rig);
     if (!st) {
-      st = { w: 0, idleW: 1, t: Math.random() * 10, last: null, pose: neutral(), hamSlot: null, gunSlot: null };
+      st = { w: 0, idleW: 1, t: Math.random() * 10, last: null, pose: neutral(), hamSlot: null, gunSlot: null, rams: null, ram: 0 };
       STATES.set(rig, st);
     }
     st.t += dt;
@@ -1106,6 +1183,14 @@ const ANIMATOR: BodyAnimator = {
     const hr = rig.head.rotation;
     hr.x = lerp(hr.x, cp.hp - cp.sx * 0.6, w) - 0.025 * br * idle;
     hr.y = lerp(hr.y, cp.hy, w);
+
+    // Phase 9: flank rams extend with the wind-ups (slam / sweep / roar)
+    if (!st.rams) {
+      const g = rig.spine.getObjectByName('purgeRams');
+      st.rams = g ? (() => { const out: THREE.Object3D[] = []; g.traverse((o) => { if (o.name === 'ramRod') out.push(o); }); return out; })() : [];
+    }
+    st.ram = damp(st.ram, cp.ram * w, 9, dt);
+    for (const r of st.rams) r.position.y = -RAM_TRAVEL * (1 - st.ram);
 
     // legs crouch / brace (legs_purge reads these), hammer haft extension, gun spin-up
     const legs = rig.sockets.legs.model?.object;

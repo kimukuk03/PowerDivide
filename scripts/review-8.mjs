@@ -74,7 +74,7 @@ const SETUP = String.raw`(() => {
   /** Review-only camera distance (overviews further out than the game's zoom range; null = game default). */
   const camDist = (d) => { const c = g.camera; const base = c.preset.distance; c.targetDistance = c.distance = d ?? base; };
   const goto = (x, z, d, secs = 3) => { g.debugTeleport(x, z); camDist(d); S(Math.round(secs * 60)); g.player.pos.set(x, 0, z); g.player.loco.vel.set(0, 0, 0); camDist(d); g.camera.snapTo(g.player.pos); camDist(d); };
-  const campaign = () => { g.beginRun('campaign'); g.debug.aiPaused = false; g.debug.infiniteBattery = true; g.debug.invincible = true; S(30); };
+  const campaign = () => { (g.debug.noCine = true, g.beginRun('campaign')); g.debug.aiPaused = false; g.debug.infiniteBattery = true; g.debug.invincible = true; S(30); };
   const clearAt = (x, z, R) => g.terrain.boxes.every((b) => Math.max(b.minX - x, 0, x - b.maxX) ** 2 + Math.max(b.minZ - z, 0, z - b.maxZ) ** 2 > R * R);
   const openSpot = (R) => { for (let rr = 0; rr < 90; rr += 2) for (let a = 0; a < 6.28; a += 0.3) { const x = rr * Math.cos(a), z = rr * Math.sin(a); if (clearAt(x, z, R)) return [x, z]; } return [0, 0]; };
   const present = (rig) => rig.armor.debugPlates().filter((x) => x.present).length;

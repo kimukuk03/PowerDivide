@@ -14,6 +14,8 @@ export const DEBUG_AVAILABLE: boolean =
 export class DebugState {
   /** NPC AI frozen (they stand still, keep their state). */
   aiPaused = false;
+  /** Phase 9 (tests): cutscenes are marked seen and skipped instantly (onDone runs at once). */
+  noCine = false;
   /** Player takes no durability damage. */
   invincible = false;
   /** Player battery stays full. */

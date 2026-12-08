@@ -34,6 +34,7 @@ import { DEBUG_AVAILABLE, DebugState } from '../debug/flags';
 import { LIGHTING } from '../config/lighting';
 import { Atmosphere } from './atmosphere';
 import { BossDirector } from './boss/director';
+import { CineDirector } from './cinematic/director';
 const _camFocus = new THREE.Vector3();
 
 type State = 'title' | 'playing' | 'gameover' | 'cleared';
@@ -81,6 +82,10 @@ export class Game {
   readonly progression: Progression;
   /** Phase 8: boss encounters, gates, boss checkpoints, campaign end. */
   readonly bosses: BossDirector;
+  /** Phase 9: in-game cutscenes (cinematic/director.ts). */
+  readonly cine: CineDirector;
+  /** Phase 9: the opening plays once per browser session (a restart goes straight to play). */
+  private openingShown = false;
   nav!: Nav;
   private sun: THREE.DirectionalLight;
   readonly atmosphere: Atmosphere;
@@ -147,6 +152,7 @@ export class Game {
     window.addEventListener('resize', () => this.onResize());
     this.progression = new Progression(this);
     this.bosses = new BossDirector(this);
+    this.cine = new CineDirector(this, container.clientWidth / container.clientHeight);
     document.getElementById('restart-btn')!.addEventListener('click', () => this.beginRun());
     document.getElementById('checkpoint-btn')?.addEventListener('click', () => this.retryCheckpoint());
     document.getElementById('start-btn')!.addEventListener('click', () => this.beginRun('campaign'));
@@ -200,6 +206,7 @@ export class Game {
         scale: def.scale, loadout: w.loadout, battery: w.battery, scrap: w.scrap,
       });
     }
+    this.cine.reset();
     this.bosses.reset();
     this.ecosystem.reset(this.enemies.length);
     for (const p of L.parts) this.pickups.addPart(p.id, new THREE.Vector3(p.x, 0, p.z), false);
@@ -251,6 +258,11 @@ export class Game {
     this.input.endStep();
     this.labels.clear();
     this.showOverlay(null);
+    // Phase 9: the first campaign run of the session starts with the opening cutscene
+    if (this.mode === 'campaign' && !this.openingShown) {
+      this.openingShown = true;
+      this.cine.play('opening');
+    }
   }
 
   /** Back to the title screen (fresh run of the current mode behind it). */
@@ -362,21 +374,27 @@ export class Game {
       }
     }
 
-    // Phase 8: the final boss intro pulls the camera toward the balcony (aim offset ignored)
-    const bossFocus = this.state === 'playing' ? this.bosses.cameraFocus(_camFocus) : null;
-    if (bossFocus) this.camera.update(dt, bossFocus, bossFocus);
-    else this.camera.update(dt, this.player.pos, this.aimPoint);
-    this.occlusion?.update(this.camera.camera, this.player.pos, dt);
-    // re-raycast with this frame's final camera so the reticle/aim never lags a frame
-    this.updateAim();
-    this.atmosphere.update(dt, this.player.pos);
-    this.levelRuntime?.update(dt, this.player.pos);
-    this.sun.position.set(this.player.pos.x + 12, 25, this.player.pos.z + 8);
-    this.sun.target.position.set(this.player.pos.x, 0, this.player.pos.z);
-    this.fill.target.position.set(this.player.pos.x, 0, this.player.pos.z);
+    // Phase 9: a running cutscene owns the camera; the world is lit / woken around what it looks at
+    const cine = this.cine.active;
+    if (cine) this.cine.update(dt);
+    const focus = this.cine.active ? this.cine.focus : this.player.pos;
+    if (!this.cine.active) {
+      // Phase 8: the final boss intro pulls the camera toward the balcony (aim offset ignored)
+      const bossFocus = this.state === 'playing' ? this.bosses.cameraFocus(_camFocus) : null;
+      if (bossFocus) this.camera.update(dt, bossFocus, bossFocus);
+      else this.camera.update(dt, this.player.pos, this.aimPoint);
+      this.occlusion?.update(this.camera.camera, this.player.pos, dt);
+      // re-raycast with this frame's final camera so the reticle/aim never lags a frame
+      this.updateAim();
+    }
+    this.atmosphere.update(dt, focus);
+    this.levelRuntime?.update(dt, focus);
+    this.sun.position.set(focus.x + 12, 25, focus.z + 8);
+    this.sun.target.position.set(focus.x, 0, focus.z);
+    this.fill.target.position.set(focus.x, 0, focus.z);
     this.fill.position.copy(this.fill.target.position).addScaledVector(this.fillDir, 20);
     this.reticle.position.set(this.aimPoint.x, 0.05, this.aimPoint.z);
-    this.reticle.visible = this.state === 'playing' && this.player.alive;
+    this.reticle.visible = this.state === 'playing' && this.player.alive && !this.cine.active;
     this.progression.updateVisual(dt);
 
     const near = this.player.interactTarget();
@@ -387,12 +405,12 @@ export class Game {
     this.hud.bossBar(boss);
     document.getElementById('objective')?.classList.toggle('under-boss', !!boss);
     document.getElementById('tutorial')?.classList.toggle('under-boss', !!boss);
-    if (this.state === 'playing') {
+    if (this.state === 'playing' && !this.cine.active) {
       this.labels.update(this.enemies.map((e) => e.statusInfo()), this.camera.camera, this.player.pos, this.container.clientWidth, this.container.clientHeight);
     }
 
     this.cullRobots();
-    this.renderer.render(this.scene, this.camera.camera);
+    this.renderer.render(this.scene, this.cine.active ? this.cine.cam : this.camera.camera);
 
     // debug fps (cheap)
     this.fpsFrames++;
@@ -405,16 +423,18 @@ export class Game {
   }
 
   private step(dt: number) {
+    const cine = this.cine.active;
     const playing = this.state === 'playing';
-    if (playing && this.player.alive) this.stats.time += dt;
+    if (playing && this.player.alive && !cine) this.stats.time += dt;
     this.refreshRobots();
     this.nav.beginStep();
     // Phase 5: the final console takes [E] before the player's own interaction handling
     const cleared = playing && (this.progression.update(dt) || this.bosses.update(dt));
-    this.player.update(dt, this.input);
-    if (playing) this.tutorial?.update(dt, this.player);
+    // Phase 9: during a cutscene the player is frozen (no input, no drain) and NPC AI is paused
+    if (!cine) this.player.update(dt, this.input);
+    if (playing && !cine) this.tutorial?.update(dt, this.player);
     // Phase 5: far regions are frozen until the player comes near (state kept, no drain)
-    for (const e of this.enemies) if (this.progression.shouldSimulate(e)) e.update(dt);
+    for (const e of this.enemies) if (this.progression.shouldSimulate(e) && !this.cine.frozen(e)) e.update(dt);
     // Phase 6 perf: robots away from the player cast shadows only from their large meshes
     this.shadowLodT -= dt;
     if (this.shadowLodT <= 0) {
@@ -524,18 +544,18 @@ export class Game {
   private readonly cullMat = new THREE.Matrix4();
   private readonly cullSphere = new THREE.Sphere();
   private cullRobots() {
-    const cam = this.camera.camera;
+    const cam = this.cine.active ? this.cine.cam : this.camera.camera;
     cam.updateMatrixWorld();
     this.cullMat.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
     this.cullFrustum.setFromProjectionMatrix(this.cullMat);
-    const P = this.player.pos;
+    const P = this.cine.active ? this.cine.focus : this.player.pos;
     for (const e of this.enemies) {
       if (!e.alive) continue;
       const near = (e.pos.x - P.x) ** 2 + (e.pos.z - P.z) ** 2 < 18 * 18; // shadows reach in from just outside
       // (Phase 8: tall bosses / the balcony: the sphere grows with the robot)
       this.cullSphere.center.set(e.pos.x, Math.max(1.5, e.height * 0.5 + 2), e.pos.z);
       this.cullSphere.radius = Math.max(6, e.height + 3);
-      e.rig.root.visible = near || this.cullFrustum.intersectsSphere(this.cullSphere);
+      e.rig.root.visible = !this.cine.hides(e) && (near || this.cullFrustum.intersectsSphere(this.cullSphere));
     }
   }
 
@@ -567,5 +587,6 @@ export class Game {
     const w = this.container.clientWidth, h = this.container.clientHeight;
     this.renderer.setSize(w, h);
     this.camera.resize(w / h);
+    this.cine.resize(w / h);
   }
 }

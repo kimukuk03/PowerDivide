@@ -227,8 +227,8 @@ function aegis(ctx: ToolCtx): ToolModel {
 
 export const ROYAL_TOOLS: Record<string, ToolSpec> = {
   // wrist -0.86, muzzle -0.66 -> -1.52 (like the focus laser)
-  guard_lance: { frame: { upperLen: 0.46, foreLen: 0.4, forearm: 'light' }, build: lance },
+  guard_lance: { frame: { upperLen: 0.5, foreLen: 0.44, forearm: 'light' }, build: lance },
   // wrist -0.84, muzzle -0.44 -> -1.28
-  guard_bolt: { frame: { upperLen: 0.46, foreLen: 0.38, forearm: 'light' }, build: bolt },
-  guard_aegis: { frame: { upperLen: 0.46, foreLen: 0.44, forearm: 'full' }, build: aegis },
+  guard_bolt: { frame: { upperLen: 0.5, foreLen: 0.42, forearm: 'light' }, build: bolt },
+  guard_aegis: { frame: { upperLen: 0.5, foreLen: 0.47, forearm: 'full' }, build: aegis },
 };

@@ -194,7 +194,7 @@ try {
 
   // ---------------- perf: many plates on the ground (real rAF frames on this GPU)
   const perf = await ev(`(async () => { const { g, S, V } = window.__pd;
-    g.beginRun('campaign'); g.debug.aiPaused = false; g.debug.infiniteBattery = true; g.debug.invincible = true; S(60);
+    (g.debug.noCine = true, g.beginRun('campaign')); g.debug.aiPaused = false; g.debug.infiniteBattery = true; g.debug.invincible = true; S(60);
     const p = g.player;
     const measure = async () => {
       // real browser frames (vsync / headless pacing) for 3 s, plus CPU cost of one step and one render

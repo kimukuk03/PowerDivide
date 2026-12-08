@@ -6,6 +6,7 @@ import { SOCKET_LAYOUT } from '../../layout';
 import { V, cyl, cylX, cylZ, frameSeg, plate, sph, torus } from '../bodyKit';
 import { SpecialPalette, ease, lathe, latheAt, latheSector, lerp, ribbon, type MatFactory } from './sov_kit';
 import { ROYAL_TOOLS } from './royal_tools';
+import { patch } from './sov_shell';
 import type { MatKey } from '../bodyKit';
 
 /**
@@ -24,10 +25,10 @@ import type { MatKey } from '../bodyKit';
  */
 
 const std = (p: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(p);
-const ROYAL_MATS: Partial<Record<MatKey, MatFactory>> = {
-  armor: (l) => std({ color: new THREE.Color(0xf4f4f2).lerp(new THREE.Color(l.bodyColor), 0.15), roughness: 0.26, metalness: 0.06, side: THREE.DoubleSide }),
-  armor2: () => std({ color: 0xd6dbe2, roughness: 0.3, metalness: 0.45, side: THREE.DoubleSide }),
-  frame: () => std({ color: 0xb4bac2, roughness: 0.3, metalness: 0.62 }),
+export const ROYAL_MATS: Partial<Record<MatKey, MatFactory>> = {
+  armor: (l) => std({ color: new THREE.Color(0xeef0f2).lerp(new THREE.Color(l.bodyColor), 0.12), roughness: 0.22, metalness: 0.18, side: THREE.DoubleSide }),
+  armor2: () => std({ color: 0x4a5059, roughness: 0.3, metalness: 0.72, side: THREE.DoubleSide }),
+  frame: () => std({ color: 0x8d949e, roughness: 0.3, metalness: 0.7 }),
   trim: () => std({ color: 0xdfe3e8, roughness: 0.22, metalness: 0.75 }),
   inner: () => std({ color: 0x343840, roughness: 0.45, metalness: 0.4 }),
   rod: () => std({ color: 0xe8ecf0, roughness: 0.18, metalness: 0.85 }),
@@ -39,8 +40,8 @@ const ROYAL_MATS: Partial<Record<MatKey, MatFactory>> = {
 
 // ------------------------------------------------------------------ torso
 /** Breastplate profile [r (x), y]; depth = r * ZS. */
-const CHEST: [number, number][] = [[0.25, 0.34], [0.31, 0.44], [0.37, 0.56], [0.395, 0.67], [0.37, 0.78], [0.29, 0.88], [0.17, 0.95]];
-const ZS = 0.66;
+const CHEST: [number, number][] = [[0.19, 0.34], [0.235, 0.44], [0.3, 0.56], [0.345, 0.67], [0.34, 0.78], [0.275, 0.88], [0.16, 0.95]];
+const ZS = 0.62;
 const INNER = CHEST.map(([r, y]) => [r - 0.045, y] as [number, number]);
 const L = SOCKET_LAYOUT;
 
@@ -103,13 +104,14 @@ function buildTorso(torso: THREE.Group, pal: SpecialPalette) {
     const id = sx > 0 ? 'shoulder.L' : 'shoulder.R';
     const jx = sx * L.armL.x, jy = L.armL.y;
     plate(torso, pal, `${k}:${id}`, V(jx, jy + 0.12, 0), { id, region: 'torso', zone: 'shoulder', order: sx > 0 ? 0 : 1 }, (b) => {
-      // curved dome cap + two cascading lames
-      b.add('armor', sph(1, 18, 10, ), jx + sx * 0.02, jy + 0.1, 0, 0, 0, -sx * 0.35, true, 0.19, 0.11, 0.21);
-      b.add('armor2', sph(1, 14, 8), jx + sx * 0.12, jy - 0.01, 0, 0, 0, -sx * 0.85, true, 0.15, 0.045, 0.19);
-      b.add('armor', sph(1, 14, 8), jx + sx * 0.16, jy - 0.1, 0, 0, 0, -sx * 1.12, true, 0.11, 0.035, 0.17);
-      // gold rim along the cap edge + raised ridge (court crest motif)
-      b.add('gold', torus(1, 0.008, 5, 26), jx + sx * 0.02, jy + 0.1, 0, Math.PI / 2, -sx * 0.35, 0, false, 0.19, 0.21, 1);
-      b.add('trim', ribbon([V(jx - sx * 0.1, jy + 0.15, 0), V(jx + sx * 0.02, jy + 0.215, 0), V(jx + sx * 0.14, jy + 0.15, 0)], () => 0.02, 0.02, V(0, 0, 1), 10), 0, 0, 0);
+      // Phase 9: sleek layered shell (flows inward toward the collar) + two cascading lames, fine gold edge
+      const at = (g: THREE.BufferGeometry, mat: 'armor' | 'armor2' | 'gold', dy = 0) => b.add(mat, g, jx - sx * 0.01, jy - 0.01 + dy, 0, 0, 0, -sx * 0.28);
+      const o = V(0, 0, 0);
+      const sh = (t: number, a: number) => 1 + 0.35 * Math.max(0, -Math.cos(a)) ** 1.5 * Math.sin(t);
+      at(patch(o, 0.15, 0.15, 0.16, 0, 1.2, -Math.PI, Math.PI, { sx, th: 0.014, nu: 26, nv: 8, shape: sh }), 'armor');
+      at(patch(o, 0.154, 0.154, 0.164, 1.13, 1.19, -1.9, 1.9, { sx, th: 0.004, nu: 20, nv: 1, bevel: 0, shape: sh }), 'gold');
+      at(patch(o, 0.15, 0.15, 0.155, 1.2, 1.5, -1.6, 1.6, { sx, th: 0.012, nu: 16, nv: 4 }), 'armor2', -0.018);
+      at(patch(o, 0.146, 0.146, 0.148, 1.46, 1.76, -1.35, 1.35, { sx, th: 0.011, nu: 14, nv: 4 }), 'armor', -0.038);
       b.add('glow', ribbon([V(jx + sx * 0.1, jy - 0.035, 0.12), V(jx + sx * 0.15, jy - 0.06, 0.0), V(jx + sx * 0.1, jy - 0.035, -0.12)], () => 0.008, 0.01, V(0, 1, 0), 8), 0, 0, 0);
     });
   }
@@ -126,6 +128,25 @@ function buildTorso(torso: THREE.Group, pal: SpecialPalette) {
     for (const sx of [1, -1]) b.add('armor2', latheSector(FAULD.map(([r, y]) => [r + 0.01, y + 0.02] as [number, number]), sx > 0 ? 1.0 : -1.9, 0.9, 8, 0.8), 0, 0, 0);
     const hem = [-0.48, -0.24, 0, 0.24, 0.48].map((a) => latheAt(FAULD, a, -0.12, 0.75, 0.006));
     b.add('gold', ribbon(hem, () => 0.012, 0.006, V(0, 1, 0), 10), 0, 0, 0);
+  });
+
+  // ---------------------------------------------------------------- core cowl (Phase 9)
+  // The core part sits in front of the chest; an armoured cowl encloses it so only a narrow vertical
+  // slit of its glow shows (integrated core, no exposed orb). Chest zone: falls with the chest, which
+  // then exposes the core as damage.
+  plate(torso, pal, k + ':cowl', V(0, L.core.y, L.core.z + 0.02), { id: 'coreCowl', region: 'torso', zone: 'chest', order: 1 }, (b) => {
+    const c = V(0, L.core.y, L.core.z - 0.065);
+    const R = { x: 0.14, y: 0.175, z: 0.1 };
+    const half = Math.PI / 2;
+    for (const [a0, a1] of [[-0.6, half - 0.11], [half + 0.11, Math.PI + 0.6]]) {
+      b.add('armor2', patch(c, R.x, R.y, R.z, 0.22, Math.PI - 0.22, a0, a1, { th: 0.014, nu: 14, nv: 12 }), 0, 0, 0);
+    }
+    // graphite slit frame + fine gold line on the cowl crest
+    for (const sx of [1, -1]) {
+      const a = half - sx * 0.11;
+      b.add('trim', patch(c, R.x * 1.01, R.y * 1.01, R.z * 1.01, 0.35, Math.PI - 0.35, a - 0.07 * sx * -1, a + 0.0, { th: 0.006, nu: 2, nv: 10, bevel: 0 }), 0, 0, 0);
+    }
+    b.add('gold', patch(c, R.x * 1.015, R.y * 1.015, R.z * 1.015, 0.22, 0.3, 0.3, Math.PI - 0.3, { th: 0.004, nu: 12, nv: 1, bevel: 0 }), 0, 0, 0);
   });
 
   // battery core glow (the rig colours it); the core part mounts in front of it
@@ -168,11 +189,16 @@ function buildHead(head: THREE.Group, pal: SpecialPalette) {
   });
   // crest: tall swept fin front -> back, gold edge, emitter line
   plate(head, pal, k + ':crest', V(0, HY + 0.2, -0.04), { id: 'crest', region: 'head', zone: 'headOuter', order: 0 }, (b) => {
-    const spine = [V(0, HY + 0.12, 0.13), V(0, HY + 0.2, 0.06), V(0, HY + 0.23, -0.06), V(0, HY + 0.2, -0.18), V(0, HY + 0.09, -0.27)];
-    b.add('armor', ribbon(spine, (t) => 0.06 + 0.07 * Math.sin(Math.PI * Math.min(1, t * 1.25)), 0.024, V(1, 0, 0), 18), 0, 0, 0);
-    const edge = spine.map((p, i) => V(0, p.y + [0.035, 0.07, 0.09, 0.075, 0.03][i], p.z - 0.005));
-    b.add('gold', ribbon(edge, () => 0.012, 0.03, V(1, 0, 0), 16), 0, 0, 0);
-    b.add('glow', ribbon(spine.slice(1, 4).map((p) => V(0, p.y + 0.01, p.z)), () => 0.012, 0.03, V(1, 0, 0), 10), 0, 0, 0);
+    // Phase 9: low swept twin sensor fins (android, not a knight's crest), emitter line along each
+    for (const sx of [1, -1]) {
+      const fin = [V(sx * 0.07, HY + 0.12, 0.07), V(sx * 0.095, HY + 0.145, -0.06), V(sx * 0.11, HY + 0.13, -0.2), V(sx * 0.115, HY + 0.1, -0.29)];
+      b.add('armor2', ribbon(fin, (t) => 0.045 * (1 - 0.7 * t) + 0.01, 0.014, V(1, 0.25 * sx, 0), 14), 0, 0, 0);
+      b.add('glow', ribbon(fin.slice(0, 3).map((q) => V(q.x + sx * 0.008, q.y + 0.004, q.z)), () => 0.006, 0.006, V(1, 0.25 * sx, 0), 10), 0, 0, 0);
+    }
+    // central sensor ridge (graphite) with a fine gold line
+    const ridge = [V(0, HY + 0.15, 0.1), V(0, HY + 0.18, -0.02), V(0, HY + 0.16, -0.16)];
+    b.add('armor2', ribbon(ridge, (t) => 0.025 * (1 - 0.5 * t), 0.03, V(1, 0, 0), 12), 0, 0, 0);
+    b.add('gold', ribbon(ridge.map((q) => V(0, q.y + 0.013, q.z)), () => 0.005, 0.032, V(1, 0, 0), 10), 0, 0, 0);
   });
 }
 

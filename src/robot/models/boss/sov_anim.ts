@@ -68,8 +68,8 @@ export const SOV_LAYOUT = {
   hipHeight: 1.38,
   head: new THREE.Vector3(0, 0.9, 0),
   core: new THREE.Vector3(0, 0.5, 0.02),
-  armL: new THREE.Vector3(0.285, 0.7, -0.01),
-  armR: new THREE.Vector3(-0.285, 0.7, -0.01),
+  armL: new THREE.Vector3(0.3, 0.7, -0.01),
+  armR: new THREE.Vector3(-0.3, 0.7, -0.01),
   back: new THREE.Vector3(0, 0.45, -0.18),
 };
 const SH = { L: SOV_LAYOUT.armL, R: SOV_LAYOUT.armR };
@@ -138,7 +138,9 @@ const K = {
   stanceW: key({ L: { t: [0.3, 0.05, 0.12], pole: [0.4, 0, -1], w: 0.2, tw: HALF }, R: { t: [-0.3, 0.05, 0.12], pole: [-0.4, 0, -1], w: 0.2, tw: HALF }, hL: RELAX, hR: RELAX, lift: -0.05, sx: 0.1, hx: 0.15 }),
   stanceS: key({ L: { t: [0.42, 0.12, -0.14], pole: [0.3, 0.1, -1], w: 0.35, tw: 0.9 }, R: { t: [-0.16, 0.6, 0.62], pole: [-0.6, -1, -0.2], w: -0.9, tw: 0.15 }, hL: POISE, hR: POISE, sy: 0.18, sx: 0.04, lift: 0.01, hy: -0.12 }),
   // palm beam (right)
-  palmW: key({ L: { t: [0.36, 0.1, 0.02], pole: [0.3, 0, -1], w: 0.25, tw: 1.1 }, R: { t: [-0.08, 0.66, 0.88], pole: [-0.3, -1, 0], w: -1.32, tw: 0 }, hL: POISE, hR: OPEN, sy: 0.2, hy: -0.18 }),
+  // Phase 9: readable, elegant draw - right palm drawn back beside the shoulder, torso twisted back,
+  // left hand opening out for balance; the strike pushes the palm forward into palmS
+  palmW: key({ L: { t: [0.5, 0.3, 0.14], pole: [0.3, -1, -0.4], w: -0.15, tw: 0.5 }, R: { t: [-0.24, 0.8, 0.22], pole: [-0.7, -1, -0.4], w: -1.25, tw: 0 }, hL: SOFT, hR: OPEN, sy: -0.16, hy: 0.1, sx: -0.03, lift: 0.01 }),
   palmS: key({ L: { t: [0.38, 0.08, -0.04], pole: [0.3, 0, -1], w: 0.25, tw: 1.1 }, R: { t: [-0.08, 0.67, 0.93], pole: [-0.3, -1, 0], w: -1.4, tw: 0 }, hL: POISE, hR: OPEN_HOT, sy: 0.22, hy: -0.2, sx: -0.02 }),
   // volley (right): hand raised close, palm out, fingers loaded
   volleyW: key({ L: { t: [0.3, 0.12, 0.12], pole: [0.4, 0, -1], w: 0.15, tw: 1.1 }, R: { t: [-0.16, 0.72, 0.62], pole: [-0.7, -1, -0.1], w: -1.3, tw: 0 }, hL: POISE, hR: LOADED, sy: 0.16, hy: -0.14 }),
@@ -409,9 +411,13 @@ const _w = new THREE.Vector3();
 const _w2 = new THREE.Vector3();
 const _qi = new THREE.Quaternion();
 
-/** Sovereign BodyAnimator; `coat` / `orb` are this body's own nodes. */
-export function sovereignAnimator(coat: Coat, orb: THREE.Mesh, torso: THREE.Object3D): BodyAnimator {
+/**
+ * Sovereign BodyAnimator; `coat` / `orb` are this body's own nodes, `conduits` = the torso's glow /
+ * energy materials (integrated core): they breathe slowly at rest and build up with every charge.
+ */
+export function sovereignAnimator(coat: Coat, orb: THREE.Mesh, torso: THREE.Object3D, conduits: THREE.MeshStandardMaterial[]): BodyAnimator {
   const orbMat = orb.material as THREE.MeshBasicMaterial;
+  let charge = 0;
   return {
     arm(rig, slot, pose) {
       const f = frameOf(rig);
@@ -431,8 +437,13 @@ export function sovereignAnimator(coat: Coat, orb: THREE.Mesh, torso: THREE.Obje
       rig.upper.position.y += f.lift;
       rig.head.rotation.x += f.hx;
       rig.head.rotation.y += f.hy;
-      // the generic core part (tier-5 reactor) is replaced by her own heart gem: keep it hidden
+      // the generic core part (tier-5 reactor) is replaced by her integrated core: keep it hidden
       rig.sockets.core.mount.visible = false;
+      // integrated core: conduit lines breathe at rest, build up with the charge (hand glow / gather)
+      const want = Math.max(f.orb, f.hL.glow * 0.8, f.hR.glow * 0.8, rig.overdrive);
+      charge = THREE.MathUtils.damp(charge, want, want > charge ? 6 : 2.5, dt);
+      const pulse = 0.5 + 0.5 * Math.sin(rig.time * (1.3 + 6 * charge));
+      for (let i = 0; i < conduits.length; i++) conduits[i].emissiveIntensity = (i ? 0.9 : 0.75) + 0.2 * pulse + charge * (i ? 2.4 : 1.8);
       // hover request for the legs
       const legs = rig.sockets.legs.model;
       if (legs) legs.object.userData.sovHover = { w: f.hover, t: rig.time };

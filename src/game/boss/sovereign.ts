@@ -25,6 +25,8 @@ const rand = (a: number, b: number) => a + Math.random() * (b - a);
 const BEAM: BeamLook = { color: 0xffc870, coreColor: 0xfff6e0, width: 0.09, glowWidth: 0.32, glowOpacity: 0.55, tipSize: 0.35 };
 const BEAM_CHARGED: BeamLook = { color: 0xffb040, coreColor: 0xffffff, width: 0.22, glowWidth: 0.8, glowOpacity: 0.7, tipSize: 0.8 };
 const GOLD = 0xffc060;
+/** Phase 9: beam lanes read as her cold energy (cyan-white), the charged beam heats white -> orange. */
+const BEAM_C = 0x9fe8ff, CHARGE_C = 0xf4f0ff, CHARGE_HOT = 0xff7020;
 
 /**
  * Phase 8 final boss brain: the Sovereign. Intro (on the balcony, back turned: the ceremonial coat
@@ -228,6 +230,8 @@ export class SovereignBrain implements BossBrain {
     else e.bossMove(-tz * this.strafe, tx * this.strafe, 0.4);
   }
 
+  private lastRanged: MoveName = 'none';
+
   private choose(dist: number, p2: boolean) {
     const t = this.target!;
     const sees = this.e.bossSees(t);
@@ -243,8 +247,11 @@ export class SovereignBrain implements BossBrain {
     // the charged beam is her signature: random, but never more than 5 ranged moves without it
     this.sinceCharge++;
     if (this.last !== 'charge' && dist > 7 && (r < (p2 ? 0.28 : 0.18) || this.sinceCharge > 5)) { this.sinceCharge = 0; this.start('charge'); return; }
-    let m = opts[(Math.random() * opts.length) | 0];
+    // Phase 9: ranged picks rotate (the same beam twice in a row is rare), so palm / volley / sweep all come up
+    const fresh = opts.filter((o) => o !== this.lastRanged);
+    let m = fresh[(Math.random() * fresh.length) | 0];
     if (m === this.last && Math.random() < 0.6) m = opts[(Math.random() * opts.length) | 0];
+    this.lastRanged = m;
     this.start(m);
   }
 
@@ -257,6 +264,9 @@ export class SovereignBrain implements BossBrain {
     this.lockedYaw = this.e.facingYaw;
     if (m !== 'stagger' && m !== 'hover') this.last = m;
     if (m === 'sweepBeam') this.dir = Math.random() < 0.5 ? 1 : -1;
+    // Phase 9: a precise energy hum on every windup; the charged beam has its own long rising tone
+    if (m === 'charge') this.e.bossSfx('odStart', 0.2, 0.7);
+    else if (m === 'palm' || m === 'sweepBeam' || m === 'volley') this.e.bossSfx('absorb', 0.2, 0.45);
     if (m === 'volley') { this.shots = SOVEREIGN.volley.count; this.shotT = 0; }
     if (m === 'hover') {
       // glide to the side and back a little (never far)
@@ -293,7 +303,7 @@ export class SovereignBrain implements BossBrain {
           rig.telegraph.armR = k;
           this.chargeGlow('armR', k);
           const from = rig.muzzleWorld('armR', _a);
-          this.tele.path(from.x, from.z, e.facingYaw, P.range, P.width * 2, k, GOLD);
+          this.tele.path(from.x, from.z, e.facingYaw, P.range, P.width * 2, k, BEAM_C);
           if (this.mt >= P.wind) { this.lockedYaw = e.facingYaw; this.next('strike'); e.bossSfx('laser', 0.1, 1); }
         } else if (this.mphase === 'strike') {
           rig.clip = { name: 'palm', phase: 'strike', k: clamp(this.mt / P.strike, 0, 1) };
@@ -359,7 +369,7 @@ export class SovereignBrain implements BossBrain {
           rig.telegraph.armR = k;
           rig.overdrive = k;
           const from = this.handsMid(_a);
-          this.tele.path(from.x, from.z, e.facingYaw, P.range, P.width * 2 + 0.6, k, 0xff7020);
+          this.tele.path(from.x, from.z, e.facingYaw, P.range, P.width * 2 + 0.6, k, k < 0.7 ? CHARGE_C : CHARGE_HOT);
           if (Math.random() < 0.6) this.game.effects.energyMote(_b.copy(from).add(_c.set(rand(-1.5, 1.5), rand(-1, 1.5), rand(-1.5, 1.5))), from, GOLD, 0.35);
           if (this.mt % 0.4 < dt) e.bossSfx('absorb', 0.1, 0.4 + 0.6 * k);
           if (this.mt >= P.wind) { this.lockedYaw = e.facingYaw; this.next('strike'); e.bossShake(0.35); e.bossSfx('plasmaBoom', 0.1, 1); }

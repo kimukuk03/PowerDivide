@@ -19,6 +19,7 @@ const PAGE = String.raw`(async () => {
   const V = (x, z) => new THREE_V(x, 0, z);
   const boxAt = (x, z) => g.terrain.boxes.some((b) => x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ && b.kind === 'solid');
   const hit = []; // hits the player took: [kind, dmg]
+  g.debug.noCine = true; // Phase 9: the boss logic is tested without the cutscenes (smoke:p9 covers them)
   g.beginRun('campaign'); S(5);
   const p = g.player;
   const orig = p.takeDamage.bind(p);

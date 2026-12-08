@@ -22,7 +22,7 @@ const R = await c.evaluate(`(async () => {
   const key = (code, down) => { if (down) { g.input.keys.add(code); g.input.pressed.add(code); } else g.input.keys.delete(code); };
   const near = (x, z, r) => g.enemies.filter(e => e.alive && Math.hypot(e.pos.x - x, e.pos.z - z) < r);
   // ---------------- campaign start state
-  g.beginRun('campaign');
+  (g.debug.noCine = true, g.beginRun('campaign'));
   const p = g.player;
   out.start = { lo: { ...p.loadout }, bat: p.battery, bmax: p.batteryMax, plates: p.rig.armor.plateCount(), armor: +p.rig.armor.armor().toFixed(1), full: +p.rig.armor.fullArmor().toFixed(1), mass: +p.mass().toFixed(1), tut: g.tutorial && g.tutorial.step };
   const tut = near(p.pos.x, p.pos.z, 14);

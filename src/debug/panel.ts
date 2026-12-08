@@ -277,6 +277,20 @@ export function installDebugPanel(game: Game): void {
     button('dbg-boss-purge-kill', t('debug.boss.killPurge'), () => { B.debugKill('purge'); refresh(); }),
     button('dbg-boss-sov-kill', t('debug.boss.killSov'), () => { B.debugKill('sovereign'); refresh(); }));
 
+  // ---------------------------------------------------------------- Phase 9 cutscenes (campaign only)
+  const cineSec = section(panel, t('debug.sec.cine'), 'dbg-cine');
+  const C = game.cine;
+  row(cineSec,
+    button('dbg-cine-opening', t('debug.cine.opening'), () => {
+      const s = game.level.playerStart;
+      game.debugTeleport(s.x, s.z);
+      C.play('opening');
+    }),
+    button('dbg-cine-midboss', t('debug.cine.midboss'), () => { C.unsee('midboss'); C.play('midboss'); }));
+  row(cineSec,
+    button('dbg-cine-sov', t('debug.cine.sovereign'), () => { C.unsee('sovereign'); B.debugGoto('sovereign'); game.debugTeleport(0, -125); refresh(); }),
+    button('dbg-cine-ending', t('debug.cine.ending'), () => { B.debugGoto('sovereign'); B.debugKill('sovereign'); refresh(); }));
+
   // ---------------------------------------------------------------- ecosystem
   const ecoSec = section(panel, t('debug.sec.eco'), 'dbg-eco');
   const ecoSum = h('p', { id: 'dbg-eco-summary' });

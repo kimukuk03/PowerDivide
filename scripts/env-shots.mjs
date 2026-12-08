@@ -91,7 +91,7 @@ try {
   const R = await ev(String.raw`(() => {
     const { g, S } = window.__pd;
     const t0 = performance.now();
-    g.beginRun('campaign');
+    (g.debug.noCine = true, g.beginRun('campaign'));
     const buildMs = Math.round(performance.now() - t0);
     g.debug.aiPaused = true; g.debug.invincible = true;
     S(2);
@@ -233,7 +233,7 @@ try {
   // ---------------------------------------------------------------- perf (real rAF, AI running)
   const perf = [];
   if (PERF) {
-    await ev(`(() => { const { g, S } = window.__pd; g.atmosphere.override = null; g.beginRun('campaign'); g.debug.aiPaused = false; g.debug.infiniteBattery = true; g.debug.invincible = true; S(30); return 1; })()`);
+    await ev(`(() => { const { g, S } = window.__pd; g.atmosphere.override = null; (g.debug.noCine = true, g.beginRun('campaign')); g.debug.aiPaused = false; g.debug.infiniteBattery = true; g.debug.invincible = true; S(30); return 1; })()`);
     for (const [n, x, z] of PERF_SPOTS) {
       const m = await ev(`(async () => { const { g, S } = window.__pd;
         g.debugTeleport(${x}, ${z}); S(180); g.player.pos.set(${x}, 0, ${z}); g.player.loco.vel.set(0, 0, 0);

@@ -154,7 +154,7 @@ const PAGE = String.raw`(async () => {
   ok['13 resident salvages loose plates for its empty slots'] = sp1 > sp0 && g.plates.count < gp0;
   ok['14 NPC salvage conserves plates (no duplication)'] = tot0 === tot1;
   // =================================================================== 16 the real slum lives on its own (no player involvement)
-  g.beginRun('campaign'); g.debug.aiPaused = false; g.debug.infiniteBattery = false;
+  (g.debug.noCine = true, g.beginRun('campaign')); g.debug.aiPaused = false; g.debug.infiniteBattery = false;
   g.debugTeleport(0, 241); S(10);
   g.player.pos.set(48, 0, 248); // corner of the start pocket, away from everyone
   const civ = g.enemies.filter((e) => e.rules.civilian && e.pos.z > 86);
