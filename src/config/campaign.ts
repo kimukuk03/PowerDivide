@@ -453,10 +453,8 @@ const indEnemies: EnemySpawnDef[] = [
   { type: 'rover', role: 'guard', activity: 'patrol', faction: 'indGuard', battery01: 0.65, x: 38, z: 76, route: [{ x: 38, z: 76 }, { x: 38, z: 12 }] },
   { type: 'rover', role: 'guard', activity: 'post', faction: 'indGuard', battery01: 0.65, ...at({ x: 40, z: 50, yaw: 0 }) },
   { type: 'hopper', role: 'guard', activity: 'patrol', faction: 'indGuard', battery01: 0.6, x: -39.5, z: 62, route: [{ x: -39.5, z: 62 }, { x: -39.5, z: 51 }, { x: -47.5, z: 51 }, { x: -47.5, z: 41 }, { x: -39.5, z: 41 }, { x: -39.5, z: 31 }] },
-  { type: 'gunner', role: 'guard', activity: 'post', faction: 'indGuard', battery01: 0.7, armor: 0.6, ...at({ x: -12, z: 9, yaw: 0.2 }) },
-  { type: 'sentinel', role: 'guard', activity: 'post', faction: 'indGuard', battery01: 0.7, loadout: { armR: 'gun_arm' }, ...at({ x: 12, z: 9, yaw: -0.2 }) },
-  // the arena keeper (stand-in until the mid-boss exists)
-  { type: 'juggernaut', role: 'guard', activity: 'post', faction: 'indGuard', battery01: 0.7, ...at({ x: 0, z: 14, yaw: 0 }) },
+  // Phase 8: the mid-gate arena belongs to the Purge Captain and its two escorts, spawned by the
+  // boss director (game/boss/director.ts, config/bosses.ts) so a boss checkpoint can reset them.
   // raiders who sneak into the dangerous heap field
   { type: 'raider', role: 'raider', x: -2, z: 52.5, faction: 'packIR', archetype: 'packHunter', pack: 'IR', battery01: 0.5 },
   { type: 'raider', role: 'raider', x: 3, z: 53.5, faction: 'packIR', archetype: 'packHunter', pack: 'IR', battery01: 0.5 },
@@ -620,9 +618,11 @@ const plantObstacles: BoxDef[] = [];
 const plantEnemies: EnemySpawnDef[] = [
   { type: 'sentinel', role: 'guard', activity: 'post', faction: 'plantGuard', battery01: 1, ...at({ x: -5, z: -100, yaw: 0 }) },
   { type: 'sentinel', role: 'guard', activity: 'post', faction: 'plantGuard', battery01: 1, ...at({ x: 5, z: -100, yaw: 0 }) },
-  { type: 'guardian', role: 'guard', activity: 'post', faction: 'plantGuard', battery01: 1, ...at({ x: 0, z: -131, yaw: 0 }) },
-  { type: 'warden', role: 'guard', activity: 'post', faction: 'plantGuard', battery01: 1, ...at({ x: -7, z: -136, yaw: 0 }) },
-  { type: 'lancer', role: 'guard', activity: 'post', faction: 'plantGuard', battery01: 1, ...at({ x: 7, z: -136, yaw: 0 }) },
+  // Phase 8: royal guards on the hall pedestals; the sanctum gate (z -117) opens when all of them are
+  // down. The final boss is spawned by the boss director (config/bosses.ts).
+  { type: 'royal_guard', role: 'soldier', activity: 'post', faction: 'plantGuard', battery01: 1, ...at({ x: -7, z: -109.5, yaw: 0 }) },
+  { type: 'royal_guard', role: 'soldier', activity: 'post', faction: 'plantGuard', battery01: 1, loadout: { armL: 'guard_aegis' }, ...at({ x: 7, z: -109.5, yaw: 0 }) },
+  { type: 'royal_guard', role: 'soldier', activity: 'post', faction: 'plantGuard', battery01: 1, ...at({ x: 0, z: -113, yaw: 0 }) },
 ];
 
 const PILLAR_RING = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => {

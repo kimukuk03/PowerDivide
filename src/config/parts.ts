@@ -26,7 +26,11 @@ export type PartModelId =
   | 'overclock_coil' | 'scrap_plate'
   | 'back_autogun' | 'back_shield' | 'back_maint' | 'back_harpoon'
   | 'core_junk' | 'core_common' | 'core_industrial' | 'core_military' | 'core_warlord'
-  | 'legs_biped' | 'legs_tracked' | 'legs_thruster' | 'legs_wheeled';
+  | 'legs_biped' | 'legs_tracked' | 'legs_thruster' | 'legs_wheeled'
+  // Phase 8 boss / royal guard parts (models: src/robot/models/boss/*)
+  | 'purge_hammer' | 'purge_gun' | 'back_purge' | 'legs_purge'
+  | 'sovereign_arm' | 'legs_sovereign'
+  | 'guard_lance' | 'guard_bolt' | 'guard_aegis';
 
 /**
  * Phase 6.1 heavy-weapon heat (per arm, per back gun). Each shot adds `perShot` (0..1 scale);
@@ -63,8 +67,12 @@ export interface WeaponStats {
   hitstop?: number;
   /** Camera shake on hit. */
   shake?: number;
-  /** Laser: damage multiplier ramps 1 -> maxMul over rampTime of continuous hits on one target. */
-  laser?: { rampTime: number; maxMul: number; resetDelay: number };
+  /**
+   * Laser: damage multiplier ramps 1 -> maxMul over rampTime of continuous hits on one target.
+   * Phase 8: `charge` = seconds the emitter gathers (glow, no beam) before the beam opens;
+   * `burst` = extra one-off damage the opening pulse deals (rewards the charge).
+   */
+  laser?: { rampTime: number; maxMul: number; resetDelay: number; charge?: number; burst?: number };
   /** Blaster: explosion radius (m). Explosion damage = `damage`. */
   blast?: { radius: number };
   /** Shield: frontal arc, damage reduction (0..1) and movement multiplier while raised. */
@@ -314,6 +322,84 @@ export const PARTS: Record<string, PartDef> = {
     },
     visual: { model: 'blaster_arm', color: 0x4e5642, accent: 0xe0502a },
   }),
+  // ---- Phase 8: boss weapons (resized for a normal frame when grafted) and royal-guard emitters
+  purge_hammer: arm({
+    id: 'purge_hammer',
+    name: 'Purge Hammer',
+    description: 'The Purge Captain\'s giant hammer, cut down to fit a normal shoulder. Slow, crushing slam with a wide ground shock. Very heavy.',
+    upkeep: 0.8, installTime: 4.0, removeTime: 1.4, weight: 6.5,
+    weapon: {
+      kind: 'melee', style: 'slam',
+      damage: 46, cooldown: 1.45, windup: 0.45, range: 3.6, arcDeg: 150,
+      energy: 0.9, knockback: 14, hitstop: 0.1, shake: 0.32,
+      pierce: 0.45, shock: { radius: 4.6, mul: 0.4 }, lunge: 4,
+    },
+    visual: { model: 'purge_hammer', color: 0x5a4a3e, accent: 0xff7a30 },
+  }),
+  purge_gun: arm({
+    id: 'purge_gun',
+    name: 'Purge Heavy Gun',
+    description: 'The Purge Captain\'s heavy suppression gun. Fast heavy rounds that steadily strip armour, strong recoil; overheats under long bursts.',
+    upkeep: 0.6, installTime: 3.5, removeTime: 1.2, weight: 5,
+    weapon: {
+      kind: 'projectile', style: 'shoot',
+      damage: 5.5, cooldown: 0.1, windup: 0, range: 22, arcDeg: 0,
+      energy: 0.035, knockback: 1.2, projectileSpeed: 44, shake: 0.02, spreadDeg: 3.5,
+      heat: { perShot: 0.034, cool: 0.5, coolDelay: 0.3, lockout: 2.2 },
+    },
+    visual: { model: 'purge_gun', color: 0x4a4038, accent: 0xff7a30 },
+  }),
+  sovereign_arm: arm({
+    id: 'sovereign_arm',
+    name: 'Sovereign Arm',
+    description: 'A refined emitter arm of the sanctum\'s sovereign. Not a part anyone can wear.',
+    upkeep: 0, installTime: 0, removeTime: 0, droppable: false, weight: 2,
+    weapon: {
+      kind: 'laser', style: 'beam',
+      damage: 14, cooldown: 0, windup: 0, range: 18, arcDeg: 0,
+      energy: 0, energyPerSec: 0, knockback: 0,
+      laser: { rampTime: 1, maxMul: 1, resetDelay: 0.3 },
+    },
+    visual: { model: 'sovereign_arm', color: 0xeef0f4, accent: 0xffe0a0 },
+  }),
+  guard_lance: arm({
+    id: 'guard_lance',
+    name: 'Court Lance Emitter',
+    description: 'Royal-guard beam emitter. Hold: a short charge, then a hard opening pulse and a focused beam.',
+    upkeep: 0.6, installTime: 3.0, removeTime: 1.0, weight: 2.5,
+    weapon: {
+      kind: 'laser', style: 'beam',
+      damage: 14, cooldown: 0, windup: 0, range: 17, arcDeg: 0,
+      energy: 0, energyPerSec: 0.6, knockback: 0,
+      laser: { rampTime: 1.4, maxMul: 2.4, resetDelay: 0.35, charge: 0.35, burst: 14 },
+    },
+    visual: { model: 'guard_lance', color: 0xe6e9ee, accent: 0x7ad8ff },
+  }),
+  guard_bolt: arm({
+    id: 'guard_bolt',
+    name: 'Court Bolt Caster',
+    description: 'Royal-guard energy caster. Precise, fast energy bolts; steady and cool-running.',
+    upkeep: 0.45, installTime: 3.0, removeTime: 1.0, weight: 2,
+    weapon: {
+      kind: 'projectile', style: 'shoot',
+      damage: 11, cooldown: 0.42, windup: 0, range: 22, arcDeg: 0,
+      energy: 0.12, knockback: 2, projectileSpeed: 30, shake: 0.03, spreadDeg: 0.4,
+    },
+    visual: { model: 'guard_bolt', color: 0xe6e9ee, accent: 0x9ac8ff },
+  }),
+  guard_aegis: arm({
+    id: 'guard_aegis',
+    name: 'Court Aegis',
+    description: 'Royal-guard energy shield. Light and wide; blocks hits from where the field actually is.',
+    upkeep: 0.3, installTime: 2.5, removeTime: 0.9, weight: 2.5,
+    weapon: {
+      kind: 'shield', style: 'guard',
+      damage: 0, cooldown: 0, windup: 0, range: 0, arcDeg: 0,
+      energy: 0, energyPerSec: 0.4, knockback: 0,
+      shield: { arcDeg: 120, reduction: 0.72, moveMul: 0.9 },
+    },
+    visual: { model: 'guard_aegis', color: 0xe6e9ee, accent: 0x80f0ff },
+  }),
   shield_arm: arm({
     id: 'shield_arm',
     name: 'Bulwark Riot Shield Arm',
@@ -407,6 +493,22 @@ export const PARTS: Record<string, PartDef> = {
     visual: { model: 'back_harpoon', color: 0x4a4e52, accent: 0xff5a30 },
   },
 
+  back_purge: {
+    id: 'back_purge',
+    name: 'Purge Shoulder Gun',
+    description: 'The Purge Captain\'s shoulder auto-weapon. Heavier turret rounds than a common autogun; slower to swivel, overheats.',
+    slotType: 'extra', upkeep: 0.45, installTime: 3.5, removeTime: 1.0,
+    droppable: true, removable: true, weight: 4,
+    back: {
+      kind: 'autogun',
+      autogun: {
+        damage: 4, interval: 0.16, range: 16, speed: 42, spreadDeg: 4, turnRate: 4.5, energy: 0.03,
+        heat: { perShot: 0.045, cool: 0.4, coolDelay: 0.4, lockout: 2.6 },
+      },
+    },
+    visual: { model: 'back_purge', color: 0x4a4038, accent: 0xff7a30 },
+  },
+
   // ------------------------------------------------------------------ cores (Phase 6.1)
   // Battery capacity is the headline stat. The mid-boss core is effectively the final core.
   core_junk: core('core_junk', 'Scrapyard Core', 'Patched-up scrapyard core. Tiny capacity: overdrive only in short bursts.', 0, 40, 0.8, 0x6a5a48, 0x3aa8c0),
@@ -414,6 +516,8 @@ export const PARTS: Record<string, PartDef> = {
   core_industrial: core('core_industrial', 'Industrial Core', 'Heavy-duty industrial cell with big cooling fins.', 2, 110, 1.2, 0x8a7a40, 0x60e0ff),
   core_military: core('core_military', 'Military Core', 'Upper-district military core. Large capacity, strong cooling.', 3, 160, 1.5, 0xc8ccd2, 0x5ff4ff),
   core_warlord: core('core_warlord', 'Warlord Core', 'Purge commander core (mid-boss). Practically the final core.', 4, 240, 2.0, 0x6a5040, 0xff7a30),
+  /** Phase 8: the sovereign's core (stays in her wreck; never removable). */
+  core_sovereign: { ...core('core_sovereign', 'Sovereign Core', 'The sanctum sovereign\'s heart. Not a part anyone can wear.', 5, 300, 2.5, 0xeef0f4, 0xffe8b0), droppable: false, visual: { model: 'core_military', color: 0xeef0f4, accent: 0xffe8b0 } },
 
   // ------------------------------------------------------------------ legs
   // Phase 6.1: Shift = OVERDRIVE for every chassis (old dash / ram / boost / nitro removed).
@@ -430,6 +534,35 @@ export const PARTS: Record<string, PartDef> = {
       overdrive: { speedMul: 1.28, accelMul: 1.3, turnMul: 1, meleeRateMul: 1.45 },
     },
     visual: { model: 'legs_biped', color: 0x000000, accent: 0x2a2c31 },
+  },
+  // Phase 8 boss legs: biped kind, never dropped (no new chassis for the player).
+  legs_purge: {
+    id: 'legs_purge',
+    name: 'Purge Captain Legs',
+    description: 'Hydraulic heavy legs of the Purge Captain.',
+    slotType: 'legs', upkeep: 0, installTime: 0, removeTime: 0,
+    droppable: false, removable: false, weight: 10,
+    legs: {
+      kind: 'biped', maxSpeed: 5.4, accel: 20, decel: 30, turnPenalty: 0, turnRate: 100,
+      moveDrain: 0, roughMul: 1, passes: [], crushes: true,
+      knockbackMul: 0.12, loadRef: 200, loadSens: 0,
+      overdrive: { speedMul: 1.6, accelMul: 2, turnMul: 1 },
+    },
+    visual: { model: 'legs_purge', color: 0x4a4038, accent: 0xff7a30 },
+  },
+  legs_sovereign: {
+    id: 'legs_sovereign',
+    name: 'Sovereign Legs',
+    description: 'Long, precise legs with hover emitters.',
+    slotType: 'legs', upkeep: 0, installTime: 0, removeTime: 0,
+    droppable: false, removable: false, weight: 4,
+    legs: {
+      kind: 'biped', maxSpeed: 7, accel: 40, decel: 40, turnPenalty: 0, turnRate: 100,
+      moveDrain: 0, roughMul: 1, passes: ['low', 'debris'], crushes: false,
+      knockbackMul: 0.25, loadRef: 200, loadSens: 0,
+      overdrive: { speedMul: 1.5, accelMul: 1.5, turnMul: 1 },
+    },
+    visual: { model: 'legs_sovereign', color: 0xeef0f4, accent: 0xffe0a0 },
   },
   legs_tracked: {
     id: 'legs_tracked',

@@ -346,7 +346,7 @@ export class Enemy implements Combatant, BackOwner {
   }
 
   get radius() { return this.def.radius; }
-  get height() { return 2.3 * this.def.scale; }
+  get height() { return this.def.height ?? 2.3 * this.def.scale; }
   get airborne() { return this.loco.airborne; }
   hp01() { return clamp(this.hp / this.def.hp, 0, 1); }
   // ---- Phase 6.1 Combatant / BackOwner

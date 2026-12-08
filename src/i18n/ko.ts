@@ -410,6 +410,16 @@ export const KO_PARTS: Record<string, { name: string; desc: string }> = {
   legs_tracked: { name: '무한궤도 하체', desc: '움직이는 요새. 경량 로봇을 밀어내고 낮은 벽을 넘고 고철을 분쇄하며 넉백에 강합니다.' },
   legs_thruster: { name: '추진기 하체', desc: '떠다니는 하체. 낮은 벽과 고철 위를 미끄러지고 지면 충격파를 피합니다. 전력 소모가 큽니다.' },
   legs_wheeled: { name: '바퀴 하체', desc: '높은 가속·최고 속도로 선회 전투에 강합니다. 급후진·고철 지형·무게에 약하고 큰 공격에 밀려납니다.' },
+  purge_hammer: { name: '숙청 해머', desc: '숙청대장의 거대 해머를 일반 어깨에 맞게 줄인 것. 느리지만 장갑을 뚫는 내려찍기와 넓은 지면 충격. 매우 무겁습니다.' },
+  purge_gun: { name: '숙청 중화기', desc: '숙청대장의 제압용 중화기. 빠른 중탄으로 장갑을 꾸준히 깎고 반동이 큽니다. 길게 쏘면 과열됩니다.' },
+  back_purge: { name: '숙청 어깨포', desc: '숙청대장의 어깨 자동 화기. 일반 포탑보다 탄이 무겁고 회전이 느리며 과열됩니다.' },
+  legs_purge: { name: '숙청대장 다리', desc: '숙청대장의 유압 중다리.' },
+  sovereign_arm: { name: '군주의 팔', desc: '정제 성소 군주의 정교한 방사기 팔. 누구도 착용할 수 없습니다.' },
+  legs_sovereign: { name: '군주의 다리', desc: '부양 방사기가 달린 길고 정밀한 다리.' },
+  core_sovereign: { name: '군주의 코어', desc: '정제 성소 군주의 심장. 누구도 착용할 수 없습니다.' },
+  guard_lance: { name: '근위 창 방사기', desc: '근위대의 빔 방사기. 누르고 있으면 짧게 충전한 뒤 강한 첫 펄스와 집속 빔을 냅니다.' },
+  guard_bolt: { name: '근위 볼트 투사기', desc: '근위대의 에너지 투사기. 정밀하고 빠른 에너지 볼트. 안정적이고 과열이 적습니다.' },
+  guard_aegis: { name: '근위 방벽', desc: '근위대의 에너지 방패. 가볍고 넓으며 방벽이 실제로 있는 방향의 공격만 막습니다.' },
 };
 
 /** Enemy type names by enemy id (config/enemies.ts). 'player' = the player's own wreck. */
@@ -419,6 +429,9 @@ export const KO_ENEMIES: Record<string, string> = {
   sentinel: '감시기',
   warden: '상층 경비병',
   guardian: '발전소 수호자',
+  purge_captain: '숙청대장',
+  royal_guard: '근위대',
+  sovereign: '군주',
   raider: '약탈꾼',
   scavenger: '넝마주이',
   gunner: '사수',
