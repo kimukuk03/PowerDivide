@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { armAngle } from '../../robot/rig';
 import { kickTool } from '../../robot/models/tools';
-import type { WeaponBehavior, WeaponCtx } from './types';
+import { heatLocked, heatShot, type WeaponBehavior, type WeaponCtx } from './types';
 
 /** Fires a fast bullet from the muzzle toward the aim point (Rivet Gun Arm). */
 export const projectile: WeaponBehavior = {
@@ -9,10 +9,11 @@ export const projectile: WeaponBehavior = {
     const { arm, w, dt } = ctx;
     arm.cooldown -= dt;
     arm.sinceStrike += dt;
-    if (ctx.trigger && arm.cooldown <= 0) {
+    if (ctx.trigger && arm.cooldown <= 0 && !heatLocked(arm)) {
       arm.cooldown = w.cooldown;
       ctx.owner.spend(w.energy);
       fire(ctx);
+      if (heatShot(arm, w, ctx.owner.heatMul ?? 1)) ctx.owner.onOverheat?.(ctx.slot);
     }
     return armAngle(w.style, null, arm.sinceStrike);
   },
@@ -30,16 +31,27 @@ export function muzzleAndDir(ctx: WeaponCtx): { from: THREE.Vector3; dir: THREE.
   return { from, dir };
 }
 
+/** Rotates a flat direction by a random angle within the full cone `deg`. */
+export function spread(dir: THREE.Vector3, deg: number | undefined) {
+  if (!deg) return dir;
+  const a = THREE.MathUtils.degToRad(deg) * (Math.random() - 0.5);
+  const c = Math.cos(a), s = Math.sin(a);
+  return dir.set(dir.x * c + dir.z * s, 0, -dir.x * s + dir.z * c);
+}
+
 function fire(ctx: WeaponCtx) {
   const { game: g, w, arm } = ctx;
   arm.sinceStrike = 0;
   const { from, dir } = muzzleAndDir(ctx);
-  g.projectiles.spawn('player', from, dir, w.projectileSpeed ?? 30, w.damage, w.range, w.knockback, { look: 'rivet' });
-  g.effects.muzzleFlash(from, dir, 1);
-  g.effects.sparks(from, 2, 0xffd890, 3);
-  g.effects.smoke(from, 1, 0.1, 0x77716a, 0.6, 0.35);
-  g.effects.casing(from.clone().addScaledVector(dir, -0.35), dir, ctx.slot === 'armL' ? 1 : -1);
+  // heat makes rapid fire less accurate (machine gun bloom)
+  spread(dir, (w.spreadDeg ?? 0) * (1 + arm.heat * 0.8));
+  const mg = w.cooldown < 0.12;
+  g.projectiles.spawn('player', from, dir, w.projectileSpeed ?? 30, w.damage, w.range, w.knockback, { look: 'rivet', pierce: w.pierce, tracer: mg });
+  g.effects.muzzleFlash(from, dir, mg ? 0.75 : 1);
+  if (!mg || Math.random() < 0.4) g.effects.sparks(from, 2, 0xffd890, 3);
+  if (!mg || Math.random() < 0.3) g.effects.smoke(from, 1, 0.1, 0x77716a, 0.6, 0.35);
+  if (!mg || Math.random() < 0.5) g.effects.casing(from.clone().addScaledVector(dir, -0.35), dir, ctx.slot === 'armL' ? 1 : -1);
   kickTool(ctx.owner.rig.model(ctx.slot));
-  g.audio.play('rivetShot');
+  g.audio.play(mg ? 'mgShot' : 'rivetShot', mg ? 0.02 : 0.03);
   if (w.shake) g.camera.addShake(w.shake);
 }

@@ -139,19 +139,20 @@ export function installDebugPanel(game: Game): void {
   const max = BALANCE.durability.max;
   const resSec = section(panel, t('debug.sec.res'), 'dbg-res');
   const durIn = h('input', { id: 'dbg-dur-input', type: 'number', min: '1', max: String(max), step: '1', 'aria-label': t('debug.res.setDur') });
-  const batIn = h('input', { id: 'dbg-bat-input', type: 'number', min: '1', max: String(BALANCE.battery.max), step: '1', 'aria-label': t('debug.res.setBat') });
+  const batIn = h('input', { id: 'dbg-bat-input', type: 'number', min: '1', max: '240', step: '1', 'aria-label': t('debug.res.setBat') });
   const setDur = (v: number) => { const p = game.player; if (p.alive) p.durability = THREE.MathUtils.clamp(v, 1, max); refresh(); };
-  const setBat = (v: number) => { const p = game.player; if (p.alive) p.battery = THREE.MathUtils.clamp(v, 1, BALANCE.battery.max); refresh(); };
+  const setBat = (v: number) => { const p = game.player; if (p.alive) p.battery = THREE.MathUtils.clamp(v, 1, p.batteryMax); refresh(); };
   row(resSec, h('label', { for: 'dbg-dur-input' }, t('debug.res.setDur')), durIn,
     button('dbg-dur-apply', t('debug.res.apply'), () => setDur(Number(durIn.value)), `${t('debug.res.setDur')} ${t('debug.res.apply')}`));
   row(resSec, h('label', { for: 'dbg-bat-input' }, t('debug.res.setBat')), batIn,
     button('dbg-bat-apply', t('debug.res.apply'), () => setBat(Number(batIn.value)), `${t('debug.res.setBat')} ${t('debug.res.apply')}`));
   row(resSec,
-    button('dbg-bat-100', '100%', () => setBat(BALANCE.battery.max), `${t('debug.st.battery')} 100%`),
-    button('dbg-bat-50', '50%', () => setBat(BALANCE.battery.max * 0.5), `${t('debug.st.battery')} 50%`),
-    button('dbg-bat-10', '10%', () => setBat(BALANCE.battery.max * 0.1), `${t('debug.st.battery')} 10%`),
+    button('dbg-bat-100', '100%', () => setBat(game.player.batteryMax), `${t('debug.st.battery')} 100%`),
+    button('dbg-bat-50', '50%', () => setBat(game.player.batteryMax * 0.5), `${t('debug.st.battery')} 50%`),
+    button('dbg-bat-10', '10%', () => setBat(game.player.batteryMax * 0.1), `${t('debug.st.battery')} 10%`),
     button('dbg-repair', t('debug.res.repair'), () => setDur(max)),
-    button('dbg-steel', t('debug.res.steel'), () => { game.player.steel += 20; refresh(); }),
+    button('dbg-armor-full', t('debug.res.armorFull'), () => { game.player.rig.armor.setCoverage(1); refresh(); }),
+    button('dbg-armor-none', t('debug.res.armorNone'), () => { game.player.rig.armor.setCoverage(0); refresh(); }),
   );
   resSec.appendChild(h('h4', {}, t('debug.res.stageCompare')));
   row(resSec, ...STAGE_PCTS.map((pct) => button(`dbg-dur-${pct}`, `${pct}%`, () => setDur((max * pct) / 100), `${t('debug.st.durability')} ${pct}%`)));
@@ -283,8 +284,8 @@ export function installDebugPanel(game: Game): void {
     if (now - fpsT > 400) { fps = (frames * 1000) / (now - fpsT); frames = 0; fpsT = now; }
     fields.fps.textContent = fmt(fps, 0);
     fields.dur.textContent = `${fmt(p.durability)} / ${max}${p.alive ? '' : ` (${t('debug.st.dead')})`}`;
-    fields.bat.textContent = `${fmt(p.battery)} / ${BALANCE.battery.max}`;
-    fields.steel.textContent = fmt(p.steel, 0);
+    fields.bat.textContent = `${fmt(p.battery)} / ${p.batteryMax}`;
+    fields.steel.textContent = `${fmt(p.rig.armor.armor(), 0)} (${p.rig.armor.plateCount().present}/${p.rig.armor.plateCount().total})`;
     fields.upkeep.textContent = t('debug.st.perSec', { upkeep: fmt(p.upkeep, 3), drain: fmt(p.drainRate, 3) });
     for (const s of SLOTS) {
       const id = p.loadout[s];

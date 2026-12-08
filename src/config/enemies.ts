@@ -34,6 +34,8 @@ export interface EnemyDef {
   aggroRange: number;
   /** Ranged enemies try to stay inside this band. */
   preferredRange?: [number, number];
+  /** Phase 6.1: 0..1 fraction of the target's motion it leads its shots by (0 / absent = aims at the body). */
+  leadAim?: number;
   /** Enemy gives up and returns home past this distance from its spawn. */
   leashRadius?: number;
   /** Shield-bearing enemies take reduced damage from the front (except while attacking). */
@@ -69,7 +71,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
     aggroRange: 8,
     bodyColor: 0x8a5a3a,
     eyeColor: 0xff5030,
-    parts: { armL: 'basic_arm', armR: 'basic_arm' },
+    parts: { armL: 'basic_arm', armR: 'basic_arm', core: 'core_common' },
     battery: { max: 40, start: [0.65, 0.85] },
     attacks: [
       { kind: 'melee', slot: 'armR', damage: 6, range: 1.7, arcDeg: 90, windup: 0.55, cooldown: 1.3, knockback: 3, lunge: 4 },
@@ -87,7 +89,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
     aggroRange: 7,
     bodyColor: 0x9a7a3a,
     eyeColor: 0xffc020,
-    parts: { armL: 'basic_arm', armR: 'basic_arm' },
+    parts: { armL: 'basic_arm', armR: 'basic_arm', core: 'core_common' },
     battery: { max: 48, start: [0.65, 0.85] },
     attacks: [
       { kind: 'melee', slot: 'armR', damage: 6, range: 1.7, arcDeg: 90, windup: 0.5, cooldown: 1.25, knockback: 2.5, lunge: 4.5 },
@@ -105,7 +107,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
     aggroRange: 4,
     bodyColor: 0x56664c,
     eyeColor: 0x80ff60,
-    parts: { armR: 'basic_arm', legs: 'legs_wheeled' },
+    parts: { armR: 'basic_arm', legs: 'legs_wheeled', extra: 'back_maint', core: 'core_common' },
     battery: { max: 44, start: [0.4, 0.6] },
     attacks: [
       { kind: 'melee', slot: 'armR', damage: 4, range: 1.6, arcDeg: 80, windup: 0.5, cooldown: 1.4, knockback: 2, lunge: 3 },
@@ -123,7 +125,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
     preferredRange: [8, 12],
     bodyColor: 0x4f6b5a,
     eyeColor: 0x40d0ff,
-    parts: { armL: 'basic_arm', armR: 'gun_arm' },
+    parts: { armL: 'basic_arm', armR: 'gun_arm', core: 'core_common' },
     battery: { max: 48, start: [0.65, 0.85] },
     attacks: [
       { kind: 'ranged', slot: 'armR', damage: 6, range: 15, arcDeg: 0, windup: 0.75, cooldown: 1.8, projectileSpeed: 16 },
@@ -141,7 +143,8 @@ export const ENEMIES: Record<string, EnemyDef> = {
     leashRadius: 17,
     bodyColor: 0x5b5f8a,
     eyeColor: 0xff2040,
-    parts: { armL: 'gun_arm', armR: 'hammer_arm', extra: 'overclock_coil' },
+    parts: { armL: 'gun_arm', armR: 'hammer_arm', extra: 'back_autogun', core: 'core_military' },
+    leadAim: 0.5,
     battery: { max: 150, start: [0.7, 0.9] },
     fearless: true,
     attacks: [
@@ -164,10 +167,11 @@ export const ENEMIES: Record<string, EnemyDef> = {
     preferredRange: [6, 11],
     bodyColor: 0x7a6a30,
     eyeColor: 0xffd040,
-    parts: { armL: 'basic_arm', armR: 'gun_arm', legs: 'legs_wheeled' },
+    parts: { armL: 'basic_arm', armR: 'mg_arm', legs: 'legs_wheeled', core: 'core_common' },
     battery: { max: 54, start: [0.65, 0.85] },
     attacks: [
-      { kind: 'ranged', slot: 'armR', damage: 5, range: 13, arcDeg: 0, windup: 0.6, cooldown: 1.4, projectileSpeed: 18 },
+      // Phase 6.1: machine-gun bursts (many light rounds)
+      { kind: 'ranged', slot: 'armR', damage: 2.2, range: 13, arcDeg: 0, windup: 0.5, cooldown: 2.0, projectileSpeed: 34, burst: 8, burstInterval: 0.08 },
     ],
     drops: { battery: 20, steel: 3, parts: [{ slot: 'legs', chance: 0.7 }, { slot: 'armR', chance: 0.3 }] },
   },
@@ -182,7 +186,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
     preferredRange: [7, 11],
     bodyColor: 0x6a3048,
     eyeColor: 0xff3a6a,
-    parts: { armL: 'basic_arm', armR: 'laser_arm' },
+    parts: { armL: 'basic_arm', armR: 'laser_arm', core: 'core_military' },
     battery: { max: 64, start: [0.65, 0.85] },
     attacks: [
       { kind: 'laser', slot: 'armR', damage: 9, range: 13, arcDeg: 0, windup: 0.9, cooldown: 3.2, beamDuration: 1.4 },
@@ -200,7 +204,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
     preferredRange: [8, 12],
     bodyColor: 0x384a6a,
     eyeColor: 0xb060ff,
-    parts: { armL: 'basic_arm', armR: 'blaster_arm', legs: 'legs_thruster' },
+    parts: { armL: 'basic_arm', armR: 'blaster_arm', legs: 'legs_thruster', core: 'core_industrial' },
     battery: { max: 64, start: [0.65, 0.85] },
     attacks: [
       { kind: 'blaster', slot: 'armR', damage: 14, range: 15, arcDeg: 0, windup: 0.7, cooldown: 2.4, projectileSpeed: 11, blastRadius: 2.2 },
@@ -218,7 +222,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
     leashRadius: 18,
     bodyColor: 0x5a4a2a,
     eyeColor: 0xff8020,
-    parts: { armL: 'shield_arm', armR: 'hammer_arm', legs: 'legs_tracked' },
+    parts: { armL: 'shield_arm', armR: 'hammer_arm', legs: 'legs_tracked', extra: 'back_harpoon', core: 'core_industrial' },
     guard: { arcDeg: 120, reduction: 0.6 },
     battery: { max: 115, start: [0.7, 0.9] },
     fearless: true,
@@ -243,7 +247,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
     leashRadius: 16,
     bodyColor: 0x8a7a40,
     eyeColor: 0xffb020,
-    parts: { armL: 'basic_arm', armR: 'hammer_arm', legs: 'legs_tracked' },
+    parts: { armL: 'basic_arm', armR: 'hammer_arm', legs: 'legs_tracked', core: 'core_industrial' },
     battery: { max: 70, start: [0.5, 0.7] },
     attacks: [
       { kind: 'melee', slot: 'armR', damage: 15, range: 2.8, arcDeg: 130, windup: 0.9, cooldown: 2.3, knockback: 6, lunge: 3 },
@@ -260,9 +264,10 @@ export const ENEMIES: Record<string, EnemyDef> = {
     speed: 3.6,
     aggroRange: 17,
     preferredRange: [9, 13],
+    leadAim: 0.55,
     bodyColor: 0x3a4a5a,
     eyeColor: 0x60e0ff,
-    parts: { armL: 'basic_arm', armR: 'laser_arm', legs: 'legs_thruster' },
+    parts: { armL: 'basic_arm', armR: 'laser_arm', legs: 'legs_thruster', core: 'core_military' },
     battery: { max: 80, start: [0.75, 0.9] },
     attacks: [
       { kind: 'laser', slot: 'armR', damage: 9, range: 14, arcDeg: 0, windup: 0.9, cooldown: 3.0, beamDuration: 1.3 },
@@ -283,7 +288,8 @@ export const ENEMIES: Record<string, EnemyDef> = {
     guard: { arcDeg: 110, reduction: 0.6 },
     bodyColor: 0xb4bcc6,
     eyeColor: 0x40c0ff,
-    parts: { armL: 'shield_arm', armR: 'gun_arm' },
+    parts: { armL: 'shield_arm', armR: 'gun_arm', extra: 'back_shield', core: 'core_military' },
+    leadAim: 0.6,
     battery: { max: 100, start: [0.8, 0.95] },
     attacks: [
       { kind: 'ranged', slot: 'armR', damage: 7, range: 15, arcDeg: 0, windup: 0.7, cooldown: 2.2, projectileSpeed: 20, burst: 2, burstInterval: 0.18 },
@@ -303,7 +309,8 @@ export const ENEMIES: Record<string, EnemyDef> = {
     fearless: true,
     bodyColor: 0xd8c690,
     eyeColor: 0x40e0ff,
-    parts: { armL: 'blaster_arm', armR: 'hammer_arm', extra: 'overclock_coil', legs: 'legs_tracked' },
+    parts: { armL: 'blaster_arm', armR: 'hammer_arm', extra: 'back_autogun', legs: 'legs_tracked', core: 'core_military' },
+    leadAim: 0.4,
     battery: { max: 200, start: [0.9, 1.0] },
     attacks: [
       { kind: 'melee', slot: 'armR', damage: 26, range: 3.4, arcDeg: 150, windup: 0.95, cooldown: 2.2, knockback: 10, lunge: 3 },

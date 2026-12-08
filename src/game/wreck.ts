@@ -4,6 +4,7 @@ import type { SlotId } from '../config/parts';
 import { RobotRig } from '../robot/rig';
 import { lookFor } from '../config/looks';
 import { clamp, lerp } from '../core/utils';
+import type { PartSkin, RobotLook } from '../robot/contract';
 import type { Combatant } from './combat';
 import type { Game } from './game';
 
@@ -29,6 +30,8 @@ export interface WreckPart {
   /** false = destroyed in the fight: visible as scorched scrap but cannot be salvaged. */
   intact: boolean;
   reservedBy: Combatant | null;
+  /** Phase 6.1: where this part instance came from (donor colours + missing plates). */
+  skin?: PartSkin;
 }
 
 export interface WreckInit {
@@ -41,7 +44,7 @@ export interface WreckInit {
   scale: number;
   battery: number;
   scrap: number;
-  parts: Partial<Record<SlotId, { partId: string; intact: boolean }>>;
+  parts: Partial<Record<SlotId, { partId: string; intact: boolean; skin?: PartSkin }>>;
   /** Direction (yaw) the body topples toward. */
   fallYaw?: number;
   /** Skip the collapse animation (pre-placed wrecks). */
@@ -66,7 +69,7 @@ const DARK_GLOW = 0.25;
 const DARK_BASIC = 0.12;
 /** The lowest point of the collapsed body may sink this far (m, before scale) into the ground. */
 const SINK = 0.06;
-const SLOTS: SlotId[] = ['armL', 'armR', 'extra', 'legs'];
+const SLOTS: SlotId[] = ['armL', 'armR', 'extra', 'legs', 'core'];
 
 // ------------------------------------------------------------------ shared loot marker resources
 type MarkerKind = 'battery' | 'scrap';
@@ -156,8 +159,8 @@ export class Wreck {
     this.scale = init.scale;
     this.battery = Math.max(0, init.battery);
     this.scrap = Math.max(0, Math.round(init.scrap));
-    for (const [slot, p] of Object.entries(init.parts) as [SlotId, { partId: string; intact: boolean }][]) {
-      if (p) this.parts[slot] = { partId: p.partId, intact: p.intact, reservedBy: null };
+    for (const [slot, p] of Object.entries(init.parts) as [SlotId, { partId: string; intact: boolean; skin?: PartSkin }][]) {
+      if (p) this.parts[slot] = { partId: p.partId, intact: p.intact, reservedBy: null, skin: p.skin };
     }
     this.bornAt = game.stats.time;
     this.lastTouched = this.bornAt;
@@ -183,6 +186,9 @@ export class Wreck {
       const p = this.parts[slot];
       if (p && !p.intact) this.breakSlot(slot);
     }
+
+    // Phase 6.1: the armour it still wears is repair stock (hold [E])
+    this.scrap += Math.round(this.rig.armor.visiblePlates() * BALANCE.repair.perPlateScrap);
 
     this.collectLook();
     this.computeFinalLift();
@@ -250,6 +256,28 @@ export class Wreck {
   }
   private glowT = Math.random();
 
+  /** Phase 6.1: skin of a salvageable part (null = the wreck robot's own look). */
+  skinOf(slot: SlotId): PartSkin | null {
+    return this.parts[slot]?.skin ?? null;
+  }
+
+  /** Phase 6.1: the look armour welded from this wreck takes (the dead robot's colours). */
+  get donorLook(): RobotLook {
+    return this.rig.look;
+  }
+
+  /**
+   * Phase 6.1 wreck repair: removes one armour plate from the wreck body (outer first) for the
+   * welder; writes its world position. False when no plate is left (scrap still works).
+   */
+  takeArmorPlate(out: THREE.Vector3): boolean {
+    if (this.disposed) return false;
+    if (!this.rig.armor.takePlate(out)) return false;
+    if (this.settled) this.refreshStatic();
+    this.touch();
+    return true;
+  }
+
   /** Removes up to `max` scrap (default all). Returns the amount removed. */
   takeScrap(max = Infinity): number {
     const n = Math.max(0, Math.min(this.scrap, Math.floor(max)));
@@ -299,10 +327,10 @@ export class Wreck {
    * Puts a part into an EMPTY slot of the wreck (e.g. the arm an NPC swapped out).
    * Returns false if the slot is occupied (caller then drops it on the ground).
    */
-  storePart(slot: SlotId, partId: string): boolean {
+  storePart(slot: SlotId, partId: string, skin?: PartSkin): boolean {
     if (this.parts[slot]) return false;
-    this.parts[slot] = { partId, intact: true, reservedBy: null };
-    this.onPartStored(slot, partId);
+    this.parts[slot] = { partId, intact: true, reservedBy: null, skin };
+    this.onPartStored(slot, partId, skin);
     this.touch();
     return true;
   }
@@ -319,9 +347,9 @@ export class Wreck {
     this.updateMarker();
   }
 
-  protected onPartStored(slot: SlotId, partId: string) {
+  protected onPartStored(slot: SlotId, partId: string, skin?: PartSkin) {
     if (this.disposed) return;
-    this.rig.setPart(slot, partId);
+    this.rig.setPart(slot, partId, skin);
     // setPart resets the arm to its weapon rest angle: let it hang limp again.
     if (slot === 'armL' || slot === 'armR') {
       this.startArm[slot] = LIMP_ARM;

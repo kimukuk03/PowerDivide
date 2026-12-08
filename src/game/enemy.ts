@@ -3,6 +3,7 @@ import { ENEMIES, type EnemyAttack, type EnemyDef } from '../config/enemies';
 import { PARTS, type SlotId } from '../config/parts';
 import { NPC } from '../config/npc';
 import { BALANCE } from '../config/balance';
+import { DAMAGE } from '../config/damage';
 import { RobotRig, armAngle, REST_ANGLE, GUARD_RAISED_ANGLE } from '../robot/rig';
 import { NO_ACTION, type RigAction } from '../robot/contract';
 import { lookFor } from '../config/looks';
@@ -12,7 +13,9 @@ import { angleDiff, clamp, damp, dampAngle, yawOf } from '../core/utils';
 import type { SfxName } from '../core/audio';
 import { createLocoState, groundBlocks, stepLocomotion, terrainRideHeight, type LocoEnv, type LocoInput, type LocoState } from './locomotion';
 import type { Game } from './game';
-import { isHostile, newUid, type Combatant, type NpcStateKey, type NpcStatus } from './combat';
+import { isHostile, newUid, type Combatant, type HitInfo, type NpcStateKey, type NpcStatus } from './combat';
+import { BackSystem, type BackOwner } from './back';
+import { resolveArmorHit } from './hitResolve';
 import type { Loadout } from './weapons/types';
 import type { Wreck } from './wreck';
 import type { PartPickup, Resource } from './pickups';
@@ -67,7 +70,18 @@ interface Job {
 }
 
 const ARM_SLOTS = ['armL', 'armR'] as const;
-const ALL_SLOTS: SlotId[] = ['armL', 'armR', 'extra', 'legs'];
+const ALL_SLOTS: SlotId[] = ['armL', 'armR', 'extra', 'legs', 'core'];
+/** Phase 6.1: starting armour coverage odds by tier: [bare frame, partial, full]. */
+const COVERAGE_ODDS: Record<string, [number, number, number]> = {
+  lower: [0.4, 0.5, 0.1], mid: [0.1, 0.5, 0.4], upper: [0, 0.2, 0.8],
+};
+function rollCoverage(tier: string): number {
+  const o = COVERAGE_ODDS[tier] ?? COVERAGE_ODDS.lower;
+  const r = Math.random();
+  if (r < o[0]) return rand(0, 0.12);
+  if (r < o[0] + o[1]) return rand(0.3, 0.7);
+  return rand(0.88, 1);
+}
 const UP = new THREE.Vector3(0, 1, 0);
 // Scratch vectors. `_dmg` is only used inside takeDamage (it can run in the middle of another
 // robot's attack code, which uses the others).
@@ -99,7 +113,7 @@ function coneGeometry(arcDeg: number) {
  * weaker robots of other factions when hungry, retaliates, flees when beaten, salvages wrecks for
  * battery / scrap and grafts better parts from them. All tuning: config/npc.ts.
  */
-export class Enemy implements Combatant {
+export class Enemy implements Combatant, BackOwner {
   readonly uid = newUid();
   readonly isPlayer = false;
   faction: string;
@@ -114,6 +128,11 @@ export class Enemy implements Combatant {
   alive = true;
   /** Seconds of immunity to repeated tracked-ram hits. */
   ramImmune = 0;
+  readonly back: BackSystem;
+  private stunT = 0;
+  private odT = 0;
+  private odCd = 0;
+  private harpoonT = 2;
 
   private combat: NpcCombat;
   private loco: LocoState;
@@ -246,6 +265,12 @@ export class Enemy implements Combatant {
     // Phase 6: armour debris / sparks only near the player (far NPC fights stay cheap)
     this.rig.fx = new GameRigFx(game, () => detailByDistance(this.pdist));
     for (const slot of ALL_SLOTS) this.rig.setPart(slot, this.loadout[slot]);
+    // Phase 6.1: real armour plates, coverage by tier (spawn can pin it with opts.armor)
+    this.rig.armor.armorBudget = this.def.hp * (DAMAGE.armorToFrame[this.rig.look.tier] ?? 1);
+    this.rig.armor.enablePlates();
+    this.rig.armor.setCoverage(opts.armor ?? rollCoverage(this.rig.look.tier));
+    this.back = new BackSystem(game, this);
+    this.back.setPart(this.loadout.extra && PARTS[this.loadout.extra]?.back ? this.loadout.extra : null);
     this.rig.root.position.copy(this.pos);
     game.world.add(this.rig.root);
 
@@ -277,6 +302,38 @@ export class Enemy implements Combatant {
   get height() { return 2.3 * this.def.scale; }
   get airborne() { return this.loco.airborne; }
   hp01() { return clamp(this.hp / this.def.hp, 0, 1); }
+  // ---- Phase 6.1 Combatant / BackOwner
+  get vel() { return this.loco.vel; }
+  get bodyYaw() { return this.facing; }
+  mass() {
+    let m = BALANCE.mass.frame * this.def.scale ** 3 + this.rig.armor.weight();
+    for (const id of Object.values(this.loadout)) if (id) m += PARTS[id]?.weight ?? 0;
+    return m;
+  }
+  armor01() { const f = this.rig.armor.fullArmor(); return f > 0 ? this.rig.armor.armor() / f : 0; }
+  coolMul() { return PARTS[this.loadout.core ?? 'core_common']?.core?.cooling ?? 1; }
+  spendBack(n: number) { this.battery -= n * NPC.locoDrainMul; }
+  /** Its turret / back shield cover its current fight target only. */
+  backTarget(range: number): Combatant | null {
+    const t = this.target;
+    if (!t || !t.alive || !this.engaged()) return null;
+    return Math.hypot(t.pos.x - this.pos.x, t.pos.z - this.pos.z) <= range ? t : null;
+  }
+  /** Is this robot fighting `c` right now (or was it just hit by `c`)? Turret targeting. */
+  threatTo(c: Combatant): boolean {
+    if (!this.alive) return false;
+    if (this.target === c && this.engaged()) return true;
+    return this.lastAttacker === c && this.clock - this.lastHitT < 6;
+  }
+  displace(dx: number, dz: number) {
+    this.pos.x += dx;
+    this.pos.z += dz;
+    resolveCircle(this.pos, this.radius, this.game.obstacles, groundBlocks(this.combat.legs));
+  }
+  stun(t: number) {
+    this.stunT = Math.max(this.stunT, t);
+    if (this.act === 'windup') this.cancelAct();
+  }
   battery01() { return clamp(this.battery / this.batteryMax, 0, 1); }
   /** Current hp x sustained DPS of the attacks its actual parts give it. */
   combatPower() { return Math.max(1, this.hp) * this.combat.dps; }
@@ -329,8 +386,18 @@ export class Enemy implements Combatant {
   }
 
   /** @param dir direction the hit travels (attacker -> this enemy). */
-  takeDamage(amount: number, dir: THREE.Vector3, knockback: number, source: Combatant | null = this.game.player) {
+  takeDamage(amount: number, dir: THREE.Vector3, knockback: number, source: Combatant | null = this.game.player, hit?: HitInfo) {
     if (!this.alive) return;
+    // Phase 6.1: hovering robots float over ground shockwaves
+    if (hit?.shock && this.loco.airborne >= 0.25) return;
+    this.back.noteHit(dir);
+    const bf = this.back.blockFactor(dir);
+    if (bf < 1) {
+      amount *= bf;
+      _dmg.copy(this.pos).addScaledVector(dir, -this.radius).setY(1.3 * this.def.scale);
+      if (this.pdist < 30) this.game.effects.sparks(_dmg, 6, 0x80ffe0, 5);
+      this.sfx('block', 0.06, 0.7);
+    }
     const guard = this.combat.guard;
     if (guard && this.guarding && dir.lengthSq() > 0) {
       // attacker is at -dir; blocked if inside the frontal arc
@@ -343,9 +410,11 @@ export class Enemy implements Combatant {
         this.sfx('block', 0.06, 0.7);
       }
     }
-    this.hp -= amount;
+    // Phase 6.1: armour plates soak the hit first
+    const frame = resolveArmorHit(this.game, this.rig, this.pos, this.height, this.radius, amount, dir, hit, detailByDistance(this.pdist));
+    this.hp -= frame;
     if (amount > 0) this.lastHitDir.copy(dir);
-    this.rig.flash = 1;
+    this.rig.flash = frame > 0.3 ? 1 : Math.max(this.rig.flash, 0.35);
     this.hurtT = NPC.hurtMemory;
     if (source && source !== this) {
       this.lastAttacker = source;
@@ -361,8 +430,8 @@ export class Enemy implements Combatant {
       }
     }
     this.thinkT = Math.min(this.thinkT, 0); // react on the next step
-    // heavier robots get pushed less
-    this.knock.addScaledVector(dir, knockback / this.def.scale);
+    // heavier robots get pushed less; wheels skid, tracks barely move
+    this.knock.addScaledVector(dir, (knockback / this.def.scale) * this.combat.legs.knockbackMul);
     if (this.hp <= 0) this.die(source ?? null, false);
   }
 
@@ -389,18 +458,20 @@ export class Enemy implements Combatant {
     }
     // Leave a wreck holding the remaining battery, scrap and the parts it wore. Phase 4: original
     // parts survive with BALANCE.wreck.originalPartSurvival (1 = always); grafted parts always.
-    const parts: Partial<Record<SlotId, { partId: string; intact: boolean }>> = {};
+    const parts: Partial<Record<SlotId, { partId: string; intact: boolean; skin?: import('../robot/contract').PartSkin }>> = {};
     for (const slot of ALL_SLOTS) {
       const id = this.loadout[slot];
       if (!id || !PARTS[id]?.droppable) continue;
       const rule = this.def.drops.parts.find((d) => d.slot === slot);
       const original = this.def.parts[slot] === id && !this.grafted.has(slot);
       const survive = BALANCE.wreck.originalPartSurvival < 1 ? (rule?.chance ?? 0) : 1;
-      parts[slot] = { partId: id, intact: !original || Math.random() <= survive };
+      parts[slot] = { partId: id, intact: !original || slot === 'core' || Math.random() <= survive, skin: this.rig.partSkin(slot) };
     }
     // Phase 6: the wreck keeps its armour stage; drop interaction poses, arms go limp
     this.rig.clearAction();
     this.rig.limp = true;
+    this.rig.overdrive = 0;
+    this.back.setPart(null);
     g.wrecks.fromRobot({
       rig: this.rig, pos: this.pos, typeId: this.def.id, bodyColor: this.def.bodyColor, scale: this.def.scale,
       battery: Math.max(0, this.battery) * BALANCE.wreck.batteryRecovery, scrap: this.def.drops.steel + this.carriedScrap, parts,
@@ -426,6 +497,10 @@ export class Enemy implements Combatant {
     this.modeT += dt;
     this.actT += dt;
     this.ramImmune -= dt;
+    this.stunT -= dt;
+    this.odT -= dt;
+    this.odCd -= dt;
+    this.harpoonT -= dt;
     this.hurtT -= dt;
     this.fleeCd -= dt;
     this.graftCd -= dt;
@@ -475,6 +550,12 @@ export class Enemy implements Combatant {
     this.wantMove.set(0, 0, 0);
     this.speedMul = 1;
     this.useAbility = false;
+    // Phase 6.1 NPC overdrive: fleeing, or closing in on a distant target with melee arms
+    if (this.mode === 'flee') this.tryOverdrive(dt * 1.5);
+    else if (this.mode === 'fight' && this.target) {
+      const td = Math.hypot(this.target.pos.x - this.pos.x, this.target.pos.z - this.pos.z);
+      if (td > 6 && this.combat.attacks.some((a) => a.kind === 'melee')) this.tryOverdrive(dt * 0.35);
+    }
     switch (this.mode) {
       case 'dormant':
         break;
@@ -1187,6 +1268,9 @@ export class Enemy implements Combatant {
         if (mySlot && this.loadout[mySlot] === partId) return null;
         gain = weaponScore(partId) / Math.max(0.01, worst);
       }
+    } else if (def.slotType === 'core' || def.legacy) {
+      // NPCs never swap cores (limitation: their battery max is the type's, the core is salvage only)
+      return null;
     } else if (def.slotType === 'extra') {
       if (this.loadout.extra) return null;
       mySlot = 'extra';
@@ -1331,14 +1415,17 @@ export class Enemy implements Combatant {
     const wslot = j.wreckSlot;
     const slot = j.mySlot!;
     let id: string | null = null;
+    const skin = j.kind === 'ground' ? j.pickup!.skin : (w!.skinOf(wslot!) ?? { look: w!.donorLook });
     if (j.kind === 'ground') id = g.pickups.takePart(j.pickup!, this) ? j.pickup!.partId : null;
     else id = w!.takePart(wslot!, this);
     j.reserved = false;
     if (!id) return;
     const old = this.loadout[slot];
+    const oldSkin = old ? this.rig.partSkin(slot) : null;
     this.cancelAct();
     this.loadout[slot] = id;
-    this.rig.setPart(slot, id);
+    this.rig.setPart(slot, id, skin);
+    if (slot === 'extra') this.back.setPart(PARTS[id]?.back ? id : null);
     this.rig.telegraph[slot] = 0;
     this.grafted.add(slot);
     if (old) this.discarded.add(old);
@@ -1347,9 +1434,9 @@ export class Enemy implements Combatant {
     this.recomputeCombat();
     // the swapped-out part goes back into the wreck's now-empty slot (never duplicated)
     // (ground graft: the old part is laid where the new one was)
-    if (old && PARTS[old]?.droppable && (!w || !w.storePart(wslot!, old))) {
+    if (old && PARTS[old]?.droppable && (!w || !w.storePart(wslot!, old, oldSkin ?? undefined))) {
       const at = w ? w.pos : this.pos;
-      g.pickups.addPart(old, new THREE.Vector3(at.x + 0.8, 0, at.z + 0.8));
+      g.pickups.addPart(old, new THREE.Vector3(at.x + 0.8, 0, at.z + 0.8), true, undefined, 1.2, oldSkin);
     }
     g.effects.ringPulse(this.pos, PARTS[id].visual.accent, 2.2, 0.5);
     _a.copy(this.pos).setY(1.4 * this.def.scale);
@@ -1718,7 +1805,18 @@ export class Enemy implements Combatant {
     this.sinceStrike[a.slot] = 0;
     const from = this.rig.muzzleWorld(a.slot, _b);
     const dir = _c;
-    if (t) dir.set(t.pos.x - from.x, 0, t.pos.z - from.z);
+    if (t) {
+      // Phase 6.1: some industrial / upper shooters lead moving targets (partial, never perfect)
+      const lead = this.def.leadAim ?? 0;
+      let tx = t.pos.x, tz = t.pos.z;
+      if (lead > 0) {
+        const dd = Math.hypot(tx - from.x, tz - from.z);
+        const tt = dd / (a.projectileSpeed ?? 16);
+        tx += t.vel.x * tt * lead;
+        tz += t.vel.z * tt * lead;
+      }
+      dir.set(tx - from.x, 0, tz - from.z);
+    }
     if (!t || dir.lengthSq() < 1e-6) dir.set(Math.sin(this.facing), 0, Math.cos(this.facing));
     dir.normalize();
     // slight spread on bursts
@@ -1749,7 +1847,16 @@ export class Enemy implements Combatant {
       this.applyNav(dt);
     }
     this.lastPos.copy(this.pos);
-    this.locoIn.overdrive = this.useAbility;
+    if (this.stunT > 0) this.wantMove.set(0, 0, 0);
+    // Phase 6.1 NPC overdrive: short bursts while fighting / fleeing (same drain rules as the player)
+    const OD = BALANCE.overdrive;
+    if (this.useAbility || this.odT > 0) {
+      if (this.battery01() > OD.minBattery01) {
+        this.locoIn.overdrive = true;
+        this.battery -= (OD.drainFlat * 0.5 + this.combat.upkeep * OD.upkeepMul) * dt * NPC.locoDrainMul;
+      } else { this.locoIn.overdrive = false; this.odT = 0; }
+    } else this.locoIn.overdrive = false;
+    this.locoIn.load = this.mass();
     this.locoIn.speedMul = (this.combat.speed / legs.maxSpeed) * this.speedMul;
     this.locoIn.aimYaw = this.facing;
     const loco = stepLocomotion(legs, this.loco, this.pos, this.locoIn, this.locoEnv, dt);
@@ -1774,9 +1881,13 @@ export class Enemy implements Combatant {
     this.ride = damp(this.ride, terrainRideHeight(legs, this.pos, this.radius, g.obstacles), 12, dt);
     this.rig.action = this.updateRigAction();
     this.rig.setDamage(Math.max(0, this.hp) / this.def.hp, this.lastHitDir);
+    this.rig.overdrive = damp(this.rig.overdrive, this.locoIn.overdrive ? 1 : 0, 10, dt);
+    this.back.working = this.mode === 'graft' && !!this.job?.arrived;
+    this.back.update(dt, this.locoIn.overdrive);
+    this.npcHarpoon();
     this.rig.update(dt, {
       speed: loco.speed, speed01: clamp(loco.speed01, 0, 1.5), moveYaw, aimYaw: this.facing,
-      airborne: legs.kind === 'thruster' ? this.loco.airborne + this.ride : Math.max(this.loco.airborne, this.ride), ability: loco.abilityActive, instantLegs: loco.instantHeading,
+      airborne: legs.kind === 'thruster' ? this.loco.airborne + this.ride : Math.max(this.loco.airborne, this.ride), ability: this.locoIn.overdrive, instantLegs: loco.instantHeading,
     });
   }
 
@@ -1888,7 +1999,28 @@ export class Enemy implements Combatant {
     this.disposeExtras();
   }
 
+  /** Phase 6.1: harpoon-carrying NPCs reel in their fight target now and then. */
+  private npcHarpoon() {
+    if (this.back.kind !== 'harpoon' || this.harpoonT > 0 || this.stunT > 0) return;
+    const t = this.target;
+    if (!t || !t.alive || !this.engaged() || this.act !== 'none') return;
+    const d = Math.hypot(t.pos.x - this.pos.x, t.pos.z - this.pos.z);
+    const h = this.back.stats!.harpoon!;
+    if (d < 5 || d > h.range * 0.9 || !this.los) return;
+    this.harpoonT = h.cooldown + rand(1, 4);
+    if (this.back.fireHarpoon(t.pos)) this.sfx('harpoon', 0.1, 0.8);
+  }
+
+  /** Phase 6.1: starts a short NPC overdrive burst (fight / flight). */
+  private tryOverdrive(chance: number) {
+    if (this.odCd > 0 || this.battery01() < 0.45) return;
+    if (Math.random() > chance) return;
+    this.odT = 1.6 + Math.random();
+    this.odCd = 7 + Math.random() * 5;
+  }
+
   private disposeExtras() {
+    this.back.dispose();
     for (const o of [this.teleCone, this.teleLine, this.beam]) {
       o.removeFromParent();
       o.geometry.dispose();

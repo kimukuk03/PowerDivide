@@ -204,6 +204,13 @@ export class ArmorDamage {
   keyOf: ((o: THREE.Object3D) => string) | null = null;
   /** Phase 6.1: the robot's own look (plate HP tier of its own plates). */
   ownLook: RobotLook | null = null;
+  /**
+   * Phase 6.1: total armour points of a FULL set of the robot's own plates (set before
+   * enablePlates). Plate HP = zone weight share of this budget (x donor tier / own tier).
+   * null = raw DAMAGE.plateHp numbers.
+   */
+  armorBudget: number | null = null;
+  private hpScale = 1;
   private palettes = new Map<string, Palette>();
   private coverage: number | null = null;
   /** Phase 6.1: true = plates have real HP (absorb / weld); false = legacy hp01 -> stage look (review, prefab wrecks). */
@@ -232,6 +239,16 @@ export class ArmorDamage {
   /** Switch this robot to real plate HP (player / NPCs). Plates keep their states from now on. */
   enablePlates() {
     if (this.plateMode) return;
+    if (this.armorBudget !== null) {
+      this.hpScale = 1;
+      let raw = 0;
+      for (const p of this.plates.values()) raw += this.plateMax(p.tag, null);
+      this.hpScale = raw > 0 ? this.armorBudget / raw : 1;
+      for (const st of this.states.values()) {
+        const p = [...this.plates.values()].find((x) => x.st === st);
+        if (p) st.hp = st.hpMax = this.plateMax(p.tag, st.donor);
+      }
+    }
     this.plateMode = true;
     this.rescan();
   }
@@ -239,6 +256,11 @@ export class ArmorDamage {
   get usesPlates() { return this.plateMode; }
 
   private plateMax(tag: ArmorTag, donor: RobotLook | null): number {
+    if (this.armorBudget !== null) {
+      // budget mode: own plates share the budget; a donor plate scales by tier relative to own tier
+      const rel = (DAMAGE.tierHpMul[tierOf(donor ?? this.ownLook)] ?? 1) / (DAMAGE.tierHpMul[tierOf(this.ownLook)] ?? 1);
+      return DAMAGE.plateHp[tag.zone] * this.hpScale * rel;
+    }
     const s = this.root.scale.x;
     return DAMAGE.plateHp[tag.zone] * (DAMAGE.tierHpMul[tierOf(donor ?? this.ownLook)] ?? 1) * s * s;
   }
@@ -255,6 +277,20 @@ export class ArmorDamage {
     let a = 0;
     for (const p of this.plates.values()) if (p.st.present) a += p.st.hpMax;
     return a;
+  }
+
+  /** Armour points with every plate slot filled with own-tier plates (HUD scale). */
+  fullArmor(): number {
+    let a = 0;
+    for (const p of this.plates.values()) a += this.plateMax(p.tag, null);
+    return a;
+  }
+
+  /** Plates currently visible on the model (wreck salvage stock in legacy look mode too). */
+  visiblePlates(): number {
+    let n = 0;
+    for (const p of this.plates.values()) if (p.st.present && isShown(p.obj, this.root)) n++;
+    return n;
   }
 
   /** Fraction of plate SLOTS that hold a plate (bulk / coverage). */

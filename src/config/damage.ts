@@ -24,8 +24,13 @@ export const DAMAGE = {
   } satisfies Record<ArmorZone, number>,
   /** Plate HP multiplier by the plate's ORIGIN tier (a plate welded from an upper-tier wreck is tougher). */
   tierHpMul: { lower: 1, mid: 1.4, upper: 2.0 } as Record<string, number>,
+  /**
+   * Full own-plate armour as a multiple of the frame HP, by tier (player: lower). Armour soaks most
+   * hits, so this sets how long stripping takes; the frame stays the kill condition.
+   */
+  armorToFrame: { lower: 0.8, mid: 1.0, upper: 1.15 } as Record<string, number>,
   /** Mass units per plate HP point (armour weight, see BALANCE.mass). */
-  weightPerHp: 0.1,
+  weightPerHp: 0.08,
   /** A plate below this HP fraction hangs loose (tilted) - visual damage before it falls. */
   looseAt: 0.5,
   /** Max plates one hit can break (huge hits strip several, but not the whole robot at once). */

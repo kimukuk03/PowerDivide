@@ -1,5 +1,6 @@
 import { BALANCE } from '../config/balance';
-import { PARTS, type SlotId } from '../config/parts';
+import { PARTS, slotsForType, type SlotId } from '../config/parts';
+import { partThumb } from './thumbs';
 import { effectiveWeapon, loadoutUpkeep, partUpkeep, type InteractTarget, type Loadout, type Menu, type Player, type RemoveOption } from '../game/player';
 import type { Wreck } from '../game/wreck';
 import { formatTime } from '../core/utils';
@@ -107,9 +108,13 @@ export class Hud {
 
   update(p: Player, target: InteractTarget | null, prog?: Progression) {
     const B = BALANCE.battery;
-    const batFrac = Math.max(0, p.battery / B.max);
+    const bmax = p.batteryMax;
+    const batFrac = Math.max(0, p.battery / bmax);
     $('bat-fill').style.width = `${batFrac * 100}%`;
-    this.set('bat-text', `${Math.max(0, p.battery).toFixed(0)} / ${B.max}`);
+    this.set('bat-text', `${Math.max(0, p.battery).toFixed(0)} / ${bmax}`);
+    const coreId = p.loadout.core ?? 'core_junk';
+    const core = PARTS[coreId].core!;
+    this.set('core-line', t('hud.coreLine', { core: partName(coreId), cap: core.capacity, cool: core.cooling.toFixed(1) }));
     const up = p.upkeep;
     this.set('upkeep', t('hud.perSec', { n: up.toFixed(2) }));
     this.set('drain', t('hud.perSec', { n: p.drainRate.toFixed(2) }));
@@ -121,8 +126,17 @@ export class Hud {
     const D = BALANCE.durability;
     $('dur-fill').style.width = `${Math.max(0, p.durability / D.max) * 100}%`;
     this.set('dur-text', `${Math.max(0, p.durability).toFixed(0)} / ${D.max}`);
-    this.set('steel', `${p.steel}`);
-    this.set('repair-hint', p.steel >= BALANCE.steel.repairCost && p.durability < D.max ? t('hud.repairHint', { n: BALANCE.steel.repairCost }) : '');
+    // Phase 6.1 armour (plates) / overdrive core heat
+    const arm = p.rig.armor;
+    const full = arm.fullArmor();
+    const pc = arm.plateCount();
+    $('armor-fill').style.width = `${clamp01(full > 0 ? arm.armor() / full : 0) * 100}%`;
+    this.set('armor-text', `${arm.armor().toFixed(0)} · ${t('hud.plates', { a: pc.present, b: pc.total })}`);
+    const od = $('od-fill');
+    od.style.width = `${clamp01(p.overdrive ? 1 - p.odHeat : p.odLock ? p.odHeat : 1 - p.odHeat) * 100}%`;
+    od.classList.toggle('active', p.overdrive);
+    od.classList.toggle('lock', p.odLock);
+    this.set('od-text', p.overdrive ? t('hud.odActive') : p.odLock ? t('hud.odCooling') : t('hud.odReady'));
 
     // the slot being worked on (install / grab). Detaching from a wreck keeps every slot free.
     // (Phase 4: removal is an instant ejection, so it never shows as a busy slot.)
@@ -152,6 +166,12 @@ export class Hud {
         live = a.active ? `  ${t('tag.raised')}` : '';
         bar = busy ? 0 : a.active ? 1 : 0;
         $(`${slot}-cd`).className = 'shield';
+      } else if (w.heat) {
+        // Phase 6.1: heavy weapons show barrel heat (red = locked out)
+        const over = a.lock > 0;
+        live = over ? `  ${t('tag.overheat')}` : a.heat > 0.05 ? `  ${t('hud.heat', { n: Math.round(a.heat * 100) })}` : '';
+        bar = busy ? 0 : a.heat;
+        $(`${slot}-cd`).className = over ? 'overheat' : 'heat';
       } else {
         bar = busy ? 0 : 1 - Math.max(0, a.cooldown) / Math.max(0.01, w.cooldown);
         $(`${slot}-cd`).className = '';
@@ -168,14 +188,20 @@ export class Hud {
       $(`${slot}-row`).classList.toggle('guarding', !!heldId && !busy && a.active);
     }
     const ex = p.loadout.extra;
-    this.set('extra-name', ex ? partName(ex) + (busySlot === 'extra' ? `  ${t('tag.working')}` : '') : t('hud.extraEmpty'));
-    this.set('extra-stats', ex ? `${describeMods(ex)} · ${upkeepShort(ex)}` : t('hud.extraHint'));
+    const bk = p.back;
+    const exTag = busySlot === 'extra' ? `  ${t('tag.working')}` : bk.hState !== 'idle' ? `  ${t('tag.harpoonOut')}` : bk.lock > 0 ? `  ${t('tag.overheat')}` : '';
+    this.set('extra-name', ex ? partName(ex) + exTag : t('hud.extraEmpty'));
+    this.set('extra-stats', ex ? `${backLine(ex)} · ${upkeepShort(ex)}` : t('hud.extraHint'));
+    this.set('extra-key', bk.kind === 'harpoon' ? t('key.q') : t('key.extra'));
+    const exBar = bk.kind === 'harpoon' ? bk.harpoonReady01() : bk.kind === 'autogun' ? bk.heat : 0;
+    $('extra-cd').style.width = `${clamp01(exBar) * 100}%`;
+    $('extra-cd').className = bk.kind === 'autogun' ? (bk.lock > 0 ? 'overheat' : 'heat') : '';
     $('extra-row').classList.toggle('busy', busySlot === 'extra');
 
     const legsId = p.loadout.legs ?? 'legs_biped';
     const legs = PARTS[legsId].legs!;
     const legsTag = busySlot === 'legs' ? `  ${busyTag}`
-      : p.lastLoco?.abilityActive ? `  ${t('tag.overdrive')}` : '';
+      : p.overdrive ? `  ${t('tag.overdrive')}` : '';
     this.set('legs-name', partName(legsId) + legsTag);
     this.set('legs-stats', `${legsSummary(legsId)} · ${upkeepShort(legsId)}`);
     $('legs-cd').style.width = `${clamp01(1 - p.coreHeat01()) * 100}%`;
@@ -234,7 +260,7 @@ const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 const pe = (n: number) => +(n * BALANCE.battery.playerAttackMul).toFixed(3);
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
-const defaultFor = (slot: SlotId) => (slot === 'legs' ? 'legs_biped' : 'stub');
+const defaultFor = (slot: SlotId) => (slot === 'legs' ? 'legs_biped' : slot === 'core' ? 'core_junk' : 'stub');
 const upkeepShort = (id: string) => t('hud.upkeepShort', { n: partUpkeep(id).toFixed(2) });
 
 function promptHtml(target: InteractTarget): string {
@@ -248,7 +274,7 @@ function promptHtml(target: InteractTarget): string {
     return `<b>[E]</b> ${esc(t('prompt.part', { part: partName(id) }))} <span class="dim">${esc(previewText(id))}</span>`;
   }
   const w = target.wreck;
-  return `<b>[E]</b> ${esc(t('prompt.wreckScrap', { name: enemyName(w.typeId) }))} <span class="dim">${esc(lootSummary(w))}</span>`;
+  return `<b>${esc(enemyName(w.typeId))}</b> ${esc(t('prompt.wreck61'))} <span class="dim">${esc(lootSummary(w))}</span>`;
 }
 
 /** "배터리 22 · 고철 3 · 파츠 2" (zeros omitted). */
@@ -311,8 +337,24 @@ function legsSummary(id: string) {
   if (l.roughMul < 0.7) traits.push(t('legs.rough'));
   if (l.passes.includes('low')) traits.push(t('legs.low'));
   if (l.crushes) traits.push(t('legs.crush'));
-  if (l.kind === 'thruster') traits.push(t('legs.hop'));
+  if (l.push) traits.push(t('legs.push'));
+  if (l.knockbackMul <= 0.5) traits.push(t('legs.kbHeavy'));
+  else if (l.knockbackMul >= 1.3) traits.push(t('legs.kbLight'));
   return traits.join(' · ');
+}
+
+/** Phase 6.1: back attachment / core one-liner. */
+function backLine(id: string): string {
+  const d = PARTS[id];
+  const b = d.back;
+  if (d.core) return t('core.stats', { cap: d.core.capacity, cool: d.core.cooling.toFixed(1) });
+  if (!b) return describeMods(id);
+  switch (b.kind) {
+    case 'autogun': return t('back.autogun', { dmg: b.autogun!.damage, range: b.autogun!.range });
+    case 'shieldArm': return t('back.shieldArm', { arc: b.shieldArm!.arcDeg, red: Math.round(b.shieldArm!.reduction * 100) });
+    case 'maint': return t('back.maint', { rep: b.maint!.repairMul, inst: b.maint!.installMul });
+    case 'harpoon': return t('back.harpoon', { range: b.harpoon!.range, cd: b.harpoon!.cooldown });
+  }
 }
 
 function describeMods(id: string) {
@@ -329,7 +371,7 @@ function partSummary(id: string): string {
   const def = PARTS[id];
   if (def.legs) return legsSummary(id);
   if (def.weapon) return weaponLine(effectiveWeapon({ armL: id, armR: null, extra: null, legs: null, core: null }, 'armL'));
-  return describeMods(id);
+  return backLine(id);
 }
 
 function fmtDelta(n: number) {
@@ -359,7 +401,8 @@ export function previewText(partId: string): string {
   const up = partUpkeep(partId).toFixed(2);
   if (def.legs) return t('preview.legs', { speed: def.legs.maxSpeed, ability: t(`legs.od.${def.legs.kind}`), up });
   if (def.weapon) return t('preview.arm', { kind: t(`wkind.${def.weapon.kind}`), up });
-  return t('preview.extra', { mods: describeMods(partId), up });
+  if (def.core) return t('preview.core', { cap: def.core.capacity });
+  return t('preview.back', { line: backLine(partId), up });
 }
 
 /** Changes whenever the rendered menu content would (wreck part reservations / removals). */
@@ -373,7 +416,7 @@ function menuSignature(menu: Menu): string {
 }
 
 function renderMenu(p: Player, menu: Menu): string {
-  if (menu.kind === 'wreck') return renderWreckMenu(menu.wreck, menu.options);
+  if (menu.kind === 'wreck') return renderWreckMenu(p, menu.wreck, menu.options);
   const rows: string[] = [];
   let count = menu.options.length;
   if (menu.kind === 'install') {
@@ -382,7 +425,7 @@ function renderMenu(p: Player, menu: Menu): string {
     const newName = esc(partName(newId));
     rows.push(`<div class="menu-title">${t('menu.install.title', { part: newName })}</div>`);
     const from = menu.source.kind === 'wreck' ? `${t('menu.install.fromWreck', { name: enemyName(menu.source.wreck.typeId) })} · ` : '';
-    const note = def.slotType === 'legs' ? t('menu.install.legsNote') : t('menu.install.armNote');
+    const note = def.slotType === 'legs' ? t('menu.install.legsNote') : def.slotType === 'core' ? t('menu.install.coreNote') : t('menu.install.armNote');
     rows.push(`<div class="menu-desc">${esc(from + t('menu.install.desc', { desc: partDesc(newId), time: def.installTime }))} (${esc(note)})</div>`);
     menu.options.forEach((slot, i) => {
       const after: Loadout = { ...p.loadout, [slot]: newId };
@@ -393,6 +436,11 @@ function renderMenu(p: Player, menu: Menu): string {
         const curLegs = cur ?? 'legs_biped';
         body = `<div class="cmp dim">${t('menu.now')}: ${esc(partName(curLegs))}: ${esc(legsSummary(curLegs))}</div>` +
           `<div class="cmp">${t('menu.new')}: ${newName}: ${esc(legsSummary(newId))}</div>`;
+      } else if (slot === 'core') {
+        const a = PARTS[cur ?? 'core_junk'].core!, b = def.core!;
+        body = `<div class="cmp">${esc(t('menu.wreck.cmpCore', { a: a.capacity, b: b.capacity }))}</div>`;
+      } else if (slot === 'extra' && def.back) {
+        body = `<div class="cmp dim">${t('menu.now')}: ${esc(cur ? `${partName(cur)}: ${backLine(cur)}` : t('menu.empty'))}</div><div class="cmp">${t('menu.new')}: ${newName}: ${esc(backLine(newId))}</div>`;
       } else if (slot === 'extra') {
         body = (['armL', 'armR'] as const).map((s) =>
           `<div class="cmp">${esc(slotLabel(s))}: ${t('menu.dps')} ${dps(p.loadout, s)} → <span class="better">${dps(after, s)}</span></div>`).join('');
@@ -458,20 +506,27 @@ function renderMenu(p: Player, menu: Menu): string {
   return rows.join('');
 }
 
-function renderWreckMenu(w: Wreck, options: SlotId[]): string {
+function renderWreckMenu(p: Player, w: Wreck, options: SlotId[]): string {
   const rows: string[] = [];
   rows.push(`<div class="menu-title">${t('menu.wreck.title', { name: esc(enemyName(w.typeId)) })}</div>`);
-  rows.push(`<div class="menu-desc">${esc(t('menu.wreck.desc'))}</div>`);
+  rows.push(`<div class="menu-desc">${esc(t('menu.wreck.desc61'))}</div>`);
+  const cards: string[] = [];
   options.forEach((slot, i) => {
     const wp = w.parts[slot];
     if (!wp) return;
     const id = wp.partId;
     const taken = !!wp.reservedBy && !wp.reservedBy.isPlayer && wp.reservedBy.alive;
     const summary = partSummary(id);
-    rows.push(`<div class="opt${taken ? ' taken' : ''}"><b>[${i + 1}] ${esc(partName(id))}</b> <span class="dim">(${esc(slotLabel(slot))})</span>` +
-      `${taken ? ` <span class="worse">${esc(t('menu.wreck.reserved'))}</span>` : ''}` +
-      `<div class="cmp">${esc(summary ? `${summary} · ` : '')}${esc(t('menu.upkeepShortPlus', { n: partUpkeep(id).toFixed(2) }))}</div></div>`);
+    const img = partThumb(id, wp.skin?.look ?? w.donorLook);
+    // compare with what the player wears in the matching slot(s)
+    const mine = slotsForType(PARTS[id].slotType).map((s) => p.loadout[s] ? partName(p.loadout[s]!) : (s === 'extra' ? t('menu.empty') : partName(defaultFor(s))));
+    cards.push(`<div class="wk-card${taken ? ' taken' : ''}">${img ? `<img src="${img}" alt="">` : ''}` +
+      `<div class="wk-name">[${i + 1}] ${esc(partName(id))}</div><div class="dim small">${esc(slotLabel(slot))}` +
+      `${taken ? ` <span class="worse">${esc(t('menu.wreck.reserved'))}</span>` : ''}</div>` +
+      `<div class="cmp">${esc(summary ? `${summary} · ` : '')}${esc(t('menu.upkeepShortPlus', { n: partUpkeep(id).toFixed(2) }))}</div>` +
+      `<div class="cmp dim">${esc(t('menu.wreck.cmpNow', { part: [...new Set(mine)].join(' / ') }))}</div></div>`);
   });
+  if (cards.length) rows.push(`<div class="wk-grid">${cards.join('')}</div>`);
   if (options.length === 0) rows.push(`<div class="opt dim">${esc(t('menu.wreck.none'))}</div>`);
   // destroyed parts: shown for context, not selectable
   for (const slot of Object.keys(w.parts) as SlotId[]) {
@@ -479,6 +534,7 @@ function renderWreckMenu(w: Wreck, options: SlotId[]): string {
     if (wp.intact) continue;
     rows.push(`<div class="opt broken">${esc(partName(wp.partId))} <span>(${esc(slotLabel(slot))})</span> ${esc(t('menu.wreck.broken'))}</div>`);
   }
+  if (w.scrap > 0) rows.push(`<div class="menu-desc">${esc(t('toast.holdToRepair', { n: w.scrap }))}</div>`);
   rows.push(`<div class="menu-foot">${esc(t('menu.foot.wreck', { n: Math.max(1, options.length) }))}</div>`);
   return rows.join('');
 }
