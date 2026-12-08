@@ -28,6 +28,8 @@ const CONCRETE = 0x5a5f66;  // industrial / upper wall
 const PLANT = 0x3a4650;     // power plant wall
 const COVER = 0x4b5258;     // tall bullet-blocking cover
 const CLEAN = 0x7a828c;     // upper district cover
+const UPPER = 0xc6ccd4;     // Phase 6.1: white / silver upper-city blocks (matches the vista screens)
+const UPPER2 = 0xa8b0ba;
 
 /** A wall across the whole map at `z` with one opening of `gw` metres centred on `gx`. */
 function divider(z: number, gx: number, gw: number, h: number, color: number): BoxDef[] {
@@ -66,64 +68,86 @@ const gateDecals = (x: number, z: number, w: number) => [
 // Energy-poor: NPCs start at 30-50 % battery, wrecks hold little, raids & competition are common.
 // The weak start robot learns by fighting scrappers (basic melee) and the gunner nest (gun arm).
 
+// Phase 6.1 layout (south -> north):
+//   start pocket (z 140-165): no hostile within 25 m except the tutorial scrapper ~10 m north.
+//   ramp (z 128-142): one armoured lone scrapper (west), one lone gunner (east), before the packs.
+//   centre flat (x -2..24, z 104-127): wide open yard for wheels / circle-strafing.
+//   west junk alleys (x -27..-9, z 108-128): tight 2.5-3.5 m lanes between tall scrap stacks (bipeds).
+//   graveyard (west, rough + low walls + heaps), gunner nest (east), raider packs by the north fence.
+const JUNK = 0x5a4a38;      // tall scrap stacks (alleys)
+
 const junkObstacles: BoxDef[] = [
   ...divider(85, 0, 10, 3, FENCE),
-  // junk stacks (tall, block bullets)
-  { x: -10, z: 159, w: 4, d: 3, h: 2.2 },
+  // start pocket (tall junk stacks, block bullets)
+  { x: -10, z: 159, w: 4, d: 3, h: 2.4 },
   { x: 13, z: 160, w: 5, d: 3, h: 2.4 },
   { x: -16, z: 146, w: 3, d: 4, h: 2.6 },
-  { x: 15, z: 140, w: 3, d: 3, h: 2.0 },
-  { x: -4, z: 139, w: 4, d: 1.5, h: 1.6 },
-  { x: 7, z: 128, w: 2.5, d: 2.5, h: 1.8 },
-  { x: -9, z: 119, w: 3, d: 2.5, h: 2.2 },
-  { x: 10, z: 112, w: 4, d: 2, h: 2.0 },
+  { x: 15, z: 140, w: 3, d: 3, h: 2.2 },
+  { x: -6, z: 138, w: 4, d: 1.5, h: 2.2 },          // was a 1.6 m stub
+  { x: 7, z: 128, w: 2.5, d: 2.5, h: 2.2 },
+  // north yard / fence approach
   { x: -3, z: 104, w: 3, d: 3, h: 2.4 },
   { x: 17, z: 98, w: 2.5, d: 4, h: 2.2 },
-  { x: -22, z: 110, w: 3, d: 3, h: 2.4 },
-  { x: -14, z: 95, w: 4, d: 2, h: 2.0 },
+  { x: -14, z: 95, w: 4, d: 2, h: 2.2 },
+  { x: 9, z: 94, w: 2, d: 2, h: 2.4 },
+  { x: -7.5, z: 91, w: 3, d: 1.2, h: 2.2 },
   { x: 42, z: 100, w: 8, d: 1, h: 2.6, color: FENCE },
   { x: -42, z: 96, w: 1, d: 8, h: 2.6, color: FENCE },
+  // west junk alleys: tall scrap stacks with narrow lanes (+ one heap and a low pipe inside)
+  { x: -22, z: 125, w: 5, d: 2.5, h: 2.6, color: JUNK },
+  { x: -13.5, z: 125, w: 5, d: 2.5, h: 2.6, color: JUNK },
+  { x: -18, z: 119, w: 6, d: 2, h: 2.8, color: JUNK },
+  { x: -25, z: 115, w: 3, d: 5, h: 2.6, color: JUNK },
+  { x: -11, z: 114, w: 3, d: 5, h: 2.6, color: JUNK },
+  { x: -17, z: 111, w: 5, d: 2, h: 2.6, color: JUNK },
+  { x: -22, z: 110, w: 3, d: 3, h: 2.4 },
+  { x: -18, z: 115, w: 2, d: 1.8, h: 1.1, kind: 'debris', hp: 30 },
+  { x: -20.5, z: 122, w: 0.7, d: 3, h: 0.7, kind: 'low' },
   // gunner nest (east): tall cover with a low-wall front
   { x: 31, z: 133, w: 4, d: 1.2, h: 2.6, color: COVER },
   { x: 39, z: 120, w: 1.2, d: 5, h: 2.6, color: COVER },
+  { x: 28, z: 112, w: 4, d: 1.2, h: 2.4, color: COVER },
   { x: 25, z: 128, w: 7, d: 0.7, h: 0.8, kind: 'low' },
   { x: 33, z: 113, w: 0.7, d: 6, h: 0.7, kind: 'low' },
   // graveyard (west): low walls
   { x: -29, z: 131, w: 0.7, d: 8, h: 0.7, kind: 'low' },
   { x: -41, z: 122, w: 8, d: 0.7, h: 0.7, kind: 'low' },
   { x: -21, z: 100, w: 6, d: 0.7, h: 0.6, kind: 'low' },
-  // scrap heaps (destructible)
-  { x: 4, z: 146, w: 2, d: 1.8, h: 1.2, kind: 'debris', hp: 30 },
+  // scrap heaps (destructible; tracks crush, thrusters glide over). None inside the centre flat.
+  { x: -7, z: 146, w: 2, d: 1.8, h: 1.2, kind: 'debris', hp: 30 },
   { x: -6, z: 131, w: 2.2, d: 2, h: 1.3, kind: 'debris', hp: 35 },
-  { x: 2, z: 119, w: 2, d: 2, h: 1.1, kind: 'debris', hp: 30 },
-  { x: -13, z: 128, w: 2, d: 1.8, h: 1.0, kind: 'debris', hp: 25 },
-  { x: 13, z: 123, w: 2, d: 2, h: 1.2, kind: 'debris', hp: 30 },
+  { x: -13, z: 129, w: 2, d: 1.8, h: 1.0, kind: 'debris', hp: 25 },
   { x: -31, z: 141, w: 2, d: 2, h: 1.2, kind: 'debris', hp: 30 },
   { x: -38, z: 132, w: 2.2, d: 1.8, h: 1.3, kind: 'debris', hp: 35 },
-  { x: -26, z: 119, w: 2, d: 2, h: 1.1, kind: 'debris', hp: 25 },
+  { x: -27, z: 120, w: 2, d: 2, h: 1.1, kind: 'debris', hp: 25 },
   { x: -45, z: 111, w: 2, d: 2, h: 1.2, kind: 'debris', hp: 30 },
   { x: -34, z: 104, w: 2, d: 2, h: 1.0, kind: 'debris', hp: 25 },
   { x: 30, z: 155, w: 2, d: 2, h: 1.1, kind: 'debris', hp: 25 },
   { x: 43, z: 131, w: 2, d: 2, h: 1.2, kind: 'debris', hp: 30 },
-  { x: 24, z: 108, w: 2, d: 2, h: 1.1, kind: 'debris', hp: 25 },
+  { x: 24, z: 106, w: 2, d: 2, h: 1.1, kind: 'debris', hp: 25 },
   { x: -41, z: 151, w: 2, d: 2, h: 1.2, kind: 'debris', hp: 30 },
+  { x: 20, z: 92, w: 2.2, d: 1.8, h: 1.2, kind: 'debris', hp: 30 },
 ];
 
 const junkEnemies: EnemySpawnDef[] = [
-  // a lone, hungry, already-dented scrapper: the first fight
-  { type: 'scrapper', x: -13, z: 139, faction: 'junkLone', battery01: 0.3, hp01: 0.7 },
-  // scrapper gang in the middle of the yard (basic melee arms)
-  { type: 'scrapper', x: -4, z: 125, faction: 'junkA', battery01: 0.4 },
-  { type: 'scrapper', x: 3, z: 129, faction: 'junkA', battery01: 0.45 },
-  { type: 'scrapper', x: -1, z: 115, faction: 'junkA', battery01: 0.35 },
+  // Phase 6.1 tutorial: one isolated, wounded, bare scrapper ~10 m north of the start. A one-armed
+  // player can beat it; its wreck holds two scrap arms (the first graft). Own faction: no friends.
+  { type: 'scrapper', x: 1, z: 146, faction: 'tutorial', hp01: 0.5, armor: 0, battery01: 0.8, loadout: { armL: 'basic_arm', armR: 'basic_arm' } },
+  // gentle ramp: two lone robots, each a bit stronger, before the gangs and packs
+  { type: 'scrapper', x: -15, z: 133, faction: 'junkLone', battery01: 0.5, hp01: 0.8, armor: 0.35 },
+  { type: 'gunner', x: 17, z: 136.5, faction: 'junkLone2', battery01: 0.45, armor: 0.2 },
+  // scrapper gang at the edge of the centre flat (basic melee arms)
+  { type: 'scrapper', x: -3, z: 122, faction: 'junkA', battery01: 0.4 },
+  { type: 'scrapper', x: 4, z: 124, faction: 'junkA', battery01: 0.45 },
+  { type: 'scrapper', x: 0, z: 114, faction: 'junkA', battery01: 0.35 },
   // gunner nest (east): the first gun arm
   { type: 'gunner', x: 32, z: 127, faction: 'junkB', battery01: 0.45 },
-  { type: 'gunner', x: 36, z: 117, faction: 'junkB', battery01: 0.4 },
+  { type: 'gunner', x: 36, z: 117, faction: 'junkB', battery01: 0.4, armor: 0.5 },
   { type: 'scrapper', x: 27, z: 122, faction: 'junkB', battery01: 0.4 },
   // scavengers picking over the graveyard / east wrecks (wheels)
   { type: 'scavenger', x: -36, z: 136, faction: 'scavJ1', archetype: 'scavenger', battery01: 0.35 },
   { type: 'scavenger', x: -43, z: 116, faction: 'scavJ2', archetype: 'scavenger', battery01: 0.4 },
-  { type: 'scavenger', x: 21, z: 149, faction: 'scavJ3', archetype: 'scavenger', battery01: 0.35 },
+  { type: 'scavenger', x: 30, z: 150, faction: 'scavJ3', archetype: 'scavenger', battery01: 0.35 },
   // raider pack A roams the north-west, near the fence gate
   { type: 'raider', x: -20, z: 97, faction: 'packJA', archetype: 'packHunter', pack: 'JA', battery01: 0.45 },
   { type: 'raider', x: -16, z: 98, faction: 'packJA', archetype: 'packHunter', pack: 'JA', battery01: 0.45 },
@@ -138,7 +162,7 @@ const junkEnemies: EnemySpawnDef[] = [
 const junkWrecks: WreckSpawnDef[] = [
   // powered-down robots next to the start: no energy left (scarcity)
   { type: 'scrapper', x: -5, z: 150, loadout: {}, battery: 0, scrap: 1 },
-  { type: 'gunner', x: 9, z: 151, loadout: { armL: 'basic_arm' }, battery: 1, scrap: 1 },
+  { type: 'gunner', x: 9, z: 151, loadout: {}, battery: 1, scrap: 1 }, // Phase 6.1: no free arm (the tutorial fight gives it)
   // graveyard: stripped wrecks with a little left in them
   { type: 'gunner', x: -34, z: 128, loadout: { armL: 'basic_arm' }, battery: 6, scrap: 2 },
   { type: 'rover', x: -40, z: 142, loadout: { legs: 'legs_wheeled' }, battery: 4, scrap: 2 },
@@ -156,6 +180,9 @@ const junkProps: PropDef[] = [
   { kind: 'pylon', x: 46, z: 92, w: 1.6, h: 8, collide: true },
   { kind: 'lamp', x: 30, z: 137, rot: Math.PI },
   { kind: 'pipe', x: -38, z: 104, w: 10, d: 0.9, h: 0.5, color: 0x7a5a3a },
+  // Phase 6.1 (12.2): upper-city screens showing the white skyline + sanctum the player heads for
+  { kind: 'vista', x: 8, z: 140, w: 7, d: 1.4, h: 3, collide: true },
+  { kind: 'vista', x: -15, z: 88, w: 7, d: 1.4, h: 3, collide: true },
 ];
 
 // ====================================================================== region 2: INDUSTRIAL
@@ -187,14 +214,19 @@ const indObstacles: BoxDef[] = [
   { x: 28, z: 47, w: 2, d: 3, h: 2.2, color: COVER },
   { x: 46, z: 40, w: 2, d: 2, h: 2.0, color: COVER },
   // entry yard cover
-  { x: -6, z: 74, w: 3, d: 1.2, h: 1.8 },
+  { x: -6, z: 74, w: 3, d: 1.2, h: 2.2 },
+  // Phase 6.1: container chicane in the west entry yard (tight lanes next to the conveyor)
+  { x: -20, z: 74, w: 6, d: 1.5, h: 2.6, color: COVER },
+  { x: -14, z: 69.5, w: 1.5, d: 3, h: 2.6, color: COVER },
   { x: 20, z: 76, w: 2, d: 2, h: 2.0 },
   // guard post before the upper district wall
   { x: -6, z: 15, w: 5, d: 0.7, h: 0.8, kind: 'low' },
   { x: 6, z: 15, w: 5, d: 0.7, h: 0.8, kind: 'low' },
   { x: -13, z: 11, w: 2, d: 2, h: 2.2, color: COVER },
   { x: 13, z: 11, w: 2, d: 2, h: 2.2, color: COVER },
-  { x: 0, z: 20, w: 3, d: 1.2, h: 1.8, color: COVER },
+  { x: 0, z: 20, w: 3, d: 1.2, h: 2.2, color: COVER },
+  { x: -9, z: 23, w: 2, d: 1.8, h: 1.1, kind: 'debris', hp: 30 },
+  { x: 9, z: 23, w: 2, d: 1.8, h: 1.2, kind: 'debris', hp: 30 },
   { x: -24, z: 16, w: 2.5, d: 2.5, h: 2.2 },
 ];
 
@@ -260,6 +292,7 @@ const indProps: PropDef[] = [
   { kind: 'tank', x: 46, z: 12, w: 4, h: 5, collide: true },
   { kind: 'banner', x: -9, z: 8, w: 1.2, h: 4.5, color: 0x8a9aaa },
   { kind: 'banner', x: 9, z: 8, w: 1.2, h: 4.5, color: 0x8a9aaa },
+  { kind: 'vista', x: 24, z: 9, w: 7, d: 1.4, h: 3, collide: true },
 ];
 
 // ====================================================================== region 3: UPPER DISTRICT
@@ -278,11 +311,16 @@ const upObstacles: BoxDef[] = [
   { x: 46, z: -9, w: 8, d: 0.7, h: 0.8, kind: 'low' },
   { x: -16.5, z: -4, w: 2, d: 1.2, h: 1.8, color: CLEAN },
   { x: 16.5, z: -4, w: 2, d: 1.2, h: 1.8, color: CLEAN },
+  // Phase 6.1: street cover between the row-1 blocks (the plaza stays wide open for wheels)
+  { x: -12, z: -24, w: 1.2, d: 3, h: 2.2, color: CLEAN },
+  { x: 12, z: -24, w: 1.2, d: 3, h: 2.2, color: CLEAN },
+  { x: -21, z: -17, w: 2, d: 2, h: 2.2, color: CLEAN },
+  { x: 21, z: -17, w: 2, d: 2, h: 2.2, color: CLEAN },
   // plaza cover
-  { x: -14, z: -36, w: 3, d: 1.2, h: 1.6, color: CLEAN },
-  { x: 14, z: -36, w: 3, d: 1.2, h: 1.6, color: CLEAN },
-  { x: -10, z: -51, w: 1.2, d: 3, h: 1.6, color: CLEAN },
-  { x: 10, z: -51, w: 1.2, d: 3, h: 1.6, color: CLEAN },
+  { x: -14, z: -36, w: 3, d: 1.2, h: 2.0, color: CLEAN },
+  { x: 14, z: -36, w: 3, d: 1.2, h: 2.0, color: CLEAN },
+  { x: -10, z: -51, w: 1.2, d: 3, h: 2.0, color: CLEAN },
+  { x: 10, z: -51, w: 1.2, d: 3, h: 2.0, color: CLEAN },
   { x: -27, z: -44, w: 2, d: 2, h: 2.0, color: CLEAN },
   { x: 27, z: -44, w: 2, d: 2, h: 2.0, color: CLEAN },
   { x: -38, z: -36, w: 6, d: 0.7, h: 0.8, kind: 'low' },
@@ -326,17 +364,17 @@ const upWrecks: WreckSpawnDef[] = [
 const upProps: PropDef[] = [
   ...gateProps(0, -85, 10),
   // row 1 blocks
-  { kind: 'block', x: -34, z: -20, w: 16, d: 16, h: 9, collide: true },
-  { kind: 'block', x: 0, z: -20, w: 14, d: 16, h: 11, collide: true },
-  { kind: 'block', x: 34, z: -20, w: 16, d: 16, h: 9, collide: true },
+  { kind: 'block', x: -34, z: -20, w: 16, d: 16, h: 9, collide: true, color: UPPER },
+  { kind: 'block', x: 0, z: -20, w: 14, d: 16, h: 11, collide: true, color: UPPER },
+  { kind: 'block', x: 34, z: -20, w: 16, d: 16, h: 9, collide: true, color: UPPER },
   // row 2 blocks
-  { kind: 'block', x: -30, z: -66, w: 22, d: 14, h: 10, collide: true, color: 0x646c78 },
-  { kind: 'block', x: 30, z: -66, w: 22, d: 14, h: 10, collide: true, color: 0x646c78 },
+  { kind: 'block', x: -30, z: -66, w: 22, d: 14, h: 10, collide: true, color: UPPER2 },
+  { kind: 'block', x: 30, z: -66, w: 22, d: 14, h: 10, collide: true, color: UPPER2 },
   // plaza statue (the old founder robot)
   { kind: 'statue', x: 0, z: -42, w: 4, d: 4, h: 6, collide: true },
   // checkpoint booths & banners of the monopoly guard
-  { kind: 'block', x: -16.5, z: 1, w: 3, d: 3, h: 3, collide: true, color: 0x8a929c },
-  { kind: 'block', x: 16.5, z: 1, w: 3, d: 3, h: 3, collide: true, color: 0x8a929c },
+  { kind: 'block', x: -16.5, z: 1, w: 3, d: 3, h: 3, collide: true, color: UPPER },
+  { kind: 'block', x: 16.5, z: 1, w: 3, d: 3, h: 3, collide: true, color: UPPER },
   { kind: 'banner', x: -7.5, z: -12, w: 1.4, h: 6, color: 0xd0d6e0 },
   { kind: 'banner', x: 7.5, z: -12, w: 1.4, h: 6, color: 0xd0d6e0 },
   { kind: 'banner', x: -19, z: -58, w: 1.4, h: 6, color: 0xd0d6e0 },
@@ -397,6 +435,9 @@ const plantProps: PropDef[] = [
   { kind: 'lamp', x: 8, z: -150, rot: Math.PI },
   { kind: 'lamp', x: -20, z: -92, rot: 0 },
   { kind: 'lamp', x: 20, z: -92, rot: Math.PI },
+  // Phase 6.1 (12.2): the upper city + refinery sanctum beyond the north edge (no collision). Not
+  // visible from the 45 deg gameplay camera; kept for an intro / ending shot.
+  { kind: 'skyline', x: 0, z: -205, w: 110 },
 ];
 
 // ====================================================================== the level
@@ -417,6 +458,7 @@ export const CAMPAIGN_LEVEL: LevelDef = {
     { id: 'c_grave', x: -36, z: 146, w: 8, d: 4, color: 0, small: true },
     { id: 'c_nest', x: 32, z: 136, w: 8, d: 4, color: 0, small: true },
     { id: 'c_pack', x: -21, z: 104, w: 8, d: 4, color: 0, small: true },
+    { id: 'c_alley', x: -18, z: 130, w: 8, d: 4, color: 0, small: true },
     { id: 'c_yard', x: -4, z: 82, w: 8, d: 4, color: 0, small: true },
     { id: 'c_detour', x: -43.5, z: 66, w: 8, d: 4, color: 0, small: true },
     { id: 'c_walk', x: -30.5, z: 66, w: 8, d: 4, color: 0, small: true },
@@ -434,6 +476,8 @@ export const CAMPAIGN_LEVEL: LevelDef = {
   rough: [
     { x: -34, z: 128, w: 14, d: 22 },   // junkyard graveyard
     { x: 1, z: 44.5, w: 26, d: 37 },    // industrial scrap-heap field
+    { x: -45, z: 46, w: 9, d: 18 },     // Phase 6.1: scrap-strewn west detour
+    { x: -36, z: 71, w: 10, d: 6 },     // Phase 6.1: entry yard spill by the conveyor
   ],
   enemies: [...junkEnemies, ...indEnemies, ...upEnemies, ...plantEnemies],
   wrecks: [...junkWrecks, ...indWrecks, ...upWrecks],

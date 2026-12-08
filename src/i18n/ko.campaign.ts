@@ -12,6 +12,7 @@ export const KO_CAMPAIGN: Record<string, string> = {
   'zone.c_grave': '잔해 무덤',
   'zone.c_nest': '사수 둥지',
   'zone.c_pack': '약탈꾼 무리 출몰',
+  'zone.c_alley': '고철 골목 (도보)',
   'zone.c_yard': '하역장',
   'zone.c_detour': '우회로 (도보)',
   'zone.c_walk': '끊어진 통로 (추진기)',
