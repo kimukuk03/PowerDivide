@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { RobotRig } from '../../robot/rig';
-import type { HeadKind } from '../../robot/contract';
+import { RobotRig, type RigMotion } from '../../robot/rig';
+import type { ArmorZone, BackDrive, HeadKind, RobotLook } from '../../robot/contract';
 import { ANIM_CLIPS, type AnimClip } from '../../robot/anim/clips';
 import { PARTS } from '../../config/parts';
 import { ENEMIES } from '../../config/enemies';
@@ -9,13 +9,22 @@ import { LIGHTING, type LightingPreset } from '../../config/lighting';
 import { CAMERA_PRESETS } from '../../core/cameraRig';
 import { enemyName, partName } from '../../i18n';
 import { CSS } from './style';
+import { ReviewFx } from './fx';
 
 /**
  * Phase 6 review page (art-preview.html): appearance AND animation of the REAL game rig.
  *
  * Everything is built through public APIs only: new RobotRig({ look }) with config/looks.ts,
- * rig.setPart / setHeld, rig.armor.forceStage, ANIM_CLIPS (robot/anim/clips.ts) and LIGHTING
- * presets. So whatever the body / joint / tool modules produce in the game is what this page shows.
+ * rig.setPart / setHeld, rig.armor.forceStage / paint / setCoverage, rig.backDrive, rig.overdrive,
+ * ANIM_CLIPS (robot/anim/clips.ts) and LIGHTING presets. So whatever the body / joint / tool modules
+ * produce in the game is what this page shows.
+ *
+ * Phase 6.1:
+ * - default camera = the game's 45° view; framing auto-fits the robots' real bounding boxes
+ * - clips play in place (root motion is cancelled by a "treadmill" node) and keep the loadout
+ * - a small effects sink shows debris / welds / sparks / smoke / overdrive arcs like the game
+ * - capture presets (`?preset=tiers&capture=1` ...) lay several robots out for `npm run review:art`;
+ *   `window.__review.ready` turns true once the scene has settled.
  *
  * Accessibility for automated browser review: every control is a real <button> / <select> with a
  * Korean label, aria-label, aria-pressed on toggles, stable ids (clip-walk, stage-2, ...) and a
@@ -24,10 +33,11 @@ import { CSS } from './style';
  */
 
 // ------------------------------------------------------------------ data
-type Mode = 'single' | 'heads' | 'legs' | 'weapons' | 'armorFrame' | 'stages' | 'lower' | 'upper';
-type View = 'front' | 'side' | 'back' | 'quarter';
+type Mode = 'single' | 'heads' | 'legs' | 'weapons' | 'armorFrame' | 'stages' | 'lower' | 'upper' | 'custom';
+type View = 'game' | 'front' | 'side' | 'back' | 'quarter' | 'backq';
 type Light = 'legacy' | 'phase6' | 'split';
 type ArmSlot = 'armL' | 'armR';
+type SkinSlot = 'armL' | 'armR' | 'legs' | 'extra' | 'core';
 
 interface RobotCfg {
   role: string; // 'player' or an ENEMIES id
@@ -38,6 +48,25 @@ interface RobotCfg {
   stage: number;
   head?: HeadKind;
   title: string;
+  /** Phase 6.1 capture presets ------------------------------------------------ */
+  note?: string;
+  core?: string | null;
+  /** Real damage (hp 0..1) instead of a forced stage. */
+  hp?: number;
+  coverage?: number;
+  /** Part built with a donor role's look (colour inheritance). */
+  skins?: Partial<Record<SkinSlot, string>>;
+  /** Armour zones repainted with a donor role's look. */
+  paint?: [ArmorZone[], string][];
+  back?: Partial<BackDrive>;
+  overdrive?: number;
+  /** Per-robot clip (frozen at clipT when given). */
+  clip?: string;
+  clipT?: number;
+  /** Per-robot driver replacing any clip (called every frame; must call rig.update). */
+  live?: (rig: RobotRig, t: number, dt: number) => void;
+  /** Extra space before this robot (groups). */
+  gap?: number;
 }
 
 const PLAYER_COLORS = { bodyColor: 0xc8cdd3, eyeColor: 0x60ffb0 };
@@ -48,11 +77,13 @@ const HEAD_LABEL: Record<HeadKind, string> = {
 };
 const MODE_LABEL: Record<Mode, string> = {
   single: '단일 모델', heads: '역할 머리 비교', legs: '하체 비교', weapons: '무기 조합 비교',
-  armorFrame: '장갑 vs 골격', stages: '손상 단계 0~4', lower: '하층 라인업', upper: '상층 라인업',
+  armorFrame: '장갑 vs 골격', stages: '손상 단계 0~4', lower: '하층 라인업', upper: '상층 라인업', custom: '캡처 프리셋',
 };
-const VIEW_LABEL: Record<View, string> = { front: '정면', side: '측면 (왼쪽)', back: '후면', quarter: '쿼터뷰' };
-const VIEW_YAW: Record<View, number> = { front: 0, side: -90, back: 180, quarter: 35 };
-const VIEW_ELEV: Record<View, number> = { front: 8, side: 8, back: 8, quarter: 40 };
+const VIEW_LABEL: Record<View, string> = {
+  game: '게임 시점 45°', front: '정면', side: '측면 (왼쪽)', back: '후면', quarter: '쿼터뷰 45°', backq: '후면 쿼터',
+};
+const VIEW_YAW: Record<View, number> = { game: 0, front: 0, side: -90, back: 180, quarter: 35, backq: 145 };
+const VIEW_ELEV: Record<View, number> = { game: 45, front: 8, side: 8, back: 8, quarter: 45, backq: 35 };
 const LIGHT_LABEL: Record<Light, string> = { legacy: '기존 조명 (Phase 1~5)', phase6: 'Phase 6 조명', split: '좌우 비교 (기존 | Phase 6)' };
 const STAGE_LABEL = ['0 · 완전 장갑', '1 · 어깨·가슴 외판 손실', '2 · 팔·다리 장갑 손실', '3 · 대부분 손실', '4 · 골격만'];
 const SPEEDS: [string, number][] = [['025', 0.25], ['05', 0.5], ['1', 1], ['2', 2]];
@@ -60,17 +91,22 @@ const SPEEDS: [string, number][] = [['025', 0.25], ['05', 0.5], ['1', 1], ['2', 
 const ARM_IDS = [...Object.values(PARTS).filter((p) => p.slotType === 'arm' && !p.held).map((p) => p.id), ...Object.values(PARTS).filter((p) => p.held).map((p) => p.id)];
 const LEGS_IDS = Object.values(PARTS).filter((p) => p.slotType === 'legs').map((p) => p.id);
 const EXTRA_IDS = Object.values(PARTS).filter((p) => p.slotType === 'extra').map((p) => p.id);
+const CORE_IDS = Object.values(PARTS).filter((p) => p.slotType === 'core').map((p) => p.id);
 const ROLE_IDS = ['player', ...Object.keys(ENEMIES)];
 const roleName = (r: string) => (r === 'player' ? '플레이어' : enemyName(r));
 const pName = (id: string | null) => (id ? partName(id) : '없음');
+const has = (id: string) => !!PARTS[id];
 
-// Game-size inset candidates (pitch, FOV, distance). 52 / 65 = CAMERA_PRESETS, 35 / 45 = extra candidates.
-const presetFor = (pitch: number) => CAMERA_PRESETS.find((p) => p.type === 'persp' && p.pitchDeg === pitch);
-const INSET_CANDIDATES = [35, 45, 52, 65].map((pitch) => {
-  const p = presetFor(pitch);
-  return { pitch, fov: p?.fov ?? 40, dist: p?.distance ?? 20 };
+// Game-size inset candidates: the game's real camera presets (45° = Phase 6.1 default).
+const INSET_CANDIDATES = ['persp35', 'persp45', 'persp52', 'persp65'].map((key) => {
+  const p = CAMERA_PRESETS.find((c) => c.key === key);
+  return { pitch: p?.pitchDeg ?? 45, fov: p?.fov ?? 40, dist: p?.distance ?? 19 };
 });
 const INSET_TILE = 170;
+
+const params = new URLSearchParams(location.search);
+const CAPTURE = params.get('capture') === '1';
+const CAP_HEAD = CAPTURE ? 72 : 0;
 
 interface State {
   mode: Mode;
@@ -79,6 +115,7 @@ interface State {
   armR: string;
   legs: string;
   extra: string;
+  core: string;
   stage: number;
   view: View;
   yaw: number;
@@ -92,12 +129,21 @@ interface State {
   speed: number;
   t: number;
   target: number;
+  /** Phase 6.1: cancel clip root motion (walk in place). */
+  inPlace: boolean;
+  /** Phase 6.1: world effects (debris, welds, sparks, smoke). */
+  fx: boolean;
+  /** Capture presets: robots + framing band (fraction of the bounding box height). */
+  custom: RobotCfg[];
+  fitY: [number, number];
+  caption: string;
 }
 
 const state: State = {
-  mode: 'single', role: 'player', armL: 'basic_arm', armR: 'basic_arm', legs: 'legs_biped', extra: '',
-  stage: 0, view: 'front', yaw: 0, zoom: 1, light: 'phase6', inset: true, winH: 900,
-  clipId: null, playing: true, loop: true, speed: 1, t: 0, target: 0,
+  mode: 'single', role: 'player', armL: 'basic_arm', armR: 'basic_arm', legs: 'legs_biped', extra: '', core: '',
+  stage: 0, view: 'game', yaw: 0, zoom: 1, light: 'phase6', inset: !CAPTURE, winH: 900,
+  clipId: null, playing: true, loop: true, speed: 1, t: 0, target: 0, inPlace: true, fx: true,
+  custom: [], fitY: [0, 1], caption: '',
 };
 
 // ------------------------------------------------------------------ DOM helpers
@@ -143,11 +189,13 @@ function selectField(parent: HTMLElement, id: string, label: string, opts: [stri
 const styleEl = document.createElement('style');
 styleEl.textContent = CSS;
 document.head.appendChild(styleEl);
-document.title = 'POWER DIVIDE — Phase 6 외형·애니메이션 검수';
+document.title = 'POWER DIVIDE — Phase 6.1 외형·애니메이션 검수';
+if (CAPTURE) document.body.classList.add('capture');
 const app = document.getElementById('art-app')!;
 app.innerHTML = `
-  <aside id="ctrl" aria-label="검수 조작"><h1>POWER DIVIDE <span>Phase 6 외형·애니메이션 검수 (실제 게임 리그)</span></h1></aside>
+  <aside id="ctrl" aria-label="검수 조작"><h1>POWER DIVIDE <span>Phase 6.1 외형·애니메이션 검수 (실제 게임 리그)</span></h1></aside>
   <main id="view" aria-label="미리보기">
+    <header id="cap-head"><h1 id="cap-title"></h1><p id="cap-sub"></p></header>
     <div id="labels"></div>
     <dl id="readout" aria-label="현재 선택 정보"></dl>
     <div id="status" role="status" aria-live="polite"></div>
@@ -168,7 +216,7 @@ function announce(msg: string) {
 
 // ------------------------------------------------------------------ scene
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+renderer.setPixelRatio(CAPTURE ? 1 : Math.min(window.devicePixelRatio, 1.5));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.autoClear = false;
@@ -192,6 +240,7 @@ scene.add(ground);
 const grid = new THREE.GridHelper(60, 60, 0x4a4c50, 0x34363a);
 grid.position.y = 0.004;
 scene.add(grid);
+const fx = new ReviewFx(scene);
 
 const cam = new THREE.PerspectiveCamera(30, 1, 0.1, 300);
 const gameCam = new THREE.PerspectiveCamera(40, 16 / 9, 0.5, 250);
@@ -216,51 +265,87 @@ function applyLighting(L: LightingPreset, focus: THREE.Vector3) {
 }
 
 // ------------------------------------------------------------------ robots
-interface Bot { cfg: RobotCfg; rig: RobotRig; holder: THREE.Group; scale: number; label: HTMLButtonElement }
+interface Bot {
+  cfg: RobotCfg;
+  rig: RobotRig;
+  /** position + view yaw */
+  holder: THREE.Group;
+  /** cancels clip root motion (walk in place) */
+  tread: THREE.Group;
+  scale: number;
+  label: HTMLButtonElement;
+  /** own clip time (per-robot clips / live drivers) */
+  t: number;
+  frozen: boolean;
+  /** world-space bounds (grows while a clip plays; reset on rebuild / clip / view change) */
+  box: THREE.Box3;
+}
 let bots: Bot[] = [];
 
 const scaleOf = (role: string) => (role === 'player' ? 1 : ENEMIES[role]?.scale ?? 1);
+const colorsOf = (role: string) => (role === 'player' || !ENEMIES[role] ? PLAYER_COLORS : ENEMIES[role]);
+function lookOf(role: string): RobotLook {
+  const c = colorsOf(role);
+  return lookFor(role === 'player' ? null : role, c.bodyColor, c.eyeColor);
+}
 
 function applyLoadout(rig: RobotRig, cfg: RobotCfg) {
+  const skin = (slot: SkinSlot) => (cfg.skins?.[slot] ? { look: lookOf(cfg.skins[slot]!) } : null);
   for (const slot of ['armL', 'armR'] as ArmSlot[]) {
     const id = cfg[slot];
     if (id && PARTS[id]?.held) {
-      rig.setPart(slot, 'basic_arm');
+      rig.setPart(slot, 'basic_arm', skin(slot));
       rig.setHeld(slot, id);
     } else {
       rig.setHeld(slot, null);
-      rig.setPart(slot, id === 'stub' ? null : id);
+      rig.setPart(slot, id === 'stub' ? null : id, skin(slot));
     }
   }
-  rig.setPart('extra', cfg.extra);
-  rig.setPart('legs', cfg.legs);
-  rig.armor.forceStage(cfg.stage);
+  rig.setPart('extra', cfg.extra, skin('extra'));
+  rig.setPart('legs', cfg.legs, skin('legs'));
+  if (cfg.core !== undefined) rig.setPart('core', cfg.core, skin('core'));
+  for (const [zones, donor] of cfg.paint ?? []) rig.armor.paint(zones, lookOf(donor));
+  if (cfg.hp !== undefined) {
+    rig.armor.forceStage(null);
+    rig.setDamage(cfg.hp);
+  } else rig.armor.forceStage(cfg.stage);
+  if (cfg.coverage !== undefined) rig.armor.setCoverage(cfg.coverage);
+  if (cfg.back) Object.assign(rig.backDrive, cfg.back);
+  rig.overdrive = cfg.overdrive ?? 0;
 }
 
+const _box = new THREE.Box3();
+const _size = new THREE.Vector3();
+
 function buildBot(cfg: RobotCfg): Omit<Bot, 'label'> {
-  const colors = cfg.role === 'player' ? PLAYER_COLORS : ENEMIES[cfg.role];
+  const colors = colorsOf(cfg.role);
   const look = lookFor(cfg.role === 'player' ? null : cfg.role, colors.bodyColor, colors.eyeColor);
   if (cfg.head) look.head = cfg.head;
   const scale = scaleOf(cfg.role);
   const rig = new RobotRig({ bodyColor: colors.bodyColor, eyeColor: colors.eyeColor, scale, look });
   rig.root.traverse((o) => { if ((o as THREE.Mesh).isMesh) { o.castShadow = true; o.receiveShadow = true; } });
-  applyLoadout(rig, cfg);
   const holder = new THREE.Group();
-  holder.add(rig.root);
+  const tread = new THREE.Group();
+  holder.add(tread);
+  tread.add(rig.root);
   scene.add(holder);
-  return { cfg, rig, holder, scale };
+  rig.fx = state.fx ? fx : null;
+  applyLoadout(rig, cfg);
+  return { cfg, rig, holder, tread, scale, t: 0, frozen: false, box: new THREE.Box3() };
 }
 
 const selCfg = (over: Partial<RobotCfg> = {}): RobotCfg => ({
   role: state.role, armL: state.armL, armR: state.armR, legs: state.legs, extra: state.extra || null,
+  ...(state.core ? { core: state.core } : {}),
   stage: state.stage, title: roleName(state.role), ...over,
 });
 
-function enemyCfg(id: string): RobotCfg {
+function enemyCfg(id: string, over: Partial<RobotCfg> = {}): RobotCfg {
   const d = ENEMIES[id];
   return {
     role: id, armL: d.parts.armL ?? null, armR: d.parts.armR ?? null, legs: d.parts.legs ?? null, extra: d.parts.extra ?? null,
-    stage: state.stage, title: `${enemyName(id)} ×${d.scale}`,
+    ...(d.parts.core ? { core: d.parts.core } : {}),
+    stage: state.stage, title: `${enemyName(id)} ×${d.scale}`, ...over,
   };
 }
 
@@ -276,56 +361,92 @@ function lineup(): RobotCfg[] {
     case 'lower':
     case 'upper': {
       const ids = Object.keys(ENEMIES).filter((id) => (ROLE_LOOKS[id]?.tier ?? 'lower') === state.mode);
-      const list = ids.map(enemyCfg);
+      const list = ids.map((id) => enemyCfg(id));
       if (state.mode === 'lower') list.unshift({ ...selCfg({ role: 'player', armL: 'basic_arm', armR: 'basic_arm', legs: 'legs_biped', extra: null }), title: '플레이어 (기본)' });
       return list;
     }
+    case 'custom': return state.custom.map((c) => ({ ...c }));
   }
 }
 
 function disposeBots() {
-  const clip = currentClip();
   for (const b of bots) {
-    clip?.reset?.(b.rig);
+    clipOf(b)?.reset?.(b.rig);
     b.rig.dispose();
     b.holder.removeFromParent();
     b.label.remove();
   }
   bots = [];
+  fx.clear();
+}
+
+/** Width (m) a robot needs in the row: its real bounding box (any yaw), plus a margin. */
+function footprint(rig: RobotRig): number {
+  rig.root.updateMatrixWorld(true);
+  _box.setFromObject(rig.root).getSize(_size);
+  return Math.max(_size.x, _size.z, 0.8) + 0.5;
 }
 
 function rebuild() {
   disposeBots();
   const cfgs = lineup();
-  // place side by side, spacing by scale
-  const widths = cfgs.map((c) => 1.35 * scaleOf(c.role) + 0.55);
+  const built = cfgs.map((cfg) => buildBot(cfg));
+  // place side by side by the real model size (large robots never overlap their neighbours)
+  const widths = built.map((b, i) => footprint(b.rig) + (i > 0 ? cfgs[i].gap ?? 0 : 0));
   const total = widths.reduce((a, b) => a + b, 0);
   let x = -total / 2;
-  cfgs.forEach((cfg, i) => {
-    const b = buildBot(cfg);
-    b.holder.position.x = x + widths[i] / 2;
-    x += widths[i];
+  built.forEach((b, i) => {
+    const cfg = b.cfg;
+    x += i > 0 ? cfg.gap ?? 0 : 0;
+    const w = widths[i] - (i > 0 ? cfg.gap ?? 0 : 0);
+    b.holder.position.x = x + w / 2;
+    x += w;
     const label = el('button', { type: 'button', class: 'rlabel', id: `robot-${i}`, 'aria-label': `로봇 선택: ${cfg.title}` }, cfg.title);
+    if (cfg.note) label.appendChild(el('small', {}, cfg.note));
     label.addEventListener('click', () => { state.target = i; announce(`선택: ${cfg.title}`); syncUi(); });
     labelsEl.appendChild(label);
     bots.push({ ...b, label });
   });
-  state.target = Math.min(state.target, bots.length - 1);
-  const clip = currentClip();
-  if (clip) for (const b of bots) clip.setup?.(b.rig);
+  state.target = Math.max(0, Math.min(state.target, bots.length - 1));
   applyYaw();
+  const clip = currentClip();
+  for (const b of bots) {
+    if (b.cfg.live) continue;
+    const own = b.cfg.clip ? ANIM_CLIPS.find((c) => c.id === b.cfg.clip) : null;
+    if (own) {
+      own.setup?.(b.rig);
+      if (b.cfg.clipT !== undefined) freezeAt(b, own, b.cfg.clipT);
+    } else clip?.setup?.(b.rig);
+  }
+  resetFraming();
+}
+
+/** Plays a clip from 0 to t with a fixed step (deterministic still) and freezes the robot there. */
+function freezeAt(b: Bot, clip: AnimClip, t: number) {
+  const step = 1 / 60;
+  let tt = 0;
+  clip.step(b.rig, 0, step);
+  while (tt + step <= t) {
+    tt += step;
+    b.rig.setCoreLevel(1);
+    clip.step(b.rig, tt, step);
+  }
+  b.t = t;
+  b.frozen = true;
+  syncTread(b);
 }
 
 function applyYaw() {
   const yaw = THREE.MathUtils.degToRad(VIEW_YAW[state.view] + state.yaw);
   for (const b of bots) b.holder.rotation.y = yaw;
+  resetFraming();
 }
 
 function applyStage() {
-  const perBot = state.mode === 'armorFrame' || state.mode === 'stages';
+  const perBot = state.mode === 'armorFrame' || state.mode === 'stages' || state.mode === 'custom';
   for (const b of bots) {
     if (!perBot) b.cfg.stage = state.stage;
-    b.rig.armor.forceStage(b.cfg.stage);
+    if (b.cfg.hp === undefined) b.rig.armor.forceStage(b.cfg.stage);
   }
 }
 
@@ -334,10 +455,20 @@ function currentClip(): AnimClip | null {
   return state.clipId ? ANIM_CLIPS.find((c) => c.id === state.clipId) ?? null : null;
 }
 
+/** The clip a robot plays: its own (capture presets) or the page's selected clip. */
+function clipOf(b: Bot): AnimClip | null {
+  if (b.cfg.live) return null;
+  if (b.cfg.clip) return ANIM_CLIPS.find((c) => c.id === b.cfg.clip) ?? null;
+  return currentClip();
+}
+
+const followsPageClip = (b: Bot) => !b.cfg.live && !b.cfg.clip;
+
 /** Switch clip: previous clip's reset(), restore the selected loadout, then the new clip's setup(). */
 function selectClip(id: string | null) {
   const prev = currentClip();
   for (const b of bots) {
+    if (!followsPageClip(b)) continue;
     prev?.reset?.(b.rig);
     applyLoadout(b.rig, b.cfg);
   }
@@ -347,15 +478,18 @@ function selectClip(id: string | null) {
   state.playing = true;
   if (clip) {
     state.loop = clip.loop;
-    for (const b of bots) clip.setup?.(b.rig);
+    for (const b of bots) if (followsPageClip(b)) clip.setup?.(b.rig);
     announce(`애니메이션 재생: ${clip.label}`);
   } else announce('애니메이션 정지 (기본 자세)');
+  fx.clear();
+  resetFraming();
 }
 
 function restartClip() {
   const clip = currentClip();
   if (!clip) return;
   for (const b of bots) {
+    if (!followsPageClip(b)) continue;
     clip.reset?.(b.rig);
     applyLoadout(b.rig, b.cfg);
     clip.setup?.(b.rig);
@@ -366,29 +500,75 @@ function restartClip() {
   announce(`처음부터 재생: ${clip.label}`);
 }
 
-const IDLE = { speed: 0, speed01: 0, moveYaw: 0, aimYaw: 0 };
+const IDLE: RigMotion = { speed: 0, speed01: 0, moveYaw: 0, aimYaw: 0 };
+
+/** Walk in place: the treadmill node cancels the clip's root motion (the gait still sees it). */
+function syncTread(b: Bot) {
+  const p = b.rig.root.position;
+  if (state.inPlace) b.tread.position.set(-p.x, 0, -p.z);
+  else b.tread.position.set(0, 0, 0);
+}
 
 function stepAnimation(dt: number) {
   const clip = currentClip();
-  if (!clip) {
-    for (const b of bots) b.rig.update(dt, IDLE);
-    return;
+  let ended = false;
+  if (clip && state.playing) {
+    state.t += dt * state.speed;
+    if (state.t > clip.duration) {
+      if (state.loop) state.t %= clip.duration;
+      else { state.t = clip.duration; ended = true; }
+    }
   }
-  if (!state.playing) return;
   const sdt = dt * state.speed;
-  state.t += sdt;
-  if (state.t > clip.duration) {
-    if (state.loop) state.t %= clip.duration;
-    else { state.t = clip.duration; state.playing = false; announce(`재생 완료: ${clip.label}`); syncUi(); }
+  for (const b of bots) {
+    if (b.frozen) continue;
+    b.rig.setCoreLevel(1); // full battery, like a fresh game robot (the game drives this every frame)
+    if (b.cfg.live) {
+      b.t += sdt;
+      b.cfg.live(b.rig, b.t, sdt);
+    } else if (b.cfg.clip) {
+      const own = clipOf(b);
+      if (own) {
+        b.t += sdt;
+        own.step(b.rig, own.loop ? b.t % own.duration : Math.min(b.t, own.duration), sdt);
+      }
+    } else if (!clip) b.rig.update(dt, IDLE);
+    else if (state.playing) clip.step(b.rig, state.t, sdt);
+    syncTread(b);
   }
-  for (const b of bots) clip.step(b.rig, state.t, sdt);
+  if (ended) { state.playing = false; announce(`재생 완료: ${clip!.label}`); syncUi(); }
+  fx.update(dt);
 }
 
 // ------------------------------------------------------------------ presets
-interface Preset { id: string; label: string; apply: () => void }
+interface Preset { id: string; label: string; apply: () => void; capture?: boolean; settle?: number }
 const setLoadout = (role: string, armL: string, armR: string, legs: string, extra = '') => Object.assign(state, { role, armL, armR, legs, extra });
+
+const P = (over: Partial<RobotCfg> & { title: string }): RobotCfg => ({
+  role: 'player', armL: 'basic_arm', armR: 'basic_arm', legs: 'legs_biped', extra: null, stage: 0, ...over,
+});
+const stillMotion = (ability: boolean): RigMotion => ({ speed: 0, speed01: 0, moveYaw: 0, aimYaw: 0, ability });
+
+function custom(caption: string, view: View, cfgs: RobotCfg[], fitY: [number, number] = [0, 1]) {
+  Object.assign(state, { mode: 'custom', view, custom: cfgs, fitY, caption, stage: 0, clipId: null });
+}
+
+/** Representative robots per campaign region (lower = junk yard, mid = industrial, upper = upper district). */
+const TIERS: [string, string[]][] = [
+  ['하층', ['scrapper', 'raider', 'scavenger', 'gunner']],
+  ['중층', ['worker', 'rover', 'hopper', 'juggernaut']],
+  ['상층', ['warden', 'sentinel', 'lancer', 'enforcer', 'guardian']],
+];
+
+const BACKS: [string, string, Partial<BackDrive>, string][] = [
+  ['back_autogun', '어깨 자동포', { yaw: 0.5, deploy: 1, since: 0.03 }, '조준·사격'],
+  ['back_shield', '등 방패 암', { yaw: -0.7, deploy: 1 }, '전개(측면 방어)'],
+  ['back_maint', '정비 보조팔', { deploy: 1, work: 0.5 }, '전개·용접'],
+  ['back_harpoon', '작살 발사기', { yaw: 0.3, deploy: 1, out: true }, '발사(작살 나감)'],
+];
+
 const PRESETS: Preset[] = [
-  { id: 'preset-player', label: '플레이어 기본', apply: () => { setLoadout('player', 'basic_arm', 'basic_arm', 'legs_biped'); Object.assign(state, { mode: 'single', stage: 0, view: 'front' }); } },
+  { id: 'preset-player', label: '플레이어 기본', apply: () => { setLoadout('player', 'basic_arm', 'basic_arm', 'legs_biped'); Object.assign(state, { mode: 'single', stage: 0, view: 'game' }); } },
   { id: 'preset-hammer-cannon', label: '해머+기관포 궤도', apply: () => { setLoadout('player', 'hammer_arm', 'blaster_arm', 'legs_tracked'); Object.assign(state, { mode: 'single', view: 'quarter' }); } },
   { id: 'preset-shield-rivet', label: '방패+리벳건 경비', apply: () => { setLoadout('warden', 'shield_arm', 'gun_arm', 'legs_biped'); Object.assign(state, { mode: 'single', view: 'quarter' }); } },
   { id: 'preset-armor-frame', label: '장갑 vs 골격', apply: () => { Object.assign(state, { mode: 'armorFrame', view: 'front' }); } },
@@ -396,14 +576,111 @@ const PRESETS: Preset[] = [
   { id: 'preset-lineup', label: '역할 라인업 (하층)', apply: () => { Object.assign(state, { mode: 'lower', view: 'quarter', stage: 0 }); } },
   { id: 'preset-lineup-upper', label: '역할 라인업 (상층)', apply: () => { Object.assign(state, { mode: 'upper', view: 'quarter', stage: 0 }); } },
   { id: 'preset-heads', label: '역할 머리 비교', apply: () => { setLoadout('player', 'basic_arm', 'basic_arm', 'legs_biped'); Object.assign(state, { mode: 'heads', view: 'front', stage: 0 }); } },
+
+  // ---- Phase 6.1 capture presets (npm run review:art); also usable interactively
+  {
+    id: 'preset-tiers', label: '[캡처] 티어 비교', capture: true,
+    apply: () => custom('티어 비교 — 하층 / 중층 / 상층 대표 로봇 (게임 45° 시점, 실제 크기 비율)', 'game',
+      TIERS.flatMap(([tier, ids], gi) => ids.filter((id) => ENEMIES[id]).map((id, i) => enemyCfg(id, { stage: 0, title: `${tier} · ${enemyName(id)}`, note: `×${ENEMIES[id].scale}`, gap: i === 0 && gi > 0 ? 1.2 : 0 })))),
+  },
+  {
+    id: 'preset-lowerbody', label: '[캡처] 하체 비교', capture: true,
+    apply: () => custom('하체 비교 — 보행 / 캐터필러 / 추진기 / 바퀴 (같은 상체)', 'quarter',
+      ['legs_biped', 'legs_tracked', 'legs_thruster', 'legs_wheeled'].filter(has).map((l) => P({ legs: l, title: partName(l) }))),
+  },
+  {
+    id: 'preset-damage', label: '[캡처] 손상 단계', capture: true, settle: 3,
+    apply: () => custom('손상 단계 — 완전 장갑 → 외판 손실 → 골격 노출 → 스파크·연기', 'game', [
+      P({ stage: 0, title: '단계 0', note: '완전 장갑' }),
+      P({ stage: 1, title: '단계 1', note: '어깨·가슴 외판 손실' }),
+      P({ stage: 2, title: '단계 2', note: '팔·다리 장갑 손실' }),
+      P({ stage: 3, title: '단계 3', note: '대부분 손실 · 간헐 스파크' }),
+      P({ stage: 4, title: '단계 4', note: '골격만 · 스파크·연기·코어 깜빡임' }),
+    ]),
+  },
+  {
+    id: 'preset-parts', label: '[캡처] 파츠 조합', capture: true,
+    apply: () => custom('파츠 조합 — 좌우 다른 무기 · 등 부착물 · 하체 혼합', 'game', [
+      P({ armL: 'gun_arm', armR: 'hammer_arm', legs: 'legs_tracked', title: '리벳건 / 해머', note: '캐터필러' }),
+      P({ armL: 'shield_arm', armR: 'laser_arm', legs: 'legs_wheeled', extra: 'back_autogun', title: '방패 / 레이저', note: '바퀴 · 어깨 자동포' }),
+      P({ armL: 'mg_arm', armR: 'blaster_arm', legs: 'legs_thruster', extra: 'back_harpoon', title: '기관총 / 기관포', note: '추진기 · 작살' }),
+      P({ armL: 'scrap_plate', armR: 'gun_arm', extra: 'back_shield', title: '철판(쥠) / 리벳건', note: '보행 · 등 방패 암' }),
+      P({ armL: 'hammer_arm', armR: 'hammer_arm', legs: 'legs_tracked', extra: 'back_maint', title: '해머 / 해머', note: '캐터필러 · 정비 보조팔' }),
+      P({ armL: 'stub', armR: 'blaster_arm', legs: 'legs_wheeled', core: 'core_military', title: '빈 소켓 / 기관포', note: '바퀴 · 군용 코어' }),
+    ].filter((c) => [c.armL, c.armR, c.legs, c.extra, c.core].every((id) => !id || id === 'stub' || has(id)))),
+  },
+  {
+    id: 'preset-anim', label: '[캡처] 애니메이션 상태', capture: true,
+    apply: () => {
+      const base = { armL: 'gun_arm', armR: 'basic_arm' };
+      custom('애니메이션 상태 — 실제 클립의 한 순간 (고정 시간 정지 화면)', 'quarter', [
+        P({ ...base, clip: 'idle', clipT: 1.0, title: '대기' }),
+        P({ ...base, clip: 'walk', clipT: 0.62, title: '보행', note: '제자리 보행' }),
+        P({ ...base, clip: 'hammer', clipT: 0.5, title: '해머 공격', note: '내려치기 직전' }),
+        P({ ...base, clip: 'gun', clipT: 0.47, title: '리벳건 사격', note: '반동' }),
+        P({ ...base, clip: 'graftArm', clipT: 2.1, title: '팔 이식', note: '오른팔에 해머 장착 중' }),
+        P({ ...base, clip: 'graftLegs', clipT: 2.4, title: '하체 이식', note: '캐터필러 조립 중' }),
+        P({ ...base, clip: 'repair', clipT: 1.9, title: '수리', note: '장갑 용접 복원 중' }),
+        P({ ...base, clip: 'salvage', clipT: 1.6, title: '잔해 조사', note: '무릎 꿇기' }),
+      ]);
+    },
+  },
+  {
+    id: 'preset-back', label: '[캡처] 등 부착물', capture: true, settle: 2.5,
+    apply: () => custom('등 부착물 — 접힘(왼쪽) / 작동(오른쪽), 후면 쿼터 시점', 'backq',
+      BACKS.filter(([id]) => has(id)).flatMap(([id, name, drive, what], i) => [
+        P({ extra: id, title: name, note: '접힘', gap: i > 0 ? 0.8 : 0 }),
+        P({
+          extra: id, title: name, note: what,
+          live: (rig, t, dt) => {
+            Object.assign(rig.backDrive, drive);
+            if (drive.since !== undefined) rig.backDrive.since = (t % 0.6) < 0.3 ? drive.since : 0.3;
+            if (drive.work !== undefined) rig.backDrive.work = (t * 0.6) % 1;
+            rig.update(dt, IDLE);
+          },
+        }),
+      ])),
+  },
+  {
+    id: 'preset-cores', label: '[캡처] 코어 비교', capture: true,
+    apply: () => custom('코어 비교 — 고철 / 표준 / 산업 / 군용 / 워로드 (가슴 확대)', 'front',
+      CORE_IDS.map((id) => P({ core: id, title: partName(id) })), [0.42, 1]),
+  },
+  {
+    id: 'preset-inherit', label: '[캡처] 장갑 색 상속', capture: true,
+    apply: () => custom('장갑·파츠 색 상속 — 가운데 플레이어의 파츠·장갑은 양옆 기증 로봇의 색을 그대로 가져옴', 'game', [
+      enemyCfg('raider', { stage: 0, title: '기증: 레이더', note: '→ 어깨 장갑' }),
+      enemyCfg('warden', { stage: 0, title: '기증: 워든', note: '→ 가슴 장갑 · 왼팔 방패' }),
+      P({
+        armL: 'shield_arm', armR: 'hammer_arm', legs: 'legs_wheeled', title: '플레이어 (혼합)', note: '어깨=레이더 · 가슴=워든 · 해머=저거넛 · 바퀴=스캐빈저', gap: 0.6,
+        skins: { armL: 'warden', armR: 'juggernaut', legs: 'scavenger' },
+        paint: [[['shoulder'], 'raider'], [['chestOuter', 'chest'], 'warden']],
+      }),
+      enemyCfg('juggernaut', { stage: 0, title: '기증: 저거넛', note: '→ 오른팔 해머', gap: 0.6 }),
+      enemyCfg('scavenger', { stage: 0, title: '기증: 스캐빈저', note: '→ 바퀴 하체' }),
+    ].filter((c) => !!ENEMIES[c.role] || c.role === 'player')),
+  },
+  {
+    id: 'preset-overdrive', label: '[캡처] 오버드라이브', capture: true, settle: 2.5,
+    apply: () => custom('오버드라이브 — 0 / 0.5 / 1 (코어 과열 발광 · 관절 아크 · 배기)', 'game', [0, 0.5, 1].map((v) => P({
+      armL: 'gun_arm', armR: 'hammer_arm', title: `오버드라이브 ${v}`, note: v === 0 ? '평상시' : v < 1 ? '중간' : '최대',
+      live: (rig, _t, dt) => { rig.overdrive = v; rig.setCoreLevel(1); rig.update(dt, stillMotion(v > 0)); },
+    }))),
+  },
 ];
 
+let readyAt = Infinity;
 function applyPreset(p: Preset) {
+  if (state.clipId) selectClip(null);
+  state.fitY = [0, 1];
+  state.caption = p.label;
   p.apply();
   state.yaw = 0;
   state.zoom = 1;
   state.target = 0;
   rebuild();
+  readyAt = performance.now() + 1000 * (p.settle ?? 1.5);
+  capTitle.textContent = state.caption;
   announce(`비교 프리셋: ${p.label}`);
 }
 
@@ -411,10 +688,12 @@ function applyPreset(p: Preset) {
 {
   const g = group(ctrl, '비교 프리셋', 'grp-presets');
   for (const p of PRESETS) btn(g.box, p.id, p.label, () => applyPreset(p));
+  g.sec.appendChild(el('p', { class: 'hint' }, '[캡처] 프리셋은 npm run review:art 가 찍는 화면입니다(?preset=tiers&capture=1 형식으로도 열림).'));
 }
 {
   const g = group(ctrl, '보기 모드', 'grp-mode');
   for (const m of Object.keys(MODE_LABEL) as Mode[]) {
+    if (m === 'custom') continue;
     btn(g.box, `mode-${m}`, MODE_LABEL[m], () => { state.mode = m; state.target = 0; rebuild(); announce(`보기 모드: ${MODE_LABEL[m]}`); }, () => state.mode === m);
   }
 }
@@ -434,6 +713,7 @@ function applyPreset(p: Preset) {
   selectField(g.sec, 'sel-armR', '오른팔', armOpts, () => state.armR, wrap((v) => { state.armR = v; }, '오른팔'));
   selectField(g.sec, 'sel-legs', '하체', LEGS_IDS.map((id): [string, string] => [id, partName(id)]), () => state.legs, wrap((v) => { state.legs = v; }, '하체'));
   selectField(g.sec, 'sel-extra', '보조', [['', '없음'], ...EXTRA_IDS.map((id): [string, string] => [id, partName(id)])], () => state.extra, wrap((v) => { state.extra = v; }, '보조 파츠'));
+  selectField(g.sec, 'sel-core', '코어', [['', '기본'], ...CORE_IDS.map((id): [string, string] => [id, partName(id)])], () => state.core, wrap((v) => { state.core = v; }, '코어'));
   g.sec.appendChild(el('p', { class: 'hint' }, '라인업 모드에서는 각 역할의 실제 장착 파츠·크기를 사용합니다. 든 물건(찌그러진 철판)은 고철 팔 위에 쥔 상태로 표시합니다.'));
 }
 {
@@ -441,7 +721,8 @@ function applyPreset(p: Preset) {
   for (let s = 0; s <= 4; s++) {
     btn(g.box, `stage-${s}`, STAGE_LABEL[s], () => { state.stage = s; applyStage(); announce(`손상 단계 ${s} 적용`); }, () => state.stage === s, `손상 단계 ${STAGE_LABEL[s]}`);
   }
-  g.sec.appendChild(el('p', { class: 'hint' }, '「장갑 vs 골격」·「손상 단계」 모드는 로봇마다 단계가 고정됩니다.'));
+  btn(g.box, 'fx-toggle', '파편·스파크 효과', () => { state.fx = !state.fx; for (const b of bots) b.rig.fx = state.fx ? fx : null; if (!state.fx) fx.clear(); }, () => state.fx);
+  g.sec.appendChild(el('p', { class: 'hint' }, '「장갑 vs 골격」·「손상 단계」 모드는 로봇마다 단계가 고정됩니다. 장갑 탈락·수리 클립은 강제 단계를 해제하고 실제 내구도로 재생합니다.'));
 }
 {
   const g = group(ctrl, '조명', 'grp-light');
@@ -464,13 +745,14 @@ function applyPreset(p: Preset) {
   lab.appendChild(yaw);
   g.sec.appendChild(lab);
   btn(g.sec, 'yaw-reset', '회전 초기화', () => { state.yaw = 0; applyYaw(); });
+  g.sec.appendChild(el('p', { class: 'hint' }, '화면 구도는 로봇의 실제 크기(경계 상자)에 맞춰 자동으로 맞춰집니다. 기본 시점은 게임 기본 카메라와 같은 45°입니다.'));
 }
 {
   const g = group(ctrl, '게임 화면 크기 미리보기', 'grp-inset');
   btn(g.box, 'inset-toggle', '실제 크기 인셋 표시', () => { state.inset = !state.inset; }, () => state.inset);
   btn(g.box, 'inset-h900', '기준 창 1600×900', () => { state.winH = 900; }, () => state.winH === 900);
   btn(g.box, 'inset-h1080', '기준 창 1920×1080', () => { state.winH = 1080; }, () => state.winH === 1080);
-  g.sec.appendChild(el('p', { class: 'hint' }, '선택 로봇을 게임 카메라(피치/FOV/거리)로 1:1 픽셀 크기로 잘라 보여 줍니다. 52°·65°는 게임 프리셋 값, 35°·45°는 비교 후보(FOV 40, 거리 20).'));
+  g.sec.appendChild(el('p', { class: 'hint' }, '선택 로봇을 게임 카메라 프리셋(피치/FOV/거리)으로 1:1 픽셀 크기로 잘라 보여 줍니다. 45°(거리 19)가 Phase 6.1 기본값입니다.'));
 }
 {
   const g = group(ctrl, '애니메이션', 'grp-anim');
@@ -486,10 +768,11 @@ function applyPreset(p: Preset) {
   }, () => state.playing && !!currentClip());
   btn(ctl, 'anim-loop', '반복', () => { state.loop = !state.loop; }, () => state.loop);
   btn(ctl, 'anim-restart', '처음부터', () => restartClip());
+  btn(ctl, 'anim-inplace', '제자리 보행', () => { state.inPlace = !state.inPlace; bots.forEach(syncTread); resetFraming(); }, () => state.inPlace);
   const sp = el('div', { class: 'btns', style: 'margin-top:4px' });
   g.sec.appendChild(sp);
   for (const [k, v] of SPEEDS) btn(sp, `speed-${k}`, `${v}×`, () => { state.speed = v; announce(`재생 속도 ${v}×`); }, () => state.speed === v, `재생 속도 ${v}배`);
-  g.sec.appendChild(el('p', { class: 'hint' }, '클립은 제자리에서 재생됩니다(보행은 러닝머신처럼). 클립 전환 시 이전 클립을 초기화하고 선택한 파츠 구성을 복원한 뒤 새 클립을 준비합니다. 표시된 모든 로봇에 같은 클립이 적용됩니다.'));
+  g.sec.appendChild(el('p', { class: 'hint' }, '보행 클립은 「제자리 보행」이 켜져 있으면 화면 중앙에서 걷습니다(하체는 실제 이동 속도를 받음). 클립은 선택한 파츠 구성을 유지합니다(특정 무기 클립은 그 무기가 있는 팔을 쓰고, 없으면 한쪽 팔에만 장착). 장갑 탈락·수리는 1회 재생 후 끝 상태를 유지합니다.'));
 }
 {
   const g = group(ctrl, '기타', 'grp-misc');
@@ -509,6 +792,7 @@ function syncReadout() {
     ['오른팔', c ? pName(c.armR) : '-'],
     ['하체', c ? pName(c.legs ?? 'legs_biped') : '-'],
     ['보조', c ? pName(c.extra) : '-'],
+    ['코어', b ? pName(b.rig.sockets.core.partId ?? 'core_junk') : '-'],
     ['손상 단계', b ? `${b.rig.damageStage} (${STAGE_LABEL[b.rig.damageStage] ?? ''})` : '-'],
     ['애니메이션', clip ? `${clip.label} · ${state.t.toFixed(2)} / ${clip.duration.toFixed(2)}초 · ${state.playing ? '재생' : '일시정지'} · ${state.loop ? '반복' : '1회'} · ${state.speed}×` : '없음 (기본 자세)'],
     ['조명', LIGHT_LABEL[state.light]],
@@ -534,51 +818,90 @@ const tiles = INSET_CANDIDATES.map((c) => {
   return { ...c, tile };
 });
 
-// ------------------------------------------------------------------ render
+// ------------------------------------------------------------------ framing (auto-fit to the real bounds)
 const focus = new THREE.Vector3();
 const tmpV = new THREE.Vector3();
 const capEls = [el('div', { class: 'split-cap' }, LIGHT_LABEL.legacy), el('div', { class: 'split-cap' }, LIGHT_LABEL.phase6)];
 capEls.forEach((c) => viewEl.appendChild(c));
+const capTitle = document.getElementById('cap-title')!;
+const capSub = document.getElementById('cap-sub')!;
+capSub.textContent = `POWER DIVIDE ${params.get('stamp') ?? ''} · 현재 코드의 실제 게임 로봇 리그를 그대로 렌더링한 캡처 (컨셉 아트 아님)`;
 
-function fitCamera(aspect: number) {
-  let minX = Infinity, maxX = -Infinity, maxS = 1;
+const fitBox = new THREE.Box3();
+let fitT = 0;
+/** Union of every robot's world bounds. Grows while clips play so the camera does not pump. */
+function measure(reset: boolean) {
+  if (reset) fitBox.makeEmpty();
   for (const b of bots) {
-    minX = Math.min(minX, b.holder.position.x - 0.9 * b.scale);
-    maxX = Math.max(maxX, b.holder.position.x + 0.9 * b.scale);
-    maxS = Math.max(maxS, b.scale);
+    b.rig.root.updateMatrixWorld(true);
+    _box.setFromObject(b.rig.root);
+    if (_box.isEmpty()) continue;
+    _box.min.y = Math.max(0, _box.min.y);
+    if (reset) b.box.copy(_box);
+    else b.box.union(_box);
+    fitBox.union(b.box);
   }
-  if (!bots.length) { minX = -1; maxX = 1; }
-  const W = maxX - minX, H = 2.7 * maxS;
-  const tanV = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2));
-  const d = (Math.max(H / 2 / tanV, W / 2 / (tanV * aspect)) * 1.4) / state.zoom;
-  const el2 = THREE.MathUtils.degToRad(VIEW_ELEV[state.view]);
-  const cx = (minX + maxX) / 2, cy = H * 0.42;
-  cam.aspect = aspect;
-  cam.updateProjectionMatrix();
-  cam.position.set(cx, cy + Math.sin(el2) * d, Math.cos(el2) * d);
-  cam.lookAt(cx, cy, 0);
-  cam.updateMatrixWorld();
+}
+function resetFraming() {
+  for (const b of bots) b.box.makeEmpty();
+  measure(true);
 }
 
-function placeLabels(x0: number, w: number, h: number) {
+const _c = new THREE.Vector3();
+const _dir = new THREE.Vector3();
+const _up = new THREE.Vector3();
+const _p = new THREE.Vector3();
+function fitCamera(aspect: number) {
+  const el2 = THREE.MathUtils.degToRad(VIEW_ELEV[state.view]);
+  _dir.set(0, Math.sin(el2), Math.cos(el2));
+  _up.set(0, Math.cos(el2), -Math.sin(el2));
+  const box = fitBox.isEmpty() ? _box.set(_p.set(-1, 0, -1), _c.set(1, 2.4, 1)) : fitBox;
+  const h = box.max.y - box.min.y;
+  const y0 = box.min.y + h * state.fitY[0], y1 = box.min.y + h * state.fitY[1];
+  _c.set((box.min.x + box.max.x) / 2, (y0 + y1) / 2, (box.min.z + box.max.z) / 2);
+  const tanV = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2));
+  const tanH = tanV * aspect;
+  // labels sit above the robots: keep ~12 % free at the top, 5 % elsewhere
+  const mH = 0.92, mV = 0.8;
+  let d = 1;
+  for (let i = 0; i < 8; i++) {
+    _p.set(i & 1 ? box.max.x : box.min.x, i & 2 ? y1 : y0, i & 4 ? box.max.z : box.min.z).sub(_c);
+    const depth = _p.dot(_dir);
+    d = Math.max(d, depth + Math.abs(_p.x) / (tanH * mH), depth + Math.abs(_p.dot(_up)) / (tanV * mV));
+  }
+  d /= state.zoom;
+  // shift the aim a little up so the free band is above the robots (labels)
+  _c.addScaledVector(_up, -0.06 * d * tanV);
+  cam.aspect = aspect;
+  cam.updateProjectionMatrix();
+  cam.position.copy(_c).addScaledVector(_dir, d);
+  cam.lookAt(_c);
+  cam.updateMatrixWorld();
+  focus.set(_c.x, 0, _c.z);
+}
+
+function placeLabels(x0: number, top: number, w: number, h: number) {
   bots.forEach((b, i) => {
-    tmpV.set(0, 2.75 * b.scale, 0);
-    b.holder.localToWorld(tmpV);
+    const bx = b.box.isEmpty() ? null : b.box;
+    if (bx) tmpV.set((bx.min.x + bx.max.x) / 2, bx.max.y, (bx.min.z + bx.max.z) / 2);
+    else { tmpV.set(0, 2.75 * b.scale, 0); b.holder.localToWorld(tmpV); }
     tmpV.project(cam);
     const visible = tmpV.z < 1 && Math.abs(tmpV.x) <= 1.05;
     b.label.style.display = visible ? '' : 'none';
     b.label.style.left = `${x0 + (tmpV.x * 0.5 + 0.5) * w}px`;
     // stagger every other label in long lineups so neighbouring titles don't overlap
-    b.label.style.top = `${(-tmpV.y * 0.5 + 0.5) * h - (bots.length > 3 && i % 2 ? 26 : 0)}px`;
+    const stagger = bots.length > 4 && i % 2 ? (CAPTURE ? 40 : 26) : 0;
+    b.label.style.top = `${Math.max(CAPTURE ? 44 : 22, top + (-tmpV.y * 0.5 + 0.5) * h - 6 - stagger)}px`;
   });
 }
 
+// ------------------------------------------------------------------ render
 function render() {
-  const w = viewEl.clientWidth, h = viewEl.clientHeight;
+  const w = viewEl.clientWidth, H = viewEl.clientHeight;
+  const h = H - CAP_HEAD;
   const target = bots[state.target];
-  focus.set(0, 0, 0);
   renderer.setScissorTest(false);
-  renderer.setViewport(0, 0, w, h);
+  renderer.setViewport(0, 0, w, H);
   renderer.setClearColor(0x15171a);
   renderer.clear();
   const split = state.light === 'split';
@@ -597,14 +920,14 @@ function render() {
     renderer.render(scene, cam);
   });
   renderer.setScissorTest(false);
-  placeLabels(0, hw, h);
+  placeLabels(0, CAP_HEAD, hw, h);
 
   // game-size inset: crop of a virtual game window at 1:1 pixel scale around the selected robot
   if (state.inset && target) {
     if (split) applyLighting(LIGHTING.phase6, focus);
     const winW = state.winH === 1080 ? 1920 : 1600, winH = state.winH;
     const cr = renderer.domElement.getBoundingClientRect();
-    target.holder.getWorldPosition(tmpV);
+    target.rig.root.getWorldPosition(tmpV);
     insetTitle.textContent = `게임 화면 실제 크기 (${winW}×${winH} 창 기준 1:1) · 선택: ${target.cfg.title}`;
     const firstRect = tiles[0].tile.getBoundingClientRect();
     insetTitle.style.top = `${firstRect.top - cr.top - 42}px`;
@@ -618,7 +941,7 @@ function render() {
       gameCam.position.set(tmpV.x, 1 + Math.sin(p) * c.dist, tmpV.z + Math.cos(p) * c.dist);
       gameCam.lookAt(tmpV.x, 1, tmpV.z);
       gameCam.updateMatrixWorld();
-      const y = h - yTop - th;
+      const y = H - yTop - th;
       renderer.setScissorTest(true);
       renderer.setScissor(x, y, tw, th);
       renderer.setViewport(x, y, tw, th);
@@ -641,11 +964,21 @@ renderer.domElement.addEventListener('wheel', (e) => {
 
 let last = performance.now();
 let readoutT = 0;
+let frames = 0;
+let ready = false;
 function frame(now: number) {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   stepAnimation(dt);
+  fitT += dt;
+  if (fitT > 0.25) { fitT = 0; measure(false); }
   render();
+  frames++;
+  if (!ready && frames > 8 && now >= readyAt) {
+    measure(false);
+    render();
+    ready = true;
+  }
   readoutT += dt;
   if (readoutT > 0.1) { readoutT = 0; syncReadout(); }
   requestAnimationFrame(frame);
@@ -653,16 +986,22 @@ function frame(now: number) {
 
 // ------------------------------------------------------------------ start
 resize();
-const initial = PRESETS.find((p) => p.id === `preset-${new URLSearchParams(location.search).get('preset')}`);
+const initial = PRESETS.find((p) => p.id === `preset-${params.get('preset')}`);
 if (initial) applyPreset(initial);
-else rebuild();
+else {
+  rebuild();
+  readyAt = performance.now() + 1500;
+}
 syncUi();
 requestAnimationFrame(frame);
 
-// handle for automated review / smoke tests
+// handle for automated review / smoke tests (scripts/review-art.mjs waits for `ready`)
 (window as unknown as { __review: unknown }).__review = {
   state,
-  get robots() { return bots.map((b) => ({ title: b.cfg.title, stage: b.rig.damageStage, parts: { ...b.cfg }, legsKind: b.rig.legsKind })); },
+  get ready() { return ready; },
+  presets: PRESETS.map((p) => ({ id: p.id.replace(/^preset-/, ''), label: p.label, capture: !!p.capture })),
+  get robots() { return bots.map((b) => ({ title: b.cfg.title, stage: b.rig.damageStage, parts: { ...b.cfg, live: undefined }, legsKind: b.rig.legsKind, core: b.rig.sockets.core.partId, legs: b.rig.sockets.legs.partId, armL: b.rig.sockets.armL.partId, armR: b.rig.sockets.armR.partId })); },
   clips: ANIM_CLIPS.map((c) => c.id),
+  selectClip: (id: string | null) => { selectClip(id); syncUi(); },
   get gpu() { return { ...renderer.info.memory }; },
 };

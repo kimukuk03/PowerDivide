@@ -34,4 +34,14 @@ input[type=range] { width: 100%; }
 #inset .tile { position: relative; border: 1px solid #40c0e0; }
 #inset .tile span { position: absolute; left: -1px; top: -18px; font-size: 10px; background: #1f5a6a; color: #fff; padding: 1px 5px; white-space: nowrap; }
 #inset-title { position: absolute; right: 10px; font-size: 11px; color: #9fd8ea; background: rgba(10,12,15,0.78); padding: 2px 8px; pointer-events: none; }
+.rlabel small { display: block; font-size: 10px; color: #b8c4cc; }
+#cap-head { display: none; }
+/* Phase 6.1 capture mode (?capture=1): no controls, a caption band on top, bigger labels */
+body.capture #art-app { grid-template-columns: 1fr; }
+body.capture #ctrl, body.capture #readout, body.capture #status, body.capture #inset, body.capture #inset-title { display: none !important; }
+body.capture #cap-head { display: block; position: absolute; left: 0; right: 0; top: 0; height: 72px; padding: 10px 18px; background: #101214; border-bottom: 1px solid #2c3036; }
+#cap-head h1 { font-size: 22px; margin: 0; color: #fff; }
+#cap-head p { margin: 4px 0 0; font-size: 13px; color: #8ab4c8; }
+body.capture .rlabel { font-size: 15px; padding: 3px 10px; text-align: center; border-color: #50606a; }
+body.capture .rlabel small { font-size: 12px; }
 `;
