@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { PartDef } from '../config/parts';
 import type { RobotLook } from './contract';
-import { Palette, V, bbox as kbbox, box as kbox, cyl as kcyl, cylX as kcylX, frameSeg, plate as kplate, prism as kprism, sph as ksph } from './models/bodyKit';
+import { Palette, V, bbox as kbbox, box as kbox, cyl as kcyl, cylX as kcylX, frameSeg, livePiston, plate as kplate, prism as kprism, sph as ksph } from './models/bodyKit';
 import { clamp, damp, lerp } from '../core/utils';
 import type { LegsAnim, LegsOut, PartModel } from './partModels';
 
@@ -173,28 +173,35 @@ const lt = (id: string, region: LTag['region'], zone: LTag['zone'], order = 0): 
 function bipedPelvis(pelvis: THREE.Group, pal: Palette, k: string) {
   const t = pal.tk;
   frameSeg(pelvis, pal, k + ':pelvis', (b) => {
-    b.add('frame', kbbox(t === 'm' ? 0.38 : 0.32, 0.16, 0.24, 0.025), 0, -0.05, 0);
+    b.add('frame', kbbox(t === 'm' ? 0.38 : t === 'u' ? 0.28 : 0.32, 0.16, 0.24, 0.025), 0, -0.05, 0);
     b.add('frame', kcylX(0.055, 0.5, 10), 0, -0.1, 0);
     b.add(t === 'u' ? 'trim' : 'inner', kcyl(0.12, 0.12, 0.04, 12), 0, 0.03, 0);
     if (t === 'l') b.hose('rubber', [V(0.12, 0.0, 0.1), V(0.2, -0.08, 0.12), V(0.22, -0.18, 0.08)], 0.016, 6);
+    if (t === 'm') for (const sx of [1, -1]) b.piston(V(sx * 0.12, 0.02, -0.1), V(sx * 0.2, -0.1, -0.06), 0.022, 'trim');
   });
   kplate(pelvis, pal, k + ':pF', V(0, -0.08, 0.15), lt('pelvis.F', 'legs', 'pelvis'), (b) => {
     if (t === 'u') {
-      b.add('armor2', ksph(1, 14, 8), 0, -0.07, 0.13, 0, 0, 0, true, 0.22, 0.11, 0.07);
+      b.add('armor2', ksph(1, 14, 8), 0, -0.07, 0.13, 0, 0, 0, true, 0.2, 0.11, 0.07);
       b.add('rust', kbox(0.04, 0.16, 0.03), 0, -0.08, 0.19, 0, 0, 0, false);
     } else if (t === 'm') {
       b.add('armor2', kbbox(0.48, 0.2, 0.09, 0.03), 0, -0.08, 0.15);
       b.add('hazard', kbox(0.42, 0.05, 0.02), 0, -0.13, 0.2, 0, 0, 0, false);
     } else {
-      b.add('armor2', kbbox(0.42, 0.18, 0.06, 0.01), 0.02, -0.08, 0.15, 0.05, 0.08, 0.04);
-      b.bolts('trim', [[-0.16, -0.02, 0.185], [0.18, -0.03, 0.185]], 'z', 0.016);
+      b.add('armor2', kbbox(0.4, 0.17, 0.05, 0.01), 0.02, -0.08, 0.15, 0.05, 0.08, 0.04);
+      b.bolts('trim', [[-0.15, -0.02, 0.18], [0.17, -0.03, 0.18]], 'z', 0.016);
     }
   });
   kplate(pelvis, pal, k + ':pB', V(0, -0.05, -0.15), lt('pelvis.B', 'legs', 'pelvis', 1), (b) => {
-    if (t === 'u') b.add('armor', ksph(1, 14, 8), 0, -0.05, -0.14, 0, 0, 0, true, 0.25, 0.1, 0.08);
+    if (t === 'u') b.add('armor', ksph(1, 14, 8), 0, -0.05, -0.14, 0, 0, 0, true, 0.23, 0.1, 0.08);
     else b.add(t === 'l' ? 'rust' : 'armor', kbbox(0.5, 0.18, 0.09, t === 'm' ? 0.03 : 0.01), 0, -0.05, -0.15, 0, 0, t === 'l' ? -0.05 : 0);
   });
 }
+
+/**
+ * Phase 7: knee actuator anchors (hip space -> knee space). Lower = beside the narrow front plate,
+ * mid = outside the heavy thigh block. Upper legs have no exposed actuator.
+ */
+const KNEE_PISTON = { l: { x: 0.075, za: 0.1, zb: 0.115 }, m: { x: 0.16, za: 0.04, zb: 0.06 } } as const;
 
 function bipedThigh(hip: THREE.Group, pal: Palette, k: string, side: 1 | -1, T: number) {
   const t = pal.tk;
@@ -203,33 +210,44 @@ function bipedThigh(hip: THREE.Group, pal: Palette, k: string, side: 1 | -1, T: 
   frameSeg(hip, pal, k + ':thighF', (b) => {
     b.add('frame', kcylX(0.085, 0.15, 12), 0, 0, 0);
     b.add('trim', kcylX(0.06, 0.17, 10), 0, 0, 0);
-    b.add('frame', kbox(t === 'u' ? 0.08 : 0.1, T, t === 'u' ? 0.08 : 0.1), 0, -T / 2, 0);
-    b.piston(V(0, -0.06, -0.075), V(0, -T + 0.06, -0.07), 0.03, 'frame');
-    if (t === 'l') b.hose('rubber', [V(side * 0.06, -0.02, 0.05), V(side * 0.09, -T * 0.5, 0.07), V(side * 0.05, -T + 0.03, 0.06)], 0.014, 6);
-    if (t === 'u') b.add('glow', kbox(0.016, T * 0.5, 0.016), side * 0.045, -T / 2, 0.045, 0, 0, 0, false);
+    if (t === 'u') {
+      b.add('frame', kcyl(0.05, 0.04, T, 8), 0, -T / 2, 0);
+      b.add('inner', kcyl(0.06, 0.045, T * 0.7, 8), 0, -T * 0.45, -0.02, 0, 0, 0, true, 1, 1, 0.8); // muscle bundle
+      b.add('glow', kbox(0.016, T * 0.5, 0.016), side * 0.045, -T / 2, 0.045, 0, 0, 0, false);
+    } else {
+      b.add('frame', kcyl(t === 'm' ? 0.06 : 0.045, t === 'm' ? 0.05 : 0.04, T, 6), 0, -T / 2, 0, 0, Math.PI / 6, 0);
+      b.piston(V(0, -0.06, -0.075), V(0, -T + 0.06, -0.07), 0.026, 'frame');
+      const P = KNEE_PISTON[t];
+      b.add('frame', kbbox(0.05, 0.06, 0.06, 0.01), side * P.x * 0.85, -0.07, P.za - 0.02); // piston lug
+    }
+    if (t === 'l') b.hose('rubber', [V(-side * 0.05, -0.02, 0.05), V(-side * 0.08, -T * 0.5, 0.07), V(-side * 0.05, -T + 0.03, 0.06)], 0.014, 6);
   });
   kplate(hip, pal, k + ':thigh', V(0, -T * 0.47, 0.01), lt('thigh' + sfx, region, 'thigh'), (b) => {
     const yc = -T * 0.47;
     if (t === 'u') {
-      b.add('armor', ksph(1, 14, 9), 0, yc + 0.02, 0.02, 0, 0, 0, true, 0.135, T * 0.42, 0.15);
-      b.add('rust', kbox(0.02, T * 0.5, 0.1), side * 0.13, yc, 0.0, 0, 0, 0, false);
+      // long tapered thigh shell (wide at the hip)
+      b.add('armor', kcyl(0.13, 0.095, T * 0.82, 14), 0, yc + 0.02, 0.0, 0, 0, 0, true, 1, 1, 1.12);
+      b.add('rust', kbox(0.02, T * 0.5, 0.1), side * 0.12, yc, 0.0, 0, 0, 0, false);
     } else if (t === 'm') {
-      b.add('armor', kbbox(0.26, T * 0.74, 0.27, 0.05), 0, yc, 0.01);
-      b.add('hazard', kbox(0.265, 0.045, 0.275), 0, yc - T * 0.26, 0.01, 0, 0, 0, false);
+      b.add('armor', kbbox(0.26, T * 0.76, 0.28, 0.05), 0, yc + 0.01, 0.0);
+      b.add('armor2', kbbox(0.2, 0.06, 0.24, 0.02), 0, yc + T * 0.4, 0.0);
+      b.add('hazard', kbox(0.265, 0.045, 0.285), 0, yc - T * 0.26, 0.0, 0, 0, 0, false);
     } else {
-      b.add('armor', kbbox(0.22, T * 0.7, 0.23, 0.015), 0, yc, 0.01, 0, 0, side * 0.04);
-      for (const dy of [T * 0.22, -T * 0.2]) b.add('trim', kbox(0.25, 0.02, 0.25), 0, yc + dy, 0.01, 0, 0, side * 0.04, false);
+      // scrap: outer + rear sheets clamped round the strut (front-outer open for the knee actuator)
+      b.add('armor', kbbox(0.16, T * 0.7, 0.2, 0.012), -side * 0.035, yc, -0.01, 0, 0, side * 0.04);
+      b.add('armor2', kbbox(0.04, T * 0.6, 0.16, 0.006), side * 0.1, yc + 0.02, -0.05, 0, 0, -side * 0.05);
+      for (const dy of [T * 0.22, -T * 0.2]) b.add('trim', kbox(0.2, 0.02, 0.22), -side * 0.02, yc + dy, -0.01, 0, 0, side * 0.04, false);
     }
   });
   kplate(hip, pal, k + ':thighF2', V(0, -T * 0.45, 0.15), lt('thigh' + sfx + '.F', region, 'thigh', 1), (b) => {
     const yc = -T * 0.45;
-    if (t === 'u') b.add('armor2', kprism([[-0.02, 0.13], [0.04, 0.1], [0.04, -0.1], [-0.02, -0.14]], 0.16), 0, yc, 0.15);
+    if (t === 'u') b.add('armor2', kprism([[-0.02, 0.13], [0.04, 0.1], [0.04, -0.1], [-0.02, -0.14]], 0.15), 0, yc, 0.14);
     else if (t === 'm') {
-      b.add('armor2', kbbox(0.2, T * 0.55, 0.05, 0.015), 0, yc, 0.155);
-      b.bolts('trim', [[-0.07, yc + 0.08, 0.185], [0.07, yc + 0.08, 0.185], [-0.07, yc - 0.08, 0.185], [0.07, yc - 0.08, 0.185]], 'z', 0.014);
+      b.add('armor2', kbbox(0.2, T * 0.55, 0.05, 0.015), -side * 0.01, yc, 0.16);
+      b.bolts('trim', [[-0.07, yc + 0.08, 0.19], [0.05, yc + 0.08, 0.19], [-0.07, yc - 0.08, 0.19], [0.05, yc - 0.08, 0.19]], 'z', 0.014);
     } else {
-      b.add(side > 0 ? 'rust' : 'armor2', kbbox(0.17, T * 0.5, 0.04, 0.006), side * 0.01, yc, 0.15, 0.04, 0, -side * 0.12);
-      b.bolts('trim', [[side * 0.06, yc + 0.08, 0.175], [-side * 0.05, yc - 0.07, 0.175]], 'z', 0.015);
+      b.add(side > 0 ? 'rust' : 'armor2', kbbox(0.13, T * 0.5, 0.035, 0.006), -side * 0.035, yc, 0.12, 0.04, 0, -side * 0.12);
+      b.bolts('trim', [[-side * 0.0, yc + 0.08, 0.142], [-side * 0.07, yc - 0.07, 0.142]], 'z', 0.014);
     }
   });
 }
@@ -240,37 +258,43 @@ function bipedShin(knee: THREE.Group, pal: Palette, k: string, side: 1 | -1, S: 
   const sfx = side > 0 ? 'L' : 'R';
   frameSeg(knee, pal, k + ':shinF', (b) => {
     b.add('frame', kcylX(0.075, 0.16, 12), 0, 0, 0);
-    b.add('frame', kbox(t === 'u' ? 0.075 : 0.09, S, t === 'u' ? 0.075 : 0.09), 0, -S / 2, 0);
-    b.piston(V(0, -0.04, -0.07), V(0, -S + 0.06, -0.065), 0.026, 'frame');
+    b.add('frame', t === 'u' ? kcyl(0.04, 0.034, S, 8) : kbox(t === 'm' ? 0.09 : 0.07, S, t === 'm' ? 0.09 : 0.07), 0, -S / 2, 0);
+    if (t !== 'u') {
+      b.piston(V(0, -0.04, -0.07), V(0, -S + 0.06, -0.065), 0.024, 'frame');
+      const P = KNEE_PISTON[t];
+      b.add('frame', kbbox(0.045, 0.05, 0.05, 0.01), side * P.x * 0.85, -0.06, P.zb - 0.02); // piston lug
+    } else b.add('inner', kcyl(0.05, 0.035, S * 0.6, 8), 0, -S * 0.4, -0.03, 0, 0, 0, true, 1, 1, 0.8);
     for (const sx of [1, -1]) b.add('frame', kbox(0.02, 0.1, 0.08), sx * 0.06, -S + 0.04, 0);
   });
   kplate(knee, pal, k + ':knee', V(0, 0.01, 0.1), lt('knee' + sfx, region, 'shin', 1), (b) => {
-    if (t === 'u') b.add('armor2', ksph(1, 12, 8), 0, 0.01, 0.1, 0, 0, 0, true, 0.09, 0.085, 0.05);
-    else if (t === 'm') b.add('accent', kbbox(0.19, 0.16, 0.08, 0.025), 0, 0.01, 0.1, -0.25, 0, 0);
-    else b.add('rust', kbbox(0.17, 0.15, 0.05, 0.008), side * 0.01, 0.01, 0.1, -0.3, 0, side * 0.15);
+    if (t === 'u') b.add('armor2', ksph(1, 12, 8), 0, 0.01, 0.1, 0, 0, 0, true, 0.085, 0.08, 0.05);
+    else if (t === 'm') b.add('accent', kbbox(0.19, 0.16, 0.08, 0.025), -side * 0.01, 0.01, 0.1, -0.25, 0, 0);
+    else b.add('rust', kbbox(0.14, 0.13, 0.045, 0.008), -side * 0.03, 0.01, 0.1, -0.3, 0, side * 0.15);
   });
   kplate(knee, pal, k + ':shin', V(0, -S * 0.52, 0), lt('shin' + sfx, region, 'shin'), (b) => {
     const yc = -S * 0.52;
     if (t === 'u') {
-      b.add('armor', kcyl(0.13, 0.095, S * 0.74, 14), 0, yc, 0.0, 0, 0, 0, true, 1, 1, 1.12);
-      b.add('rust', kbox(0.03, S * 0.5, 0.03), 0, yc, 0.135, 0, 0, 0, false);
+      // calf shell (fuller at the top, slim ankle)
+      b.add('armor', kcyl(0.115, 0.075, S * 0.78, 14), 0, yc + 0.02, -0.01, 0, 0, 0, true, 1, 1, 1.18);
+      b.add('rust', kbox(0.03, S * 0.5, 0.03), 0, yc, 0.125, 0, 0, 0, false);
     } else if (t === 'm') {
-      b.add('armor', kbbox(0.26, S * 0.74, 0.27, 0.05), 0, yc, 0);
-      b.add('rust', kbbox(0.06, S * 0.5, 0.1, 0.015), side * 0.14, yc, -0.04);
+      // heavy work boot shaft (flares toward the foot)
+      b.add('armor', kcyl(0.13, 0.155, S * 0.76, 4), 0, yc, 0, 0, Math.PI / 4, 0, true, 1, 1, 1.05);
+      b.add('rust', kbbox(0.06, S * 0.5, 0.1, 0.015), side * 0.15, yc, -0.04);
     } else {
-      b.add('armor', kcyl(0.13, 0.15, S * 0.72, 6), 0, yc, 0, 0, Math.PI / 6, 0);
-      b.add('trim', kcyl(0.155, 0.155, 0.03, 6), 0, yc - S * 0.2, 0, 0, Math.PI / 6, 0);
+      b.add('armor', kcyl(0.11, 0.13, S * 0.7, 6), 0, yc, -0.01, 0, Math.PI / 6, 0);
+      b.add('trim', kcyl(0.135, 0.135, 0.03, 6), 0, yc - S * 0.2, -0.01, 0, Math.PI / 6, 0);
     }
   });
   kplate(knee, pal, k + ':shinF2', V(0, -S * 0.45, 0.13), lt('shin' + sfx + '.F', region, 'shin', 2), (b) => {
     const yc = -S * 0.45;
-    if (t === 'u') b.add('armor2', kprism([[0, 0.14], [0.05, 0.11], [0.03, -0.12], [0, -0.14]], 0.12), 0, yc, 0.11);
+    if (t === 'u') b.add('armor2', kprism([[0, 0.14], [0.05, 0.11], [0.03, -0.12], [0, -0.14]], 0.11), 0, yc, 0.1);
     else if (t === 'm') {
       b.add('armor2', kbbox(0.18, S * 0.5, 0.05, 0.015), 0, yc, 0.15);
       b.add('hazard', kbox(0.17, 0.04, 0.02), 0, yc - S * 0.15, 0.18, 0, 0, 0, false);
     } else {
-      b.add('armor2', kbbox(0.15, S * 0.5, 0.035, 0.006), -side * 0.01, yc, 0.14, 0.05, 0, side * 0.08);
-      b.bolts('trim', [[0, yc + 0.08, 0.162], [0, yc - 0.08, 0.162]], 'z', 0.015);
+      b.add('armor2', kbbox(0.13, S * 0.5, 0.03, 0.006), -side * 0.02, yc, 0.12, 0.05, 0, side * 0.08);
+      b.bolts('trim', [[-side * 0.02, yc + 0.08, 0.14], [-side * 0.02, yc - 0.08, 0.14]], 'z', 0.014);
     }
   });
 }
@@ -332,6 +356,11 @@ function biped(def: PartDef, look: RobotLook): PartModel {
     knee.position.y = -T;
     hip.add(knee);
     bipedShin(knee, pal, `biped:${t}:${sfx}`, side, S);
+    if (t !== 'u') {
+      // Phase 7: live knee actuator (thigh -> shin), telescopes as the knee bends
+      const P = KNEE_PISTON[t];
+      livePiston(hip, pal, `knee:${t}`, V(side * P.x, -0.07, P.za), knee, V(side * P.x, -0.06, P.zb), 0.028, 0.25, 0.25, t === 'm' ? 'trim' : 'frame');
+    }
 
     const ankle = new THREE.Group();
     ankle.name = 'ankle' + sfx;

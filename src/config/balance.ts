@@ -80,6 +80,8 @@ export const BALANCE = {
     interactRadius: 2.2,
     /** Phase 6.2: reach for armour plates on the ground (shorter than wrecks, so a wreck stays easy to target). */
     plateRadius: 1.6,
+    /** Phase 7: [E] hold on a plate = chain salvage: one plate every `every` s from within `radius` m (empty slots only). */
+    plateChain: { every: 0.22, radius: 4 },
     /** Phase 6.1 start: fraction of armour plates the player starts with (mostly bare frame). */
     startArmor: 0.15,
   },

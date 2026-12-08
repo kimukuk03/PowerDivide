@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { BoxDef, LevelDef, RectDef } from '../config/level';
 import { buildProps } from './props';
+import { buildRuntime } from './env/runtime';
 import type { Terrain } from './terrain';
 import { mesh, stdMat } from '../core/utils';
 import { t } from '../i18n';
@@ -11,7 +12,16 @@ import { t } from '../i18n';
  * Everything here is created fresh per run (the world group is disposed on restart),
  * so materials/geometries are not cached at module level.
  */
-export function buildLevel(world: THREE.Group, terrain: Terrain, L: LevelDef) {
+/**
+ * Phase 7: per-run animated environment (conveyors, furnace glow, cranes...). `update` is called by
+ * the game every rendered frame (dt = real frame time, also while paused); everything it moves is
+ * visual only. Disposed with the world group.
+ */
+export interface LevelRuntime {
+  update(dt: number, focus: THREE.Vector3): void;
+}
+
+export function buildLevel(world: THREE.Group, terrain: Terrain, L: LevelDef): LevelRuntime | null {
   const B = L.bounds;
   const W = B.maxX - B.minX, D = B.maxZ - B.minZ;
   const cx = (B.minX + B.maxX) / 2, cz = (B.minZ + B.maxZ) / 2;
@@ -49,10 +59,24 @@ export function buildLevel(world: THREE.Group, terrain: Terrain, L: LevelDef) {
     world.add(m);
     terrain.add({ x, z, w, d, h, kind: 'solid', color }, m);
   };
-  addSolid(cx, B.minZ - 0.5, W + 2, 1, H, 0x3b3a38);
-  addSolid(cx, B.maxZ + 0.5, W + 2, 1, H, 0x3b3a38);
-  addSolid(B.minX - 0.5, cz, 1, D, H, 0x3b3a38);
-  addSolid(B.maxX + 0.5, cz, 1, D, H, 0x3b3a38);
+  if (L.regions?.length) {
+    // Phase 7: the outer wall changes with the society behind it (rusty slum fence -> white sanctum)
+    const style = (id: string) => WALL_STYLE[id] ?? { color: 0x3b3a38, h: H };
+    const rs = L.regions;
+    for (const r of rs) {
+      const s = style(r.id), z0 = Math.max(B.minZ, r.rect.z - r.rect.d / 2), z1 = Math.min(B.maxZ, r.rect.z + r.rect.d / 2);
+      addSolid(B.minX - 0.5, (z0 + z1) / 2, 1, z1 - z0, s.h, s.color);
+      addSolid(B.maxX + 0.5, (z0 + z1) / 2, 1, z1 - z0, s.h, s.color);
+    }
+    const north = rs.reduce((a, r) => (r.rect.z < a.rect.z ? r : a)), south = rs.reduce((a, r) => (r.rect.z > a.rect.z ? r : a));
+    addSolid(cx, B.minZ - 0.5, W + 2, 1, style(north.id).h, style(north.id).color);
+    addSolid(cx, B.maxZ + 0.5, W + 2, 1, style(south.id).h, style(south.id).color);
+  } else {
+    addSolid(cx, B.minZ - 0.5, W + 2, 1, H, 0x3b3a38);
+    addSolid(cx, B.maxZ + 0.5, W + 2, 1, H, 0x3b3a38);
+    addSolid(B.minX - 0.5, cz, 1, D, H, 0x3b3a38);
+    addSolid(B.maxX + 0.5, cz, 1, D, H, 0x3b3a38);
+  }
 
   const junkColors = [0x6b5a45, 0x5a5f63, 0x74603c, 0x4d5850];
   const hazard = makeHazardTexture();
@@ -97,7 +121,7 @@ export function buildLevel(world: THREE.Group, terrain: Terrain, L: LevelDef) {
   }
 
   // Phase 5: set dressing (pipes, tanks, factories...) - colliding props register terrain boxes
-  if (L.props?.length) buildProps(world, terrain, L.props);
+  const anims = L.props?.length ? buildProps(world, terrain, L.props) : [];
 
   // non-colliding small junk for texture (merged into one mesh), kept off roads and out of pits
   const junk = new Batch();
@@ -105,11 +129,25 @@ export function buildLevel(world: THREE.Group, terrain: Terrain, L: LevelDef) {
   for (let i = 0; i < (L.junkCount ?? 90); i++) {
     const x = B.minX + 2 + rnd() * (W - 4), z = B.minZ + 2 + rnd() * (D - 4);
     if (L.roads.some((road) => inRect(x, z, road, 0.5)) || gaps.some((g) => inRect(x, z, g, 0.5))) continue;
+    // Phase 7: the upper city and the sanctum are kept spotless
+    if (L.regions?.some((r) => CLEAN_REGIONS.has(r.id) && inRect(x, z, r.rect))) continue;
     const s = 0.15 + rnd() * 0.35;
     junk.box(s * 1.6, s * 0.4, s, x, s * 0.2, z, rnd() * Math.PI, 0x4a4640);
   }
   world.add(junk.build({ roughness: 0.9 }, false));
+  // Phase 7: animated environment pieces (conveyor cargo, furnace glow, cranes, presses)
+  return buildRuntime(world, anims);
 }
+
+/** Phase 7: campaign perimeter wall per region (colour / height). */
+const WALL_STYLE: Record<string, { color: number; h: number }> = {
+  c_junk: { color: 0x4a4038, h: 3.5 },
+  c_ind: { color: 0x4a4d50, h: 4 },
+  c_upper: { color: 0xc4c9d0, h: 4.5 },
+  c_plant: { color: 0xe2e5ea, h: 6 },
+};
+
+const CLEAN_REGIONS = new Set(['c_upper', 'c_plant']);
 
 // ---------------------------------------------------------------- road
 

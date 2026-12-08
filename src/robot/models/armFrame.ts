@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import type { ArmFrameSpec, ArmJoints, ToolCtx } from '../contract';
-import { Palette, V, bbox, box, cyl, frameSeg, plate, sph, torus, type Bucket } from './bodyKit';
+import type { ArmFrameSpec, ArmJoints, Outfit, ToolCtx } from '../contract';
+import { Palette, V, bbox, box, cyl, frameSeg, livePiston, plate, sph, torus, type Bucket } from './bodyKit';
 
 /**
  * Arm frame: shoulder joint > upper arm > elbow > forearm > wrist (Agent B owns this file).
@@ -15,6 +15,14 @@ import { Palette, V, bbox, box, cyl, frameSeg, plate, sph, torus, type Bucket } 
  * children of the root, forearm pieces children of `elbow` (rigid; the elbow only rotates about X).
  *   zones: upperArm ('upperArm'), forearm + elbow cap ('forearm'). 'stump' = torn socket, no armour.
  * Materials are created per arm part (the rig tints them per slot for attack telegraphs).
+ *
+ * Phase 7 art pass:
+ * - lower / mid: a live hydraulic "bicep" piston on the front-inner side runs from the upper arm to
+ *   the forearm across the elbow (bodyKit livePiston: telescopes as the elbow folds). The upper-arm
+ *   armour is open on that side (outer shell + back plate), so the actuator stays visible.
+ * - upper: smooth tapered shells, no exposed actuators (refined humanoid).
+ * - outfit marks ride on the plates (vigilante armband, thug paint + spikes, laborer hi-vis band,
+ *   citizen gold band, resident rag wrap): they travel with the arm when it is grafted elsewhere.
  */
 export interface ArmFrame {
   object: THREE.Group;
@@ -26,16 +34,20 @@ export function buildArmFrame(spec: ArmFrameSpec, ctx: ToolCtx): ArmFrame {
   const pal = new Palette(ctx.look);
   const t = pal.tk;
   const s = ctx.side;
+  const o = ctx.look.outfit;
   const U = spec.upperLen, F = spec.foreLen;
   const hv = !!spec.heavy;
   const k = hv ? 1.25 : 1;
   const key = `arm:${t}:${s}:${U.toFixed(3)}:${F.toFixed(3)}:${spec.forearm}:${hv ? 'h' : 'n'}`;
+  const okey = key + (o ? ':' + o : '');
 
   const g = new THREE.Group();
   const elbow = new THREE.Group();
+  elbow.name = 'elbow';
   elbow.position.y = -U;
   g.add(elbow);
   const wrist = new THREE.Group();
+  wrist.name = 'wrist';
   wrist.position.y = -F;
   elbow.add(wrist);
   const joints: ArmJoints = { elbow, wrist, upperLen: U, foreLen: F };
@@ -46,88 +58,129 @@ export function buildArmFrame(spec: ArmFrameSpec, ctx: ToolCtx): ArmFrame {
   }
 
   // ---------------------------------------------------------------- inner frame
+  const live = t !== 'u';
   frameSeg(g, pal, key + ':upper', (b) => {
-    b.add('frame', sph(0.1 * k, 10, 8), 0, 0, 0);
+    b.add('frame', sph(0.095 * k, 10, 8), 0, 0, 0);
     b.add('inner', torus(0.085 * k, 0.018, 5, 12), 0, -0.07, 0, Math.PI / 2, 0, 0, false);
-    b.add('frame', box(0.075 * k, U - 0.14, 0.075 * k), 0, -U / 2, 0.015);
-    // elbow fork
+    // tapered strut (thicker at the shoulder)
+    b.add('frame', cyl(0.042 * k, 0.032 * k, U - 0.12, 6), 0, -U / 2 + 0.01, 0.0, 0, Math.PI / 6, 0);
+    // elbow fork + piston clevis
     for (const sx of [1, -1]) b.add('frame', box(0.022, 0.13, 0.09 * k), sx * 0.07 * k, -U + 0.04, 0);
-    b.piston(V(0, -0.08, -0.07 * k), V(0, -U + 0.07, -0.06 * k), 0.03 * k);
-    if (t === 'u') b.add('glow', box(0.018, U * 0.5, 0.018), 0, -U / 2, 0.06 * k, 0, 0, 0, false);
-    else b.hose(t === 'm' ? 'rubber' : 'inner', [V(s * 0.06, -0.04, -0.03), V(s * 0.1, -U * 0.5, -0.05), V(s * 0.06, -U + 0.05, -0.03)], 0.016, 8);
+    if (live) {
+      b.add('frame', bbox(0.05, 0.05, 0.07, 0.01), -s * 0.035, -0.1, 0.045 * k); // piston lug
+      b.piston(V(0, -0.08, -0.07 * k), V(0, -U + 0.08, -0.06 * k), 0.022 * k); // small rear damper
+    } else {
+      // upper: tidy synthetic-muscle bundle + glow line
+      b.add('inner', cyl(0.045 * k, 0.035 * k, U * 0.6, 8), 0, -U * 0.45, -0.035 * k, 0, 0, 0, true, 1, 1, 0.8);
+      b.add('glow', box(0.016, U * 0.5, 0.016), 0, -U / 2, 0.055 * k, 0, 0, 0, false);
+    }
+    if (t !== 'u') b.hose(t === 'm' ? 'rubber' : 'inner', [V(s * 0.06, -0.04, -0.03), V(s * 0.1, -U * 0.5, -0.06), V(s * 0.06, -U + 0.05, -0.03)], 0.016, 8);
   });
   frameSeg(elbow, pal, key + ':fore', (b) => {
-    b.hinge(0.058 * k, 0.12 * k, 0, 0, 0, 'frame', 'rod');
-    for (const sx of [1, -1]) b.add('frame', box(0.032 * k, F - 0.06, 0.05 * k), sx * 0.035 * k, -F / 2, 0);
-    b.add('inner', box(0.1 * k, 0.05, 0.06 * k), 0, -F * 0.5, 0);
-    b.add('frame', cyl(0.06 * k, 0.06 * k, 0.05, 10), 0, -F + 0.025, 0);
+    b.hinge(0.055 * k, 0.12 * k, 0, 0, 0, 'frame', 'rod');
+    for (const sx of [1, -1]) b.add('frame', box(0.028 * k, F - 0.06, 0.045 * k), sx * 0.032 * k, -F / 2, 0);
+    b.add('inner', box(0.09 * k, 0.05, 0.055 * k), 0, -F * 0.5, 0);
+    b.add('frame', cyl(0.055 * k, 0.05 * k, 0.05, 10), 0, -F + 0.025, 0);
+    if (live) b.add('frame', bbox(0.045, 0.05, 0.06, 0.01), -s * 0.035, -0.13, 0.05 * k); // piston lug
     b.rod('rod', V(0, -0.04, -0.05 * k), V(0, -F + 0.06, -0.04 * k), 0.012, 5, false);
   });
+  if (live) {
+    // bicep actuator across the elbow: telescopes as the forearm folds (0.25 .. U + 0.03 m)
+    const len = (U + 0.08) / 2 + 0.025;
+    livePiston(g, pal, `arm:${t}:${k}`, V(-s * 0.035, -0.1, 0.075 * k), elbow, V(-s * 0.035, -0.13, 0.075 * k), 0.026 * k, len, len, t === 'm' ? 'trim' : 'frame');
+  }
 
   // ---------------------------------------------------------------- armour (per tier)
-  const aw = hv ? 0.38 : 0.3;
-  plate(g, pal, key + ':ua', V(0, -U * 0.42, 0), { id: 'upperArm', region: 'arm', zone: 'upperArm', order: 0 }, (b) => {
+  const aw = hv ? 0.36 : 0.28;
+  plate(g, pal, okey + ':ua', V(0, -U * 0.42, 0), { id: 'upperArm', region: 'arm', zone: 'upperArm', order: 0 }, (b) => {
     const yc = -U * 0.42, h = U * 0.64;
     if (t === 'u') {
-      // bicep shell + outer lame + graphite inlay
-      b.add('armor', sph(1, 14, 9), 0, yc, 0.01, 0, 0, 0, true, aw * 0.56, h * 0.58, aw * 0.56);
-      b.add('armor2', sph(1, 12, 8), s * aw * 0.22, yc + h * 0.18, 0, 0, 0, s * 0.2, true, aw * 0.4, h * 0.32, aw * 0.5);
-      b.add('rust', box(0.02, h * 0.6, 0.05), s * aw * 0.55, yc - 0.02, 0, 0, 0, 0, false);
-      if (hv) b.add('armor', sph(1, 12, 8), s * 0.02, yc + h * 0.48, 0, 0, 0, 0, true, aw * 0.5, 0.06, aw * 0.5);
+      // tapered bicep shell + outer lame + graphite inlay
+      b.add('armor', cyl(aw * 0.5, aw * 0.4, h, 14), 0, yc, 0.0, 0, 0, 0, true, 1, 1, 0.95);
+      b.add('armor2', sph(1, 12, 8), s * aw * 0.2, yc + h * 0.42, 0, 0, 0, s * 0.2, true, aw * 0.42, h * 0.2, aw * 0.48);
+      b.add('rust', box(0.02, h * 0.6, 0.05), s * aw * 0.5, yc - 0.02, 0, 0, 0, 0, false);
+      if (hv) b.add('armor', sph(1, 12, 8), s * 0.02, yc + h * 0.5, 0, 0, 0, 0, true, aw * 0.5, 0.06, aw * 0.5);
     } else if (t === 'm') {
-      b.add('armor', bbox(aw, h, aw * 1.02, 0.05), 0, yc, 0.005);
-      b.add('hazard', box(aw + 0.01, 0.05, aw * 1.03), 0, yc + h * 0.32, 0.005, 0, 0, 0, false);
-      b.add('armor2', bbox(0.05, h * 0.8, aw * 0.8, 0.012), s * (aw / 2 + 0.02), yc - 0.02, 0.005);
-      b.bolts('trim', [[s * (aw / 2 + 0.046), yc + h * 0.25, aw * 0.25], [s * (aw / 2 + 0.046), yc - h * 0.3, aw * 0.25], [s * (aw / 2 + 0.046), yc + h * 0.25, -aw * 0.25], [s * (aw / 2 + 0.046), yc - h * 0.3, -aw * 0.25]], 'x', 0.018);
-      if (hv) b.add('armor', bbox(aw * 0.9, 0.09, aw * 0.95, 0.025), s * 0.02, yc + h / 2 + 0.03, 0);
+      // heavy outer slab + rear slab + top cap (front-inner open for the actuator)
+      b.add('armor', bbox(aw * 0.6, h, aw * 1.02, 0.04), s * aw * 0.22, yc, 0.0);
+      b.add('armor2', bbox(aw * 0.9, h * 0.86, 0.06, 0.015), 0, yc - 0.01, -aw * 0.45);
+      b.add('armor', bbox(aw * 0.95, 0.06, aw * 0.95, 0.02), 0, yc + h / 2 + 0.01, 0);
+      b.add('hazard', box(0.02, h * 0.3, aw * 0.9), s * (aw * 0.52 + 0.005), yc + h * 0.22, 0, 0, 0, 0, false);
+      b.bolts('trim', [[s * (aw * 0.52 + 0.012), yc - h * 0.3, aw * 0.3], [s * (aw * 0.52 + 0.012), yc - h * 0.3, -aw * 0.3]], 'x', 0.018);
+      if (hv) b.add('armor', bbox(aw * 0.9, 0.09, aw * 0.95, 0.025), s * 0.02, yc + h / 2 + 0.06, 0);
     } else {
-      // scrap sleeve: crude block, a strapped sheet at an angle, clamp bands
-      b.add('armor', bbox(aw * 0.92, h, aw * 0.9, 0.02), 0, yc, 0.0, 0, 0, s * 0.04);
-      b.add('armor2', bbox(0.04, h * 0.86, aw * 0.84, 0.008), s * (aw / 2 + 0.01), yc + 0.02, 0.02, 0.06, 0, -s * 0.08);
-      for (const dy of [h * 0.3, -h * 0.28]) b.add('trim', box(aw + 0.05, 0.022, aw * 0.94), 0, yc + dy, 0, 0, 0, s * 0.04, false);
-      b.add('rust', bbox(aw * 0.5, h * 0.36, 0.025, 0.006), -s * aw * 0.12, yc - h * 0.12, aw * 0.46, 0, 0, 0.25, false);
+      // scrap: bent outer sheet + rear sheet held by clamp bands (front-inner open)
+      b.add('armor', bbox(aw * 0.5, h, aw * 0.88, 0.012), s * aw * 0.26, yc, 0.0, 0, 0, s * 0.05);
+      b.add('armor2', bbox(aw * 0.78, h * 0.8, 0.035, 0.008), s * 0.02, yc + 0.02, -aw * 0.42, 0.06, 0, -s * 0.06);
+      for (const dy of [h * 0.3, -h * 0.28]) b.add('trim', box(aw * 0.62, 0.022, aw * 0.94), s * aw * 0.2, yc + dy, -0.01, 0, 0, s * 0.05, false);
+      b.add('rust', bbox(aw * 0.3, h * 0.36, 0.022, 0.006), s * aw * 0.3, yc - h * 0.12, aw * 0.45, 0, 0, 0.25, false);
       if (hv) b.add('rust', bbox(aw * 0.84, 0.08, aw * 0.9, 0.015), s * 0.02, yc + h / 2 + 0.03, 0, 0, 0, s * 0.1);
     }
+    upperArmMarks(b, o, s, aw, yc, h);
   });
 
   if (spec.forearm === 'full' || spec.forearm === 'light') {
     const full = spec.forearm === 'full';
-    const fw = full ? (hv ? 0.38 : 0.31) : 0.21;
-    const fh = F * (full ? 0.76 : 0.6);
-    const yc = -F * 0.48;
-    plate(elbow, pal, key + ':fa', V(0, yc, 0), { id: 'forearm', region: 'arm', zone: 'forearm', order: 0 }, (b) => {
+    const fw = full ? (hv ? 0.36 : 0.28) : 0.2;
+    const fh = F * (full ? 0.74 : 0.58);
+    const yc = -F * 0.5;
+    plate(elbow, pal, okey + ':fa', V(0, yc, 0), { id: 'forearm', region: 'arm', zone: 'forearm', order: 0 }, (b) => {
       if (t === 'u') {
-        // tapered gauntlet shell (wider at the elbow)
-        b.add('armor', cyl(fw * 0.55, fw * 0.42, fh, 14), 0, yc, 0.01, 0, 0, 0, true, 1, 1, 1.05);
-        b.add('armor2', sph(1, 12, 8), 0, yc + fh * 0.42, 0.01, 0, 0, 0, true, fw * 0.58, 0.05, fw * 0.6);
+        // tapered gauntlet shell (slim at the wrist)
+        b.add('armor', cyl(fw * 0.52, fw * 0.38, fh, 14), 0, yc, 0.01, 0, 0, 0, true, 1, 1, 1.05);
+        b.add('armor2', sph(1, 12, 8), 0, yc + fh * 0.44, 0.01, 0, 0, 0, true, fw * 0.55, 0.045, fw * 0.58);
         if (full) {
-          b.add('rust', bbox(0.04, fh * 0.8, fw * 0.6, 0.01), s * fw * 0.52, yc, 0.01);
-          b.add('glow', box(0.018, fh * 0.55, 0.02), s * (fw * 0.52 + 0.025), yc, 0.01, 0, 0, 0, false);
+          b.add('rust', bbox(0.035, fh * 0.8, fw * 0.55, 0.01), s * fw * 0.47, yc, 0.01);
+          b.add('glow', box(0.016, fh * 0.55, 0.02), s * (fw * 0.47 + 0.022), yc, 0.01, 0, 0, 0, false);
         }
       } else if (t === 'm') {
-        b.add('armor', bbox(fw, fh, fw * 1.05, full ? 0.05 : 0.03), 0, yc, 0.01);
+        // heavy work gauntlet: block flaring toward the wrist
+        b.add('armor', cyl(fw * 0.5, fw * 0.6, fh, 4), 0, yc, 0.01, 0, Math.PI / 4, 0, true, 1, 1, 1.05);
         if (full) {
-          b.add('armor2', bbox(0.05, fh * 0.86, fw * 0.92, 0.012), s * (fw / 2 + 0.02), yc + 0.01, 0.01);
-          b.add('hazard', box(fw + 0.01, 0.045, fw * 1.06), 0, yc - fh * 0.38, 0.01, 0, 0, 0, false);
+          b.add('armor2', bbox(0.05, fh * 0.86, fw * 0.92, 0.012), s * (fw * 0.55 + 0.02), yc + 0.01, 0.01);
+          b.add('hazard', box(fw * 1.05, 0.045, fw * 1.1), 0, yc - fh * 0.38, 0.01, 0, 0, 0, false);
         } else b.add('trim', box(fw + 0.02, 0.03, fw * 1.08), 0, yc + fh * 0.3, 0.01, 0, 0, 0, false);
       } else {
         // pipe-section sleeve (7-sided) + bolted sheet, rust patch
-        b.add('armor', cyl(fw * 0.56, fw * 0.5, fh, 7), 0, yc, 0.01, 0, 0.3, 0);
+        b.add('armor', cyl(fw * 0.52, fw * 0.46, fh, 7), 0, yc, 0.01, 0, 0.3, 0);
         if (full) {
-          b.add('armor2', bbox(0.04, fh * 0.9, fw * 0.8, 0.008), s * (fw * 0.55 + 0.01), yc + 0.01, 0.01, 0, 0, s * 0.05);
-          b.bolts('trim', [[s * (fw * 0.55 + 0.035), yc + fh * 0.35, 0.01], [s * (fw * 0.55 + 0.035), yc - fh * 0.35, 0.01]], 'x', 0.016);
-          b.add('rust', box(fw * 0.45, 0.06, 0.02), s * 0.02, yc - fh * 0.25, fw * 0.5, 0, 0, 0.35, false);
+          b.add('armor2', bbox(0.035, fh * 0.9, fw * 0.8, 0.008), s * (fw * 0.52 + 0.01), yc + 0.01, 0.01, 0, 0, s * 0.05);
+          b.bolts('trim', [[s * (fw * 0.52 + 0.03), yc + fh * 0.35, 0.01], [s * (fw * 0.52 + 0.03), yc - fh * 0.35, 0.01]], 'x', 0.016);
+          b.add('rust', box(fw * 0.45, 0.06, 0.02), s * 0.02, yc - fh * 0.25, fw * 0.48, 0, 0, 0.35, false);
         } else b.add('trim', box(fw + 0.04, 0.03, fw * 1.1), 0, yc + fh * 0.3, 0.01, 0, 0, 0, false);
       }
+      forearmMarks(b, o, s, fw, yc, fh);
     });
     // elbow cap behind the hinge (rotates with the forearm)
-    plate(elbow, pal, key + ':ec', V(0, 0, -0.08), { id: 'elbowCap', region: 'arm', zone: 'forearm', order: 1 }, (b) => {
-      if (t === 'u') b.add('armor2', sph(1, 12, 8), 0, 0, -0.08 * k, 0, 0, 0, true, 0.09 * k, 0.08 * k, 0.06);
-      else b.add(t === 'm' ? 'armor2' : 'rust', bbox(0.16 * k, 0.14 * k, 0.08, t === 'm' ? 0.025 : 0.01), 0, 0, -0.08 * k, 0, 0, t === 'l' ? 0.15 : 0);
+    plate(elbow, pal, okey + ':ec', V(0, 0, -0.08), { id: 'elbowCap', region: 'arm', zone: 'forearm', order: 1 }, (b) => {
+      if (t === 'u') b.add('armor2', sph(1, 12, 8), 0, 0, -0.075 * k, 0, 0, 0, true, 0.085 * k, 0.075 * k, 0.055);
+      else b.add(t === 'm' ? 'armor2' : 'rust', bbox(0.15 * k, 0.13 * k, 0.07, t === 'm' ? 0.025 : 0.01), 0, 0, -0.075 * k, 0, 0, t === 'l' ? 0.15 : 0);
+      if (o === 'thug') for (const dx of [-0.04, 0.04]) b.add('rod', new THREE.ConeGeometry(0.02, 0.08, 5), dx * k, 0, -0.14 * k, -Math.PI / 2, 0, 0, false);
     });
   }
 
   return { object: g, joints, glow: [] };
+}
+
+/** Phase 7 outfit marks on the upper-arm plate. */
+function upperArmMarks(b: Bucket, o: Outfit | undefined, s: number, aw: number, yc: number, h: number) {
+  const band = (mat: 'paint' | 'gold' | 'cloth', w: number) => b.add(mat, cyl(aw * 0.56, aw * 0.56, w, 10), s * 0.03, yc - h * 0.18, 0, 0, 0, 0, false, 1, 1, 1.02);
+  if (o === 'vigilante') band('paint', 0.07);
+  else if (o === 'laborer') { band('paint', 0.06); b.add('rod', cyl(aw * 0.57, aw * 0.57, 0.018, 10), s * 0.03, yc - h * 0.18, 0, 0, 0, 0, false); }
+  else if (o === 'thug') b.add('paint', box(0.03, h * 0.9, 0.05), s * aw * 0.53, yc, 0.02, 0, 0, 0, false);
+  else if (o === 'citizen') b.add('gold', torus(aw * 0.46, 0.012, 4, 14), 0, yc + h * 0.4, 0, Math.PI / 2, 0, 0, false);
+}
+
+/** Phase 7 outfit marks on the forearm plate. */
+function forearmMarks(b: Bucket, o: Outfit | undefined, s: number, fw: number, yc: number, fh: number) {
+  if (o === 'resident') {
+    // rag wrap: two cloth bands + a loose tail
+    for (const dy of [fh * 0.25, -fh * 0.1]) b.add('cloth', cyl(fw * 0.57, fw * 0.55, 0.06, 9), 0, yc + dy, 0.01, 0.12, 0, 0.08);
+    b.add('cloth', box(0.04, 0.12, 0.01), s * fw * 0.5, yc + fh * 0.12, fw * 0.3, 0.3, 0, s * 0.3, false);
+  } else if (o === 'thug') b.add('paint', box(fw * 0.4, 0.05, 0.02), s * 0.02, yc + fh * 0.2, fw * 0.52, 0, 0, -s * 0.5, false);
+  else if (o === 'citizen') b.add('gold', cyl(fw * 0.47, fw * 0.47, 0.025, 12), 0, yc - fh * 0.42, 0.01, 0, 0, 0, false);
+  else if (o === 'mechanic') b.add('cloth', cyl(fw * 0.56, fw * 0.54, 0.09, 9), 0, yc + fh * 0.34, 0.01); // rolled leather cuff
+  else if (o === 'laborer') b.add('rod', cyl(fw * 0.56, fw * 0.56, 0.02, 9), 0, yc - fh * 0.2, 0.01, 0, 0, 0, false);
 }
 
 /** Torn socket: shoulder ball + broken strut + jagged shell rim + dangling hoses (no armour). */
@@ -142,3 +195,4 @@ function stumpFrame(b: Bucket, U: number, s: number) {
   b.hose('inner', [V(s * 0.03, -0.1, 0.03), V(s * 0.06, -U * 0.8, 0.07), V(s * 0.02, -U - 0.04, 0.1)], 0.018, 8);
   b.hose('inner', [V(-s * 0.04, -0.1, -0.02), V(-s * 0.08, -U * 0.7, -0.04), V(-s * 0.06, -U, 0.0)], 0.016, 8);
 }
+

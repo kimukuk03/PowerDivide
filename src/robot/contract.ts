@@ -33,7 +33,37 @@ import type { AttackStyle, PartDef, SlotId } from '../config/parts';
  */
 
 // ------------------------------------------------------------------ look (B builds, data in config/looks.ts)
-export type HeadKind = 'worker' | 'raider' | 'scavenger' | 'warden' | 'sentinel' | 'lantern' | 'heavy';
+export type HeadKind = 'worker' | 'raider' | 'scavenger' | 'warden' | 'sentinel' | 'lantern' | 'heavy'
+  // Phase 7 (art agent builds; config/looks.ts assigns): slum resident hood, mechanic welding mask,
+  // thug / gang brute, upper-city citizen ornate crest
+  | 'hood' | 'welder' | 'brute' | 'crest';
+
+/**
+ * Phase 7: social role costume on top of the tier look (accessories only: no stats, no armour tags,
+ * no collision). Built by the body model (art agent).
+ *  resident  slum civilian: scrap scarf / patched cloth, small scrap backpack
+ *  mechanic  tool belt, welding goggles / mask, apron plate
+ *  thug      spikes, red war paint, chain
+ *  vigilante armband, shoulder lamp, painted white stripe
+ *  laborer   industrial hi-vis stripes, hard-hat ridge
+ *  citizen   upper-city civilian: decorative cloak / robe, gold trim (non-combat)
+ */
+export type Outfit = 'resident' | 'mechanic' | 'thug' | 'vigilante' | 'laborer' | 'citizen';
+
+/**
+ * Phase 7: idle body language (set by NPC logic on RobotRig.stance; animated by anim/stance.ts,
+ * blended out while the robot attacks / grafts). Never changes gameplay or hitboxes.
+ *  neutral   no override         relaxed   loose shoulders, slow look-around
+ *  aggressive forward lean, fists up (thugs before / between fights)
+ *  threaten  aggressive + arm raised at someone (warning before an attack)
+ *  cower     crouched, arms over the head (civilians during a fight)
+ *  work      bent over the ground / a bench, hands moving (gathering, sorting parts)
+ *  weld      one arm forward holding still with small jitters (welding sparks come from the NPC logic)
+ *  carry     both arms forward holding a load in front of the chest
+ *  fitPlate  one arm holds a plate against the own chest / shoulder, other arm taps it (fitting armour)
+ *  chat      facing someone, alternating small arm gestures
+ */
+export type Stance = 'neutral' | 'relaxed' | 'aggressive' | 'threaten' | 'cower' | 'work' | 'weld' | 'carry' | 'fitPlate' | 'chat';
 export type TorsoKind = 'light' | 'std' | 'heavy';
 /** Phase 6.1: lower = slum scrap, mid = industrial (work machines), upper = clean military / elite. */
 export type Tier = 'lower' | 'mid' | 'upper';
@@ -47,6 +77,8 @@ export interface RobotLook {
   eyeColor: number;
   /** Role paint stripe (raider red, scavenger yellow, ...). */
   paint?: number;
+  /** Phase 7: social role costume (accessories). */
+  outfit?: Outfit;
 }
 
 /**
@@ -58,11 +90,25 @@ export interface RobotLook {
 export interface PartSkin {
   look: RobotLook;
   gone?: string[];
+  /**
+   * Phase 7: plates the part instance really carries, by tag id: real HP fraction, the donor look of a
+   * plate that was welded on from another robot and its transplanted shape. A part handed to another
+   * robot keeps exactly these plates (no reset, no duplication). Missing id = the part's own plate at
+   * full HP (or listed in `gone`).
+   */
+  plates?: Record<string, PlateCarry>;
+}
+
+/** Phase 7: one plate carried over with a part (see PartSkin.plates). */
+export interface PlateCarry {
+  hp01: number;
+  donor: RobotLook | null;
+  shape: THREE.Object3D | null;
 }
 
 /** Stable key of a look (material / thumbnail caches). */
 export function lookKey(l: RobotLook): string {
-  return `${l.tier}:${l.head}:${l.torso}:${l.bodyColor.toString(16)}:${l.eyeColor.toString(16)}:${(l.paint ?? -1).toString(16)}`;
+  return `${l.tier}:${l.head}:${l.torso}:${l.bodyColor.toString(16)}:${l.eyeColor.toString(16)}:${(l.paint ?? -1).toString(16)}:${l.outfit ?? ''}`;
 }
 
 export const DEFAULT_LOOK: RobotLook = { head: 'worker', torso: 'std', tier: 'lower', bodyColor: 0xc8cdd3, eyeColor: 0x60ffb0 };

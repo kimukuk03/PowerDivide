@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RobotRig, type RigMotion } from '../../robot/rig';
-import type { ArmorZone, BackDrive, HeadKind, RobotLook } from '../../robot/contract';
+import type { ArmorZone, BackDrive, HeadKind, RobotLook, Stance } from '../../robot/contract';
 import { ANIM_CLIPS, type AnimClip } from '../../robot/anim/clips';
 import { PARTS } from '../../config/parts';
 import { ENEMIES } from '../../config/enemies';
@@ -72,10 +72,11 @@ interface RobotCfg {
 }
 
 const PLAYER_COLORS = { bodyColor: 0xc8cdd3, eyeColor: 0x60ffb0 };
-const HEADS: HeadKind[] = ['worker', 'raider', 'scavenger', 'warden', 'sentinel', 'lantern', 'heavy'];
+const HEADS: HeadKind[] = ['worker', 'raider', 'scavenger', 'warden', 'sentinel', 'lantern', 'heavy', 'hood', 'welder', 'brute', 'crest'];
 const HEAD_LABEL: Record<HeadKind, string> = {
   worker: '범용 (플레이어)', raider: '레이더', scavenger: '스캐빈저', warden: '워든 (상층 경비)',
   sentinel: '센티널 (단안)', lantern: '랜턴 (정찰)', heavy: '중장',
+  hood: '두건 (빈민가 주민)', welder: '용접 마스크 (정비공)', brute: '불량배', crest: '장식 볏 (상류 시민)',
 };
 const MODE_LABEL: Record<Mode, string> = {
   single: '단일 모델', heads: '역할 머리 비교', legs: '하체 비교', weapons: '무기 조합 비교',
@@ -584,6 +585,20 @@ const BACKS: [string, string, Partial<BackDrive>, string][] = [
   ['back_harpoon', '작살 발사기', { yaw: 0.3, deploy: 1, out: true }, '발사(작살 나감)'],
 ];
 
+/** Phase 7 social roles (outfits) and the stance each one shows by default in the review page. */
+const SOCIAL: [string, Stance][] = [['resident', 'relaxed'], ['mechanic', 'work'], ['thug', 'aggressive'], ['vigilante', 'neutral'], ['laborer', 'carry'], ['citizen', 'chat']];
+const STANCE_KO: Record<Stance, string> = {
+  neutral: '기본', relaxed: '느긋함', aggressive: '공격적', threaten: '위협', cower: '움츠림', work: '작업(줍기)',
+  weld: '용접', carry: '운반', fitPlate: '장갑판 맞추기', chat: '대화',
+};
+/** Live driver: holds a stance (re-applies the arm drives every frame like the game's NPC code). */
+const stanceLive = (st: Stance) => (rig: RobotRig, _t: number, dt: number) => {
+  rig.stance = st;
+  rig.update(dt, IDLE);
+  rig.setArmAngle('armL', rig.getArmAngle('armL'));
+  rig.setArmAngle('armR', rig.getArmAngle('armR'));
+};
+
 const PRESETS: Preset[] = [
   { id: 'preset-player', label: '플레이어 기본', apply: () => { setLoadout('player', 'basic_arm', 'basic_arm', 'legs_biped'); Object.assign(state, { mode: 'single', stage: 0, view: 'game' }); } },
   { id: 'preset-hammer-cannon', label: '해머+기관포 궤도', apply: () => { setLoadout('player', 'hammer_arm', 'blaster_arm', 'legs_tracked'); Object.assign(state, { mode: 'single', view: 'quarter' }); } },
@@ -685,6 +700,38 @@ const PRESETS: Preset[] = [
       armL: 'gun_arm', armR: 'hammer_arm', title: `오버드라이브 ${v}`, note: v === 0 ? '평상시' : v < 1 ? '중간' : '최대',
       live: (rig, _t, dt) => { rig.overdrive = v; rig.setCoreLevel(1); rig.update(dt, stillMotion(v > 0)); },
     }))),
+  },
+
+  // ---- Phase 7 art pass
+  {
+    id: 'preset-social', label: '[캡처] Phase 7 사회 역할 (의상·자세)', capture: true, settle: 2.5,
+    apply: () => custom('Phase 7 사회 역할 — 주민 / 정비공 / 불량배 / 자경단 / 노동자 / 상층 시민 (의상 + 기본 자세, 게임 45° 시점)', 'game',
+      SOCIAL.filter(([id]) => ENEMIES[id]).map(([id, st], i) => enemyCfg(id, { stage: 0, title: enemyName(id), note: `${STANCE_KO[st]} · ×${ENEMIES[id].scale}`, gap: i > 0 ? 0.35 : 0, live: stanceLive(st) }))),
+  },
+  {
+    id: 'preset-stances', label: '[캡처] Phase 7 자세 (stance)', capture: true, settle: 3,
+    apply: () => custom('Phase 7 자세 — 앞줄: 불량배·주민 / 뒷줄: 정비공 작업 (rig.stance, 반복 동작의 한 순간)', 'game', ([
+      ['thug', 'aggressive', 0], ['thug', 'threaten', 0], ['resident', 'relaxed', 0], ['resident', 'chat', 0], ['resident', 'cower', 0],
+      ['mechanic', 'work', 1], ['mechanic', 'weld', 1], ['mechanic', 'carry', 1], ['mechanic', 'fitPlate', 1],
+    ] as [string, Stance, number][]).filter(([id]) => ENEMIES[id]).map(([id, st, row], i) => enemyCfg(id, {
+      stage: 0, title: STANCE_KO[st], note: enemyName(id), row, gap: i > 0 ? 0.35 : 0, live: stanceLive(st),
+    }))),
+  },
+  {
+    id: 'preset-frame-tiers', label: '[캡처] 티어별 장갑 vs 골격', capture: true,
+    apply: () => custom('티어별 완전 장갑 vs 골격 — 하층 고철꾼 / 중층 작업 로봇(2족) / 상층 경비병 (실루엣 차이)', 'quarter', ([
+      ['scrapper', '하층'], ['worker', '중층'], ['warden', '상층'],
+    ] as [string, string][]).filter(([id]) => ENEMIES[id]).flatMap(([id, tier], i) => [
+      enemyCfg(id, { legs: 'legs_biped', extra: null, stage: 0, title: `${tier} · 완전 장갑`, gap: i > 0 ? 0.8 : 0 }),
+      enemyCfg(id, { legs: 'legs_biped', extra: null, stage: 4, title: `${tier} · 골격` }),
+    ])),
+  },
+  {
+    id: 'preset-heads7', label: '[캡처] Phase 7 머리 (티어별)', capture: true,
+    apply: () => custom('Phase 7 머리 — 신규 4종(두건·용접 마스크·불량배·장식 볏) + 기존 7종, 각 역할의 실제 티어 색', 'front',
+      ([['resident', 'hood'], ['mechanic', 'welder'], ['thug', 'brute'], ['citizen', 'crest'], ['scrapper', 'worker'], ['raider', 'raider'], ['scavenger', 'scavenger'],
+        ['warden', 'warden'], ['sentinel', 'sentinel'], ['hopper', 'lantern'], ['juggernaut', 'heavy']] as [string, HeadKind][])
+        .filter(([id]) => ENEMIES[id]).map(([id, h], i) => enemyCfg(id, { legs: 'legs_biped', extra: null, armL: 'basic_arm', armR: 'basic_arm', head: h, stage: 0, title: HEAD_LABEL[h], gap: i === 4 ? 0.6 : 0 })), [0.55, 1]),
   },
 ];
 

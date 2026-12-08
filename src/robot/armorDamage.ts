@@ -1,6 +1,28 @@
 import * as THREE from 'three';
 import { DAMAGE } from '../config/damage';
-import { armorTagOf, lookKey, type ArmorTag, type ArmorZone, type RigFxSink, type RobotLook } from './contract';
+import { armorTagOf, lookKey, type ArmorTag, type ArmorZone, type PlateCarry, type RigFxSink, type RobotLook } from './contract';
+
+/**
+ * Phase 7: armour MODULES = the gameplay unit of salvage. The visual plates stay separate objects
+ * (each still breaks off on its own); a module groups the plates of one body part:
+ * head / chest / back / pelvis, and per side shoulder / arm / leg / chassis.
+ */
+const ZONE_GROUP: Record<ArmorZone, string> = {
+  head: 'head', headOuter: 'head', chest: 'chest', chestOuter: 'chest', back: 'back', pelvis: 'pelvis',
+  shoulder: 'shoulder', upperArm: 'arm', forearm: 'arm', thigh: 'leg', shin: 'leg', foot: 'leg', chassis: 'chassis', chassisOuter: 'chassis',
+};
+const SIDED_GROUPS = new Set(['shoulder', 'arm', 'leg', 'chassis']);
+const MODULE_ORDER = ['head', 'chest', 'back', 'shoulder', 'arm', 'pelvis', 'leg', 'chassis'];
+
+export function moduleKey(zone: ArmorZone, side: 'L' | 'R' | null): string {
+  const g = ZONE_GROUP[zone] ?? zone;
+  return SIDED_GROUPS.has(g) && side ? `${g}.${side}` : g;
+}
+
+/** Side of a module key ('leg.L' -> 'L'). */
+export function moduleSide(module: string | null | undefined): 'L' | 'R' | null {
+  return module?.endsWith('.L') ? 'L' : module?.endsWith('.R') ? 'R' : null;
+}
 import { Palette, type MatKey } from './models/bodyKit';
 
 /** Phase 6.1: palette keys that carry a plate's paint (recoloured with the donor's look). */
@@ -88,6 +110,10 @@ export interface PlateDrop {
   look: RobotLook | null;
   /** HP fraction it has when attached to a robot (broken off: DAMAGE.salvageHp01, intact: its real fraction). */
   hp01: number;
+  /** Phase 7: armour module (body-part group) it belongs to, e.g. 'leg.L' (see moduleKey). */
+  module: string;
+  /** Phase 7: id of the robot (ArmorDamage) it came from: plates of one module of one robot are salvaged together. */
+  src: number;
 }
 /** Plate data without the scene object (salvage from a wreck, attach). */
 export type PlateInfo = Omit<PlateDrop, 'obj'> & { shape: THREE.Object3D | null };
@@ -241,6 +267,9 @@ export const tickDebris = (dt: number) => { Debris.driven = true; Debris.tick(dt
 export const clearDebris = () => Debris.clear();
 
 export class ArmorDamage {
+  private static ids = 0;
+  /** Phase 7: robot id stamped on its dropped plates (module grouping). */
+  readonly id = ++ArmorDamage.ids;
   private plates = new Map<THREE.Object3D, Plate>();
   private hp = 1;
   private forced: number | null = null;
@@ -277,7 +306,7 @@ export class ArmorDamage {
   /** Phase 6.1: true = plates have real HP (absorb / weld); false = legacy hp01 -> stage look (review, prefab wrecks). */
   private plateMode = false;
   private states = new Map<string, PlateState>();
-  private pending = new Map<string, { gone: Set<string>; look: RobotLook | null }>();
+  private pending = new Map<string, { gone: Set<string>; look: RobotLook | null; plates: Record<string, PlateCarry> | null }>();
 
   constructor(private root: THREE.Object3D) {}
 
@@ -383,10 +412,92 @@ export class ArmorDamage {
     return out;
   }
 
-  /** A part in `owner` is about to be replaced: forget its plate states; new plates follow `skin`. */
-  resetOwner(owner: string, gone: string[] | null | undefined, look: RobotLook | null) {
+  /** A part in `owner` is about to be replaced: forget its plate states; new plates follow `skin` (Phase 7: incl. carried plates). */
+  resetOwner(owner: string, gone: string[] | null | undefined, look: RobotLook | null, plates: Record<string, PlateCarry> | null = null) {
     for (const [k, st] of this.states) if (st.owner === owner) this.states.delete(k);
-    this.pending.set(owner, { gone: new Set(gone ?? []), look });
+    this.pending.set(owner, { gone: new Set(gone ?? []), look, plates });
+  }
+
+  /**
+   * Phase 7: the plates a part (`owner` = slot) really carries right now, for handing the part over:
+   * real HP fraction, donor look and transplanted shape of every present plate.
+   */
+  ownerPlates(owner: string): Record<string, PlateCarry> {
+    const out: Record<string, PlateCarry> = {};
+    for (const p of this.plates.values()) {
+      if (p.st.owner !== owner || !p.st.present) continue;
+      out[p.tag.id] = { hp01: p.st.hpMax > 0 ? clamp01(p.st.hp / p.st.hpMax) : 1, donor: p.st.donor, shape: p.st.shape };
+    }
+    return out;
+  }
+
+  // ---------------------------------------------------------------- Phase 7: armour modules
+  private sideOfPlate(p: Plate): 'L' | 'R' | null {
+    return sideOf(p.tag.id) ?? (p.st.owner === 'armL' ? 'L' : p.st.owner === 'armR' ? 'R' : null);
+  }
+
+  /** Module (body-part group) of a plate slot. */
+  private moduleOf(p: Plate): string {
+    return moduleKey(p.tag.zone, this.sideOfPlate(p));
+  }
+
+  /** Present / total plates per module on the shown parts (wreck panel, HUD). */
+  moduleSummary(): { key: string; present: number; total: number; hp01: number }[] {
+    const m = new Map<string, { key: string; present: number; total: number; hp: number; hpMax: number }>();
+    for (const p of this.plates.values()) {
+      if (!isShownParent(p.obj, this.root)) continue;
+      const k = this.moduleOf(p);
+      let e = m.get(k);
+      if (!e) m.set(k, (e = { key: k, present: 0, total: 0, hp: 0, hpMax: 0 }));
+      e.total++;
+      if (p.st.present && !p.gone) { e.present++; e.hp += p.st.hp; e.hpMax += p.st.hpMax; }
+    }
+    return [...m.values()].sort((a, b) => MODULE_ORDER.indexOf(a.key.split('.')[0]) - MODULE_ORDER.indexOf(b.key.split('.')[0]) || a.key.localeCompare(b.key))
+      .map((e) => ({ key: e.key, present: e.present, total: e.total, hp01: e.hpMax > 0 ? e.hp / e.hpMax : 0 }));
+  }
+
+  /** Empty plate slots of `zone` on shown parts (optionally only one side). */
+  emptySlots(zone: ArmorZone, side: 'L' | 'R' | null = null): number {
+    let n = 0;
+    for (const p of this.plates.values()) {
+      if (p.tag.zone !== zone || p.st.present || !isShownParent(p.obj, this.root)) continue;
+      if (side && this.sideOfPlate(p) && this.sideOfPlate(p) !== side) continue;
+      n++;
+    }
+    return n;
+  }
+
+  /**
+   * Phase 7 wreck salvage by MODULE: removes every plate of the best module (score = sum of
+   * `prefer(zone, tagId)` over its present plates) that is really still on this body, and returns
+   * them with their world positions. Empty = nothing left.
+   */
+  salvageModule(prefer: (zone: ArmorZone, tagId: string) => number, outAt: THREE.Vector3[]): PlateInfo[] {
+    const groups = new Map<string, { plates: Plate[]; score: number }>();
+    for (const p of this.plates.values()) {
+      if (!p.st.present || p.gone || !isShown(p.obj, this.root)) continue;
+      const k = this.moduleOf(p);
+      let gr = groups.get(k);
+      if (!gr) groups.set(k, (gr = { plates: [], score: 0 }));
+      gr.plates.push(p);
+      gr.score += prefer(p.tag.zone, p.tag.id) * 10 + p.st.hp / Math.max(1e-6, p.st.hpMax);
+    }
+    let best: { plates: Plate[]; score: number } | null = null;
+    for (const gr of groups.values()) if (!best || gr.score > best.score) best = gr;
+    if (!best) return [];
+    this.covCache = -1;
+    const out: PlateInfo[] = [];
+    for (const p of best.plates) {
+      const at = new THREE.Vector3();
+      p.obj.getWorldPosition(at);
+      outAt.push(at);
+      out.push({ zone: p.tag.zone, tagId: p.tag.id, look: this.lookOf(p), hp01: p.st.hp / Math.max(1e-6, p.st.hpMax), shape: shapeTemplate(p.obj), module: this.moduleOf(p), src: this.id });
+      p.st.present = false;
+      p.st.hp = 0;
+      p.gone = true;
+      p.obj.visible = false;
+    }
+    return out;
   }
 
   /**
@@ -476,14 +587,14 @@ export class ArmorDamage {
    * Where a plate of `zone` would go on this robot: an empty slot on a shown part first, else (if
    * allowed) the weakest attached plate of that zone (replace). null = this body has no such slot.
    */
-  private slotFor(zone: ArmorZone, tagId: string | null, allowReplace: boolean): { p: Plate; replace: boolean } | null {
+  private slotFor(zone: ArmorZone, tagId: string | null, allowReplace: boolean, sideHint: 'L' | 'R' | null = null): { p: Plate; replace: boolean } | null {
     let empty: Plate | null = null, weak: Plate | null = null;
-    const side = sideOf(tagId);
+    const side = sideOf(tagId) ?? sideHint;
     for (const p of this.plates.values()) {
       if (p.tag.zone !== zone || !isShownParent(p.obj, this.root)) continue;
       if (!p.st.present) {
         // prefer the same side / id (a left shoulder plate onto the left shoulder)
-        if (!empty || (p.tag.id === tagId) || (side && sideOf(p.tag.id) === side && sideOf(empty.tag.id) !== side)) empty = p;
+        if (!empty || (p.tag.id === tagId) || (side && this.sideOfPlate(p) === side && this.sideOfPlate(empty) !== side)) empty = p;
       } else if (!weak || p.st.hp < weak.st.hp) weak = p;
     }
     if (empty) return { p: empty, replace: false };
@@ -492,9 +603,9 @@ export class ArmorDamage {
   }
 
   /** What attaching a plate of `zone` would do: 'empty' slot, 'replace' (with the replaced plate's HP), or null (no slot). */
-  attachPlan(zone: ArmorZone, tagId: string | null): { mode: 'empty' | 'replace'; hp: number; hpMax: number; look: RobotLook | null } | null {
+  attachPlan(zone: ArmorZone, tagId: string | null, module: string | null = null): { mode: 'empty' | 'replace'; hp: number; hpMax: number; look: RobotLook | null } | null {
     if (!this.plateMode) return null;
-    const s = this.slotFor(zone, tagId, true);
+    const s = this.slotFor(zone, tagId, true, moduleSide(module));
     if (!s) return null;
     return { mode: s.replace ? 'replace' : 'empty', hp: s.p.st.hp, hpMax: s.p.st.hpMax, look: s.replace ? this.lookOf(s.p) : null };
   }
@@ -512,7 +623,7 @@ export class ArmorDamage {
    */
   attach(info: PlateInfo, fx: RigFxSink | null, world: THREE.Object3D | null, allowReplace: boolean): { at: THREE.Vector3; replaced: boolean } | null {
     if (!this.plateMode) return null;
-    const s = this.slotFor(info.zone, info.tagId, allowReplace);
+    const s = this.slotFor(info.zone, info.tagId, allowReplace, moduleSide(info.module));
     if (!s) return null;
     this.covCache = -1;
     const p = s.p;
@@ -569,7 +680,7 @@ export class ArmorDamage {
     if (!pick) return null;
     this.covCache = -1;
     pick.obj.getWorldPosition(out);
-    const info: PlateInfo = { zone: pick.tag.zone, tagId: pick.tag.id, look: this.lookOf(pick), hp01: pick.st.hp / Math.max(1e-6, pick.st.hpMax), shape: shapeTemplate(pick.obj) };
+    const info: PlateInfo = { zone: pick.tag.zone, tagId: pick.tag.id, look: this.lookOf(pick), hp01: pick.st.hp / Math.max(1e-6, pick.st.hpMax), shape: shapeTemplate(pick.obj), module: this.moduleOf(pick), src: this.id };
     pick.st.present = false;
     pick.st.hp = 0;
     pick.gone = true;
@@ -735,9 +846,12 @@ export class ArmorDamage {
         let st = this.states.get(key);
         if (!st) {
           const pend = this.pending.get(owner);
-          const donor = null;
-          const hpMax = this.plateMax(tag, pend?.look ?? null);
-          st = { key, owner, present: !pend?.gone.has(tag.id), hp: hpMax, hpMax, donor, look: owner === 'body' ? this.ownLook : (pend?.look ?? this.ownLook), shape: null, painted: '', loose: false };
+          // Phase 7: a part handed over keeps the plates it really carried (HP, donor look, shape)
+          const carry = pend?.plates?.[tag.id] ?? null;
+          const donor = carry?.donor ?? null;
+          const hpMax = this.plateMax(tag, donor ?? pend?.look ?? null);
+          st = { key, owner, present: !pend?.gone.has(tag.id), hp: hpMax, hpMax, donor, look: owner === 'body' ? this.ownLook : (pend?.look ?? this.ownLook), shape: carry?.shape ?? null, painted: '', loose: false };
+          if (carry) st.hp = Math.max(0.01, hpMax * carry.hp01);
           if (!st.present) st.hp = 0;
           this.states.set(key, st);
         }
@@ -886,7 +1000,7 @@ export class ArmorDamage {
     p.obj.scale.copy(p.base);
     const salvage = this.plateMode && !!PLATE_DROPS.sink && !!world;
     if (world && (force || isShown(p.obj, this.root)) && (fx || salvage)) {
-      this.spawnDebris(p, fx, world, salvage ? { zone: p.tag.zone, tagId: p.tag.id, look: this.lookOf(p), hp01 } : null);
+      this.spawnDebris(p, fx, world, salvage ? { zone: p.tag.zone, tagId: p.tag.id, look: this.lookOf(p), hp01, module: this.moduleOf(p), src: this.id } : null);
     }
     p.obj.visible = false;
     p.st.shape = null;
@@ -1055,9 +1169,10 @@ export class ArmorDamage {
 
 /** obj and all its ancestors up to root are visible. */
 function isShown(obj: THREE.Object3D, root: THREE.Object3D): boolean {
+  // (the root's own visibility is not part of the model: Phase 7 hides whole robots outside the view)
   for (let o: THREE.Object3D | null = obj; o; o = o.parent) {
-    if (!o.visible) return false;
     if (o === root) return true;
+    if (!o.visible) return false;
   }
   return true;
 }

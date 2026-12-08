@@ -37,7 +37,9 @@ export type MatKey =
   /** Strong emissive in the part accent colour (laser coils, energy cells). */
   | 'energy'
   /** Heated barrel (the rig drives its emissive; one per part instance). */
-  | 'heat';
+  | 'heat'
+  /** Phase 7 outfits: woven cloth / leather (hood, scarf, apron, cloak) and polished gold trim. */
+  | 'cloth' | 'cloth2' | 'gold';
 
 export interface PaletteOpts {
   /** Part body colour (tools / back parts / cores / vehicles). Default: look.bodyColor. */
@@ -148,12 +150,36 @@ export class Palette {
       case 'accent': return std(accent, up ? 0.38 : mid ? 0.55 : 0.8, 0.25, { emissive: accent, emissiveIntensity: up ? 0.22 : 0.1, map: up ? null : wear });
       case 'energy': return std(0x301018, 0.4, 0.1, { emissive: accent, emissiveIntensity: up ? 1.6 : 1.1 });
       case 'heat': return std(0x34363a, 0.5, 0.7, { emissive: 0x000000 });
+      case 'cloth': return std(Palette.clothColor(look), 1, 0, { map: wearTex('cloth') });
+      case 'cloth2': return std(Palette.clothColor(look).multiplyScalar(0.62).lerp(new THREE.Color(0x6a5a44), 0.35), 1, 0, { map: wearTex('cloth') });
+      case 'gold': return std(up ? 0xd9b25a : 0xb8913e, up ? 0.28 : 0.5, 0.75, { emissive: 0x3a2a08, emissiveIntensity: 0.6 });
+    }
+  }
+
+  /** Phase 7 outfit cloth: resident = drab dyed rags, mechanic = leather, citizen = deep body-tinted robe. */
+  static clothColor(look: RobotLook): THREE.Color {
+    switch (look.outfit) {
+      case 'citizen': {
+        const c = new THREE.Color(look.paint ?? look.bodyColor);
+        const hsl = { h: 0, s: 0, l: 0 };
+        c.getHSL(hsl);
+        // deep wine / teal robe from the accent hue (gold accent -> deep wine)
+        return new THREE.Color().setHSL(hsl.s < 0.15 || (hsl.h > 0.08 && hsl.h < 0.2) ? 0.97 : hsl.h, 0.42, 0.24);
+      }
+      case 'mechanic': return new THREE.Color(0x5e432c);
+      case 'thug': return new THREE.Color(0x2c2624);
+      case 'vigilante': return new THREE.Color(0x3c4438);
+      case 'laborer': return new THREE.Color(0xe06a1c);
+      default: return new THREE.Color(CLOTH[hash(look.bodyColor.toString(16) + 'c') % CLOTH.length]);
     }
   }
 }
 
+/** Phase 7: slum rag colours (faded dyes). */
+const CLOTH = [0x6b5a43, 0x4f5a4c, 0x5e4a50, 0x7a6248, 0x48545e, 0x6a6a5a];
+
 // ------------------------------------------------------------------ shared wear textures
-type TexKind = Tier | 'rust' | 'hazard' | 'hazardL';
+type TexKind = Tier | 'rust' | 'hazard' | 'hazardL' | 'cloth';
 const TEX = new Map<TexKind, THREE.Texture | null>();
 
 function rng(seed: number) {
@@ -186,6 +212,7 @@ export function wearTex(kind: TexKind): THREE.Texture | null {
     rust: { base: '#d8c4b0', blot: 110, blotA: 0.42, streak: 30, scratch: 20, seam: 0, noise: 30 },
     hazard: { base: '#000', blot: 14, blotA: 0.15, streak: 0, scratch: 30, seam: 0, noise: 10 },
     hazardL: { base: '#000', blot: 60, blotA: 0.35, streak: 12, scratch: 70, seam: 0, noise: 24 },
+    cloth: { base: '#e4ddd2', blot: 40, blotA: 0.3, streak: 10, scratch: 0, seam: 0, noise: 26 },
   }[kind];
   c.fillStyle = P.base;
   c.fillRect(0, 0, S, S);
@@ -455,7 +482,7 @@ function instantiate(set: GeoSet, pal: Palette, parent: THREE.Object3D) {
     // Phase 6.1 contract: armour recolouring (donor paint) swaps materials by this key.
     mesh.userData.mk = mk;
     // emissive accents / tiny trims do not need to cast shadows
-    const small = mk === 'eye' || mk === 'glow' || mk === 'lamp' || mk === 'paint' || mk === 'energy' || mk === 'hazard' || mk === 'rod';
+    const small = mk === 'eye' || mk === 'glow' || mk === 'lamp' || mk === 'paint' || mk === 'energy' || mk === 'hazard' || mk === 'rod' || mk === 'gold';
     mesh.castShadow = !small;
     mesh.receiveShadow = !small;
     parent.add(mesh);
@@ -492,6 +519,61 @@ export function part(parent: THREE.Object3D, pal: Palette, key: string, at: THRE
   const g = new THREE.Group();
   g.position.copy(at);
   instantiate(segmentGeo(key, at, recipe), pal, g);
+  parent.add(g);
+  return g;
+}
+
+// ------------------------------------------------------------------ Phase 7 live pistons
+const ZERO3 = new THREE.Vector3();
+const _lpB = new THREE.Vector3();
+const _lpD = new THREE.Vector3();
+
+/**
+ * Telescoping hydraulic piston across a joint (Phase 7). The piston lives under `parent` (the rigid
+ * segment it starts on); `a` = its anchor in parent space. `joint` = the moving node (a CHILD of
+ * `parent`, e.g. elbow / knee) and `b` = the far anchor in joint space. The sleeve hangs from A toward
+ * B and the chrome rod from B toward A; both keep their length, so the piston slides in and out as
+ * the joint bends (no stretching). Two meshes (sleeve material + 'rod'), geometry cached.
+ *
+ * Re-aimed in an updateMatrixWorld override from the joint's LOCAL matrix (joint must be a direct
+ * child of `parent`), so traversal order does not matter. Node names: piston / pistonSleeve / pistonRod.
+ */
+export function livePiston(parent: THREE.Object3D, pal: Palette, key: string, a: THREE.Vector3, joint: THREE.Object3D, b: THREE.Vector3,
+  r: number, sleeveLen: number, rodLen: number, sleeve: MatKey = 'frame') {
+  const g = new THREE.Group();
+  g.name = 'piston';
+  const sl = part(g, pal, `lp:${key}:s:${r}:${sleeveLen}:${sleeve}`, ZERO3, (bk) => {
+    bk.add(sleeve, cyl(r, r, sleeveLen, 8), 0, sleeveLen / 2, 0);
+    bk.add(sleeve, cyl(r * 1.25, r * 1.25, 0.035, 8), 0, sleeveLen - 0.02, 0); // gland ring
+    bk.add(sleeve, sph(r * 1.1, 6, 4), 0, 0, 0);
+  });
+  sl.name = 'pistonSleeve';
+  const rd = part(g, pal, `lp:${key}:r:${r}:${rodLen}`, ZERO3, (bk) => {
+    bk.add('rod', cyl(r * 0.5, r * 0.5, rodLen, 6), 0, rodLen / 2, 0);
+    bk.add('rod', sph(r * 0.85, 6, 4), 0, 0, 0);
+  });
+  rd.name = 'pistonRod';
+  for (const o of [sl, rd]) o.traverse((m) => { (m as THREE.Mesh).castShadow = false; });
+  sl.position.copy(a);
+  const base = g.updateMatrixWorld.bind(g);
+  g.updateMatrixWorld = (force?: boolean) => {
+    const p = g.parent;
+    if (p && joint.parent === p) {
+      // far anchor in parent space
+      joint.updateMatrix();
+      _lpB.copy(b).applyMatrix4(joint.matrix);
+      // g sits at the parent's origin with identity transform
+      _lpD.subVectors(_lpB, a);
+      const len = _lpD.length();
+      if (len > 1e-5) {
+        _lpD.multiplyScalar(1 / len);
+        sl.quaternion.setFromUnitVectors(UP, _lpD);
+        rd.position.copy(_lpB);
+        rd.quaternion.setFromUnitVectors(UP, _lpD.negate());
+      }
+    }
+    base(force);
+  };
   parent.add(g);
   return g;
 }

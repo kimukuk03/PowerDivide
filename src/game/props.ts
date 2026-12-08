@@ -3,6 +3,10 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { PropDef } from '../config/level';
 import { mesh } from '../core/utils';
 import type { Terrain } from './terrain';
+import { PropBuilder, shade, type LocalBox, type Piece, type PropAnim, type PropBuildFn } from './env/builder';
+import { SLUM_BUILDERS, SLUM_COLLIDERS } from './env/slumProps';
+import { CITY_BUILDERS, CITY_COLLIDERS } from './env/cityProps';
+import { SANCTUM_BUILDERS, SANCTUM_COLLIDERS } from './env/sanctumProps';
 
 /**
  * Phase 5 set dressing (factories, city blocks, pipes, tanks, pylons, generators, the final
@@ -25,13 +29,20 @@ import type { Terrain } from './terrain';
  *
  * Phase 6.1: tall kinds (see OCCLUDER_KINDS) are built as their own group marked
  * `userData.occluder` so game/occlusion.ts can fade them when they hide the player.
+ *
+ * Phase 7: more kinds live in game/env/ (slumProps.ts: housing / market / purge traces / checkpoint,
+ * cityProps.ts: industrial machines + upper-city architecture, sanctumProps.ts: the refining
+ * sanctum). Some kinds collide only partly (COLLIDERS: columns, crane legs, balcony towers), and
+ * some request an animation (conveyors / beltRemains / beltPlates cargo, furnace glow, crane
+ * trolley, press ram) returned by buildProps and played by env/runtime.ts.
  */
-export function buildProps(world: THREE.Group, terrain: Terrain, props: PropDef[]) {
+export function buildProps(world: THREE.Group, terrain: Terrain, props: PropDef[]): PropAnim[] {
   // Phase 6.1: one lit + one glow material shared by every prop mesh of the run (the occlusion
   // fade clones a material only while that prop is faded, see game/occlusion.ts).
   const litMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0.3 });
   const glowMat = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
   const chunks = new Map<number, { lit: Piece[]; glow: Piece[] }>();
+  const anims: PropAnim[] = [];
   for (const p of props) {
     // Phase 6.1: tall props that can hide the player from the 45 deg camera get their own meshes
     // (group marked as an occluder) instead of the merged chunk.
@@ -51,19 +62,44 @@ export function buildProps(world: THREE.Group, terrain: Terrain, props: PropDef[
       addMeshes(g, ch, litMat, glowMat);
       world.add(g);
     }
-    if (p.collide) {
-      const w = p.w ?? 1, d = p.d ?? 1, h = p.h ?? 1;
-      const turned = Math.abs(Math.round((p.rot ?? 0) / (Math.PI / 2))) % 2 === 1;
-      const fw = p.kind === 'tank' || p.kind === 'generator' ? w : turned ? d : w;
-      const fd = p.kind === 'tank' || p.kind === 'generator' ? w : turned ? w : d;
-      terrain.add({ x: p.x, z: p.z, w: fw, d: fd, h: Math.max(h, 1.5), kind: 'solid', color: p.color ?? 0x5a5f63 }, null);
+    const anim = animOf(p);
+    if (anim) anims.push(anim);
+    if (!p.collide) continue;
+    const custom = COLLIDERS[p.kind];
+    if (custom) {
+      // Phase 7: kinds that only block part of their footprint (columns, crane legs, balcony towers)
+      const rot = Math.round((p.rot ?? 0) / (Math.PI / 2)) * (Math.PI / 2);
+      const c = Math.round(Math.cos(rot)), s = Math.round(Math.sin(rot));
+      for (const lb of custom(p)) {
+        // local -> world (yaw about Y: x' = x cos + z sin, z' = -x sin + z cos)
+        const x = p.x + lb.x * c + lb.z * s, z = p.z - lb.x * s + lb.z * c;
+        const turned = s !== 0;
+        terrain.add({ x, z, w: turned ? lb.d : lb.w, d: turned ? lb.w : lb.d, h: Math.max(lb.h, 1.5), kind: 'solid', color: p.color ?? 0x5a5f63 }, null);
+      }
+      continue;
     }
+    const w = p.w ?? 1, d = p.d ?? 1, h = p.h ?? 1;
+    const turned = Math.abs(Math.round((p.rot ?? 0) / (Math.PI / 2))) % 2 === 1;
+    const round = ROUND_KINDS.has(p.kind);
+    const fw = round ? w : turned ? d : w;
+    const fd = round ? w : turned ? w : d;
+    terrain.add({ x: p.x, z: p.z, w: fw, d: fd, h: Math.max(h, 1.5), kind: 'solid', color: p.color ?? 0x5a5f63 }, null);
   }
   for (const ch of chunks.values()) addMeshes(world, ch, litMat, glowMat);
+  return anims;
 }
 
+/** Kinds whose footprint is a circle of diameter w (collider w x w). */
+const ROUND_KINDS = new Set(['tank', 'generator', 'smelter', 'fountain', 'coreRig', 'charger']);
+
 /** Prop kinds tall enough to hide a robot from the quarter-view camera (faded by game/occlusion.ts). */
-const OCCLUDER_KINDS = new Set(['factory', 'warehouse', 'block', 'tank', 'crates', 'generator', 'statue', 'gate', 'vista']);
+const OCCLUDER_KINDS = new Set([
+  'factory', 'warehouse', 'block', 'tank', 'crates', 'generator', 'statue', 'gate', 'vista',
+  // Phase 7
+  'shacks', 'walkway', 'stall', 'machineArm', 'watchtower', 'truck', 'press', 'crane', 'smelter',
+  'colonnade', 'terrace', 'monument', 'tower', 'arch', 'pillar', 'naveWall', 'balcony', 'furnace',
+  'disassembly', 'coreRig', 'crucible', 'cutter',
+]);
 
 function isOccluder(p: PropDef) {
   if (OCCLUDER_KINDS.has(p.kind)) return true;
@@ -71,12 +107,27 @@ function isOccluder(p: PropDef) {
   return p.kind === 'pipe' && (p.h ?? 2.2) >= 2.5;
 }
 
+/** Phase 7: animated pieces requested by a prop (world coordinates), built by env/runtime.ts. */
+function animOf(p: PropDef): PropAnim | null {
+  const rot = p.rot ?? 0, c = Math.cos(rot), s = Math.sin(rot);
+  const along = (u: number) => ({ x: p.x + u * c, z: p.z - u * s });
+  switch (p.kind) {
+    case 'conveyor': case 'beltRemains': case 'beltPlates': {
+      const len = p.w ?? 8, a = along(-len / 2 + 0.4), b = along(len / 2 - 0.4);
+      const cargo = p.kind === 'beltRemains' ? 'remains' : p.kind === 'beltPlates' ? 'plate' : 'crate';
+      return { type: 'belt', ax: a.x, az: a.z, bx: b.x, bz: b.z, y: (p.h ?? 0.9) + 0.06, cargo, speed: cargo === 'crate' ? 1.1 : 0.8 };
+    }
+    case 'furnace': return { type: 'furnace', x: p.x, z: p.z, r: (p.w ?? 15) / 2, h: p.h ?? 14, mouthZ: p.z + (p.w ?? 15) / 2 * c };
+    case 'crane': return { type: 'crane', x: p.x, z: p.z, rot, span: p.w ?? 24, h: p.h ?? 8 };
+    case 'press': return { type: 'press', x: p.x, z: p.z, rot, h: p.h ?? 7, w: p.w ?? 5 };
+    default: return null;
+  }
+}
+
 function addMeshes(parent: THREE.Object3D, ch: { lit: Piece[]; glow: Piece[] }, litMat: THREE.Material, glowMat: THREE.Material) {
   if (ch.lit.length) parent.add(mesh(merge(ch.lit), litMat, 0, 0, 0, true));
   if (ch.glow.length) parent.add(mesh(merge(ch.glow), glowMat, 0, 0, 0, false));
 }
-
-type Piece = THREE.BufferGeometry;
 
 function merge(pieces: Piece[]) {
   const g = mergeGeometries(pieces, false) ?? new THREE.BufferGeometry();
@@ -84,71 +135,11 @@ function merge(pieces: Piece[]) {
   return g;
 }
 
-/** Adds shapes in the prop's local frame (origin at ground level, yaw = p.rot). */
-class PropBuilder {
-  private frame = new THREE.Matrix4();
-  private m = new THREE.Matrix4();
-  private q = new THREE.Quaternion();
-  private e = new THREE.Euler();
-  private v = new THREE.Vector3();
-  private one = new THREE.Vector3(1, 1, 1);
-  readonly rnd: () => number;
-
-  constructor(p: PropDef, private lit: Piece[], private glowList: Piece[]) {
-    this.frame.compose(new THREE.Vector3(p.x, 0, p.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, p.rot ?? 0, 0)), this.one);
-    let seed = (Math.round(p.x * 13) * 73856093) ^ (Math.round(p.z * 7) * 19349663);
-    this.rnd = () => {
-      seed |= 0; seed = (seed + 0x6d2b79f5) | 0;
-      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-    };
-  }
-
-  private push(geo: THREE.BufferGeometry, x: number, y: number, z: number, rx: number, ry: number, rz: number, color: number, glow: boolean) {
-    this.e.set(rx, ry, rz, 'YXZ');
-    this.q.setFromEuler(this.e);
-    this.m.compose(this.v.set(x, y, z), this.q, this.one).premultiply(this.frame);
-    const g = geo.index ? geo.toNonIndexed() : geo;
-    if (g !== geo) geo.dispose();
-    g.applyMatrix4(this.m);
-    const c = new THREE.Color(color);
-    const n = g.attributes.position.count;
-    const arr = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) { arr[i * 3] = c.r; arr[i * 3 + 1] = c.g; arr[i * 3 + 2] = c.b; }
-    g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
-    g.deleteAttribute('uv');
-    (glow ? this.glowList : this.lit).push(g);
-  }
-
-  /** Box centred at (x, y, z). */
-  box(w: number, h: number, d: number, x: number, y: number, z: number, color: number, yaw = 0, glow = false) {
-    this.push(new THREE.BoxGeometry(w, h, d), x, y, z, 0, yaw, 0, color, glow);
-  }
-
-  /** Vertical cylinder centred at (x, y, z). */
-  cyl(r: number, h: number, x: number, y: number, z: number, color: number, glow = false, seg = 14, rTop = r) {
-    this.push(new THREE.CylinderGeometry(rTop, r, h, seg), x, y, z, 0, 0, 0, color, glow);
-  }
-
-  /** Horizontal cylinder along local X. */
-  hcyl(r: number, len: number, x: number, y: number, z: number, color: number, yaw = 0, glow = false) {
-    this.push(new THREE.CylinderGeometry(r, r, len, 12), x, y, z, 0, yaw, Math.PI / 2, color, glow);
-  }
-
-  glowBox(w: number, h: number, d: number, x: number, y: number, z: number, color: number) {
-    this.box(w, h, d, x, y, z, color, 0, true);
-  }
-
-  /** Box pitched back by `tilt` radians around local X (top leans toward -Z). */
-  tiltBox(w: number, h: number, d: number, x: number, y: number, z: number, color: number, tilt: number, glow = false) {
-    this.push(new THREE.BoxGeometry(w, h, d), x, y, z, -tilt, 0, 0, color, glow);
-  }
-}
-
-const shade = (c: number, k: number) => new THREE.Color(c).multiplyScalar(k).getHex();
-
-const BUILDERS: Record<string, (b: PropBuilder, p: PropDef) => void> = {
+const COLLIDERS: Record<string, (p: PropDef) => LocalBox[]> = { ...SLUM_COLLIDERS, ...CITY_COLLIDERS, ...SANCTUM_COLLIDERS };
+const BUILDERS: Record<string, PropBuildFn> = {
+  ...SLUM_BUILDERS,
+  ...CITY_BUILDERS,
+  ...SANCTUM_BUILDERS,
   factory: (b, p) => building(b, p, 'factory'),
   warehouse: (b, p) => building(b, p, 'warehouse'),
   block: (b, p) => building(b, p, 'block'),
@@ -217,13 +208,10 @@ const BUILDERS: Record<string, (b: PropBuilder, p: PropDef) => void> = {
     }
   },
 
-  conveyor(b, p) {
-    const len = p.w ?? 8, wd = p.d ?? 1.4, h = p.h ?? 0.9;
-    b.box(len, 0.12, wd, 0, h, 0, 0x1c1d20);
-    for (const sz of [-1, 1]) b.box(len, 0.3, 0.12, 0, h - 0.05, sz * (wd / 2 + 0.03), 0xc89a20);
-    for (let x = -len / 2 + 0.6; x < len / 2; x += 2) b.box(0.15, h - 0.1, wd * 0.9, x, (h - 0.1) / 2, 0, 0x4a4d52);
-    for (let x = -len / 2 + 0.8; x < len / 2 - 0.5; x += 2.4) b.box(0.7, 0.4, wd * 0.7, x, h + 0.26, 0, 0x6a5a3a);
-  },
+  // Phase 7: the cargo moves (env/runtime.ts animates it along local +X); the belt itself is static.
+  conveyor: (b, p) => belt(b, p, 0xc89a20, 0x4a4d52, 0x1c1d20),
+  beltRemains: (b, p) => belt(b, p, 0xc8a040, 0xb8c0ca, 0x2a2c30),
+  beltPlates: (b, p) => belt(b, p, 0xb8c0ca, 0xe6eaef, 0x3a3e44),
 
   generator(b, p) {
     const r = (p.w ?? 6) / 2, h = p.h ?? 7, col = p.color ?? 0x4a5058;
@@ -435,6 +423,15 @@ function building(b: PropBuilder, p: PropDef, style: 'factory' | 'warehouse' | '
       b.cyl(0.7, 0.3, x, h + 3.9, z, 0x3a3030);
     } else b.box(1.4, 0.8, 1.4, x, h + 0.8, z, 0x5a5f63);
   }
+}
+
+function belt(b: PropBuilder, p: PropDef, rail: number, leg: number, top: number) {
+  const len = p.w ?? 8, wd = p.d ?? 1.4, h = p.h ?? 0.9;
+  b.box(len, 0.12, wd, 0, h, 0, top);
+  for (let x = -len / 2 + 0.25; x < len / 2; x += 0.5) b.box(0.05, 0.02, wd * 0.96, x, h + 0.07, 0, shade(top, 1.6));
+  for (const sz of [-1, 1]) b.box(len, 0.3, 0.12, 0, h - 0.05, sz * (wd / 2 + 0.03), rail);
+  for (let x = -len / 2 + 0.6; x < len / 2; x += 2) b.box(0.15, h - 0.1, wd * 0.9, x, (h - 0.1) / 2, 0, leg);
+  for (const sx of [-1, 1]) b.hcyl(0.18, wd, sx * (len / 2 - 0.1), h - 0.05, 0, shade(leg, 0.8), Math.PI / 2);
 }
 
 function buildBox(b: PropBuilder, p: PropDef) {

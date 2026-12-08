@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { SOCKET_LAYOUT } from '../layout';
-import type { RobotLook, TorsoKind } from '../contract';
-import { Palette, V, bbox, box, cyl, cylX, cylZ, frameSeg, plate, prism, slab, sph, torus, type Bucket } from './bodyKit';
+import type { Outfit, RobotLook, TorsoKind } from '../contract';
+import { Palette, V, bbox, box, cyl, cylX, cylZ, frameSeg, part, plate, prism, slab, sph, torus, type Bucket } from './bodyKit';
 import { buildHead } from './heads';
 
 /**
@@ -100,9 +100,11 @@ export function buildBody(look: RobotLook): BodyModel {
   torso.add(core);
 
   // ---------------------------------------------------------------- armour
-  if (t === 'u') upperArmor(torso, pal, key, D, kind);
-  else if (t === 'm') midArmor(torso, pal, key, D, kind);
-  else lowerArmor(torso, pal, key, D, kind);
+  const o = look.outfit;
+  if (t === 'u') upperArmor(torso, pal, key, D, kind, o);
+  else if (t === 'm') midArmor(torso, pal, key, D, kind, o);
+  else lowerArmor(torso, pal, key, D, kind, o);
+  if (o) buildOutfit(torso, pal, key, D, o);
 
   // ---------------------------------------------------------------- head + manipulator
   const head = buildHead(look.head, pal);
@@ -177,6 +179,8 @@ function torsoFrame(b: Bucket, D: TorsoDims, t: TK) {
   // waist -> cage pistons
   for (const sx of [1, -1]) b.piston(V(sx * 0.1, 0.12, 0.05), V(sx * (cw / 2 - 0.02), 0.5, 0.06), 0.03 * k);
   if (D.k > 1) for (const sx of [1, -1]) b.piston(V(sx * cw / 2, 0.55, -0.12), V(sx * 0.5, 0.72, -0.1), 0.03);
+  // Phase 7: exposed shoulder lift actuators (lower / mid): cage flank -> yoke above the arm socket
+  if (t !== 'u') for (const sx of [1, -1]) b.piston(V(sx * (cw / 2 + 0.01), 0.5, 0.09), V(sx * 0.47, 0.83, 0.07), 0.026 * k, t === 'm' ? 'trim' : 'frame');
 
   if (t === 'u') {
     // tidy: glow strips on the cage sides, sensor LED, spine cover strip
@@ -204,239 +208,395 @@ function torsoFrame(b: Bucket, D: TorsoDims, t: TK) {
   }
 }
 
-// ------------------------------------------------------------------ LOWER: scrap sheets over a crude block
-function lowerArmor(torso: THREE.Group, pal: Palette, key: string, D: TorsoDims, kind: TorsoKind) {
-  const half = D.chestW / 2;
-  const y0 = 0.48, y1 = y0 + D.chestH, ym = (y0 + y1) / 2;
-  const zf = D.chestD / 2;
+// ------------------------------------------------------------------ Phase 7 shared armour helpers
+/** Shoulder joint centre (= arm socket) of side sx in torso space. */
+const J = (sx: number) => V(sx * SOCKET_LAYOUT.armL.x, SOCKET_LAYOUT.armL.y, 0);
+/**
+ * Angle range [a0, a1] (rad, CCW from +X in the front plane) of a shell riding over the shoulder of
+ * side sx: from `out` rad below the outer horizon, over the top, to `inn` rad (measured from outward).
+ */
+const shArc = (sx: number, out: number, inn: number): [number, number] => (sx > 0 ? [-out, inn] : [Math.PI - inn, Math.PI + out]);
+/** Pauldron size factor (std = 1). */
+const padK = (D: TorsoDims) => D.padW / 0.48;
+const outfitKey = (o: Outfit | undefined) => (o ? ':' + o : '');
 
-  plate(torso, pal, key + ':collar', V(0, y1 + 0.03, 0), { id: 'collar', region: 'torso', zone: 'chestOuter', order: 1 }, (b) => {
-    b.add('armor2', bbox(D.chestW * 0.78, 0.05, D.chestD * 0.82, 0.012), 0.02, y1 + 0.02, -0.03, 0, 0.05, 0.04);
-    b.add('trim', torus(0.17, 0.035, 6, 14), 0, y1 + 0.06, 0, Math.PI / 2, 0, 0); // pipe ring around the neck
-    b.add('armor', prism([[0, 0], [0.1, -0.02], [0.12, 0.06], [0, 0.09]], D.chestW * 0.5), -0.06, y1 - 0.06, zf - 0.02, 0, 0, -0.05);
-    b.bolts('trim', [[-0.3, y1 + 0.05, 0.12], [0.32, y1 + 0.06, 0.1], [0.3, y1 + 0.06, -0.2]], 'y', 0.018);
-    b.add('paint', box(0.09, 0.012, D.chestD * 0.6), -0.18, y1 + 0.05, -0.04, 0, 0.08, 0.04, false);
+/** Outfit marks painted / bolted onto a chest plate (part of the plate: they leave with it). */
+function chestMarks(b: Bucket, o: Outfit | undefined, sx: number, half: number, y0: number, H: number, zf: number) {
+  if (o === 'thug') {
+    // red war-paint slash across the breastplate + a row of rivet spikes along the top edge
+    b.add('paint', box(0.07, H * 1.05, 0.02), sx * half * 0.5, y0 + H * 0.5, zf + 0.025, 0, 0, sx * 0.55, false);
+    for (let i = 0; i < 3; i++) b.add('rod', new THREE.ConeGeometry(0.022, 0.07, 5), sx * (0.1 + i * half * 0.3), y0 + H - 0.02, zf - 0.02, 0.9, 0, 0, false);
+  } else if (o === 'vigilante' && sx > 0) {
+    b.add('paint', box(0.06, H * 0.95, 0.02), sx * half * 0.42, y0 + H * 0.5, zf + 0.025, 0, 0, 0, false); // white vertical stripe
+  } else if (o === 'laborer') {
+    b.add('paint', box(half * 0.9, 0.07, 0.02), sx * half * 0.5, y0 + H * 0.35, zf + 0.03, 0, 0, 0, false);
+    b.add('rod', box(half * 0.9, 0.022, 0.024), sx * half * 0.5, y0 + H * 0.35, zf + 0.035, 0, 0, 0, false); // reflective band
+  } else if (o === 'citizen') {
+    b.add('gold', box(0.02, H * 0.8, 0.02), sx * (half - 0.08), y0 + H * 0.5, zf - 0.02, 0, 0, 0, false);
+  } else if (o === 'resident' && sx < 0) {
+    b.add('cloth', bbox(half * 0.55, H * 0.5, 0.02, 0.006), sx * half * 0.45, y0 + H * 0.45, zf + 0.03, 0.05, 0, 0.12); // patched rag
+    b.add('rubber', box(half * 0.75, 0.025, 0.03), sx * half * 0.45, y0 + H * 0.62, zf + 0.04, 0, 0, 0.12, false); // strap
+  }
+}
+
+/** Outfit marks on a pauldron (spikes, lamp, gold edge). `top` = top point of the pauldron. */
+function padMarks(b: Bucket, o: Outfit | undefined, sx: number, top: THREE.Vector3, d: number) {
+  if (o === 'thug') {
+    for (let i = 0; i < 3; i++) b.add('rod', new THREE.ConeGeometry(0.03, 0.16 - i * 0.02, 5), top.x + sx * i * 0.07, top.y + 0.06 - i * 0.035, (i - 1) * d * 0.25, 0, 0, -sx * (0.35 + i * 0.3), false);
+  } else if (o === 'vigilante' && sx > 0) {
+    b.add('frame', bbox(0.1, 0.08, 0.1, 0.015), top.x, top.y + 0.05, d * 0.2);
+    b.add('lamp', cylZ(0.035, 0.02, 10), top.x, top.y + 0.05, d * 0.2 + 0.055, 0, 0, 0, false);
+  } else if (o === 'citizen') {
+    b.add('gold', box(0.025, 0.02, d * 0.9), top.x, top.y + 0.012, 0, 0, 0, 0, false);
+  } else if (o === 'laborer') {
+    b.add('rod', box(0.03, 0.02, d * 0.8), top.x, top.y + 0.012, 0, 0, 0, 0, false);
+  }
+}
+
+// ------------------------------------------------------------------ LOWER: layered scrap sheets over an exposed frame
+function lowerArmor(torso: THREE.Group, pal: Palette, key: string, D: TorsoDims, kind: TorsoKind, o: Outfit | undefined) {
+  const half = D.chestW / 2;
+  const H = D.chestH;
+  const y0 = 0.48, y1 = y0 + H, ym = (y0 + y1) / 2;
+  const zf = D.chestD / 2;
+  const ps = padK(D);
+  const ok = key + outfitKey(o);
+
+  plate(torso, pal, ok + ':collar', V(0, y1 + 0.03, 0), { id: 'collar', region: 'torso', zone: 'chestOuter', order: 1 }, (b) => {
+    // bent gorget sheets around the neck + pipe ring, bolted to the yoke
+    b.add('armor2', prism([[-0.17, 0], [0.13, 0], [0.18, 0.06], [-0.17, 0.09]], D.chestW * 0.44, 0.01), 0.02, y1 - 0.02, -0.02, 0, 0.05, 0.04);
+    b.add('trim', torus(0.16, 0.032, 6, 14), 0, y1 + 0.07, -0.01, Math.PI / 2, 0, 0);
+    b.add('armor', prism([[0, 0], [0.1, -0.02], [0.12, 0.06], [0, 0.09]], D.chestW * 0.46), -0.06, y1 - 0.07, zf - 0.04, 0, 0, -0.05);
+    b.bolts('trim', [[-0.26, y1 + 0.07, 0.08], [0.28, y1 + 0.07, 0.06], [0.26, y1 + 0.07, -0.16]], 'y', 0.017);
+    if (o === 'thug') for (const sx of [1, -1]) b.add('rod', new THREE.ConeGeometry(0.025, 0.1, 5), sx * 0.2, y1 + 0.1, -0.06, -0.3, 0, -sx * 0.4, false);
   });
 
   for (const sx of [1, -1] as const) {
     const id = sx > 0 ? 'chest.L' : 'chest.R';
-    plate(torso, pal, `${key}:${id}`, V(sx * half * 0.55, ym, zf * 0.5), { id, region: 'torso', zone: 'chest', order: 0 }, (b) => {
-      // crude bulk block (fills cage -> armour line) + side slab
-      b.add('armor', bbox(half - 0.06, D.chestH - 0.04, D.chestD * 0.78, 0.02), sx * (half / 2 + 0.02), ym, -0.02);
+    plate(torso, pal, `${ok}:${id}`, V(sx * half * 0.55, ym, zf * 0.5), { id, region: 'torso', zone: 'chest', order: 0 }, (b) => {
+      const x = sx * (half / 2 + 0.03), w = half - 0.07;
+      // pec plate (upper half, leans forward, angled a little outward) over a recessed rib plate;
+      // the dark gap between them shows the rib cage behind
+      b.add('armor', prism([[-0.12, H * 0.46], [zf - 0.04, H * 0.42], [zf, H * 0.72], [zf - 0.07, H - 0.01], [-0.02, H + 0.03], [-0.12, H - 0.03]], w, 0.012), x, y0, 0, 0, -sx * 0.1, sx * 0.03);
+      b.add('armor2', bbox(w * 0.84, H * 0.32, zf * 1.1, 0.012), x - sx * 0.02, y0 + H * 0.2, zf * 0.38, 0.08, 0, 0);
+      b.add('inner', box(w * 0.9, 0.05, 0.03), x, y0 + H * 0.4, zf - 0.08, 0, 0, 0, false);
+      for (let i = 0; i < 3; i++) b.add('frame', box(0.018, H * 0.28, 0.02), x + sx * (i - 1) * w * 0.28, y0 + H * 0.2, zf * 0.93 + 0.012, 0.08, 0, 0, false); // rib ridges
       if (sx > 0) {
-        // left: two overlapping scrap sheets bolted at odd angles + weld bead
-        b.add('armor', bbox(half - 0.02, D.chestH * 0.9, 0.05, 0.008), sx * (half / 2 + 0.02), ym + 0.02, zf + 0.0, 0.08, -sx * 0.16, sx * 0.04);
-        b.add('armor2', bbox(half * 0.62, D.chestH * 0.5, 0.04, 0.006), sx * (half * 0.62), ym - 0.08, zf + 0.04, 0.05, -sx * 0.1, -sx * 0.12);
-        b.add('trim', box(half * 0.6, 0.014, 0.016), sx * (half * 0.6), ym + 0.03, zf + 0.06, 0, -sx * 0.1, -sx * 0.12, false);
-        b.bolts('trim', [[sx * 0.12, y1 - 0.06, zf + 0.04], [sx * (half - 0.06), y1 - 0.08, zf - 0.02], [sx * 0.14, y0 + 0.06, zf + 0.05], [sx * (half - 0.08), y0 + 0.1, zf + 0.02]]);
+        // two overlapping scrap sheets bolted at odd angles + weld bead
+        b.add('armor2', bbox(w * 0.95, H * 0.62, 0.035, 0.006), sx * (half * 0.52), y0 + H * 0.6, zf + 0.0, -0.12, -sx * 0.14, sx * 0.05);
+        b.add('rust', bbox(w * 0.6, H * 0.34, 0.03, 0.005), sx * (half * 0.66), y0 + H * 0.22, zf - 0.04, 0.12, -sx * 0.1, -sx * 0.12);
+        b.add('trim', box(w * 0.9, 0.012, 0.014), sx * (half * 0.52), y0 + H * 0.31, zf + 0.012, -0.12, -sx * 0.14, sx * 0.05, false);
+        b.bolts('trim', [[sx * 0.12, y1 - 0.06, zf + 0.0], [sx * (half - 0.08), y1 - 0.1, zf - 0.04], [sx * 0.14, y0 + H * 0.36, zf + 0.02]]);
       } else {
-        // right: a curved fender-like shell wrapped around the outer front corner, rusty patch
-        b.add('rust', arcY(half * 0.55, half * 0.55 + 0.05, 0.05, 1.45, D.chestH * 0.95), sx * 0.12, ym, -0.06, 0, Math.PI, 0);
-        b.add('armor2', bbox(0.2, 0.16, 0.035, 0.006), sx * half * 0.35, ym + 0.08, zf + 0.0, 0.04, 0.2, 0.14);
-        b.bolts('trim', [[sx * half * 0.3, ym + 0.14, zf + 0.03], [sx * half * 0.45, ym + 0.03, zf + 0.03]]);
+        // curved fender shell wrapped around the outer front corner + a riveted patch
+        b.add('rust', arcY(half * 0.62, half * 0.62 + 0.04, 0.15, 1.4, H * 0.85), sx * 0.1, ym + 0.02, -0.06, 0, Math.PI, 0);
+        b.add('armor2', bbox(0.2, 0.15, 0.03, 0.006), sx * half * 0.36, ym + 0.1, zf + 0.0, -0.1, 0.2, 0.14);
+        b.bolts('trim', [[sx * half * 0.3, ym + 0.16, zf + 0.02], [sx * half * 0.45, ym + 0.05, zf + 0.02]]);
       }
-      b.add(sx > 0 ? 'armor2' : 'armor', bbox(0.1, D.chestH + 0.02, D.chestD - 0.16, 0.015), sx * (half - 0.05), ym - 0.03, -0.04, 0, 0, sx * 0.05);
+      // side rib plate: open frame visible between it and the breastplate
+      b.add(sx > 0 ? 'armor2' : 'armor', bbox(0.05, H * 0.8, D.chestD * 0.55, 0.01), sx * (half + 0.0), ym - 0.02, -0.06, 0, 0, sx * 0.08);
+      chestMarks(b, o, sx, half, y0, H, zf);
     });
   }
 
   const zb = -D.chestD / 2;
-  plate(torso, pal, key + ':back', V(0, ym, zb), { id: 'back', region: 'back', zone: 'back', order: 0 }, (b) => {
-    b.add('armor', bbox(D.chestW - 0.18, D.chestH + 0.06, 0.16, 0.02), 0, ym + 0.02, zb + 0.06, 0, 0, 0.03);
-    // strapped gas bottle + straps, vent holes, exhaust pipe
-    b.add('rust', cyl(0.085, 0.085, D.chestH * 0.95, 9), half * 0.45, ym, zb - 0.07);
-    b.add('rust', sph(0.085, 9, 5), half * 0.45, ym + D.chestH * 0.47, zb - 0.07, 0, 0, 0, true, 1, 0.6, 1);
-    for (const dy of [-0.1, 0.1]) b.add('trim', box(0.2, 0.025, 0.2), half * 0.45, ym + dy, zb - 0.06, 0, 0, 0, false);
-    for (let i = 0; i < 3; i++) b.add('inner', box(0.16, 0.025, 0.02), -half * 0.4, ym + 0.1 - i * 0.06, zb - 0.025, 0, 0, 0, false);
-    b.hose('trim', [V(-half * 0.3, ym - 0.1, zb - 0.03), V(-half * 0.42, ym + 0.12, zb - 0.1), V(-half * 0.4, y1 + 0.16, zb - 0.08)], 0.035, 8);
+  plate(torso, pal, ok + ':back', V(0, ym, zb), { id: 'back', region: 'back', zone: 'back', order: 0 }, (b) => {
+    b.add('armor', bbox(D.chestW - 0.24, H + 0.04, 0.1, 0.015), 0, ym + 0.02, zb + 0.07, 0, 0, 0.03);
+    b.add('armor2', bbox(D.chestW * 0.4, H * 0.55, 0.04, 0.008), -half * 0.3, ym + 0.08, zb + 0.0, 0.05, 0, -0.08);
+    // strapped gas bottle, vents, exhaust pipe
+    b.add('rust', cyl(0.08, 0.08, H * 0.95, 9), half * 0.45, ym, zb - 0.05);
+    b.add('rust', sph(0.08, 9, 5), half * 0.45, ym + H * 0.47, zb - 0.05, 0, 0, 0, true, 1, 0.6, 1);
+    for (const dy of [-0.1, 0.1]) b.add('trim', box(0.19, 0.022, 0.19), half * 0.45, ym + dy, zb - 0.04, 0, 0, 0, false);
+    for (let i = 0; i < 3; i++) b.add('inner', box(0.15, 0.022, 0.02), -half * 0.32, ym - 0.04 - i * 0.05, zb + 0.015, 0, 0, 0, false);
+    b.hose('trim', [V(-half * 0.3, ym - 0.12, zb - 0.0), V(-half * 0.44, ym + 0.12, zb - 0.08), V(-half * 0.42, y1 + 0.18, zb - 0.06)], 0.032, 8);
   });
 
   for (const sx of [1, -1] as const) {
     const id = sx > 0 ? 'shoulder.L' : 'shoulder.R';
-    const at = V(sx * D.padX, D.padY, 0);
-    const pad = plate(torso, pal, `${key}:${id}`, at, { id, region: 'torso', zone: 'shoulder', order: sx > 0 ? 0 : 1 }, (b) => {
-      const { padW: w, padH: h, padD: d } = D;
-      const x = at.x, y = at.y;
+    const j = J(sx);
+    const at = V(j.x + sx * 0.06, j.y + 0.12, 0);
+    plate(torso, pal, `${ok}:${id}`, at, { id, region: 'torso', zone: 'shoulder', order: sx > 0 ? 0 : 1 }, (b) => {
+      const d = D.padD;
+      let top: THREE.Vector3;
       if (sx > 0) {
-        // half oil drum over the shoulder (rust) with two rolled bands
-        const r = w * 0.55;
-        b.add('rust', arcZ(r - 0.035, r, 0, Math.PI, d), x, y - h * 0.35, 0);
-        for (const z of [-d * 0.32, d * 0.32]) b.add('trim', arcZ(r, r + 0.02, 0, Math.PI, 0.035), x, y - h * 0.35, z);
-        b.add('armor', bbox(w * 0.7, 0.05, d * 0.7, 0.01), x - 0.02, y - h * 0.35 + 0.02, 0); // inner mount sheet
-        b.add('paint', box(0.08, 0.012, d * 0.5), x + 0.06, y - h * 0.35 + r + 0.005, 0, 0, 0, -0.35, false);
+        // half oil drum riding over the shoulder joint, rolled bands, a lower lame, yoke bracket
+        const r = 0.23 * ps, cx = j.x + sx * 0.05, cy = j.y + 0.03;
+        const [a0, a1] = shArc(sx, 0.55, 2.45);
+        b.add('rust', arcZ(r - 0.03, r, a0, a1, d, 10), cx, cy, 0);
+        for (const z of [-d * 0.38, d * 0.38]) b.add('trim', arcZ(r, r + 0.018, a0, a1, 0.03, 10), cx, cy, z);
+        const [c0, c1] = shArc(sx, 1.15, 0.45);
+        b.add('armor', arcZ(r * 0.92 - 0.025, r * 0.92, c0, c1, d * 0.86, 6), cx + sx * 0.04, cy - 0.11, 0);
+        b.add('frame', bbox(0.12, 0.05, 0.16, 0.01), j.x - sx * 0.12, j.y + r * 0.7, 0);
+        b.add('paint', box(0.07, 0.012, d * 0.5), cx + sx * r * 0.42, cy + r * 0.92, 0, 0, 0, -sx * 0.42, false);
+        top = V(cx, cy + r, 0);
       } else {
-        // stacked bent sheets, each a bit askew
-        b.add('armor', bbox(w, h * 0.55, d, 0.02), x, y - h * 0.1, 0, 0.03, 0, -sx * 0.06);
-        b.add('armor2', bbox(w * 0.86, 0.06, d * 0.9, 0.01), x + sx * 0.03, y + h * 0.22, -0.02, -0.06, 0.08, -sx * 0.14);
-        b.add('armor', bbox(w * 0.6, 0.05, d * 0.66, 0.01), x - sx * 0.04, y + h * 0.33, 0.03, 0.05, -0.1, sx * 0.06);
-        b.bolts('trim', [[x - sx * 0.1, y + h * 0.37, 0.12], [x + sx * 0.08, y + h * 0.3, -0.16]], 'y', 0.02);
-        b.add('rust', box(w * 0.4, 0.06, 0.02), x, y - h * 0.15, d / 2 + 0.01, 0, 0, 0.3, false);
+        // stacked bent sheets cascading down the outside like lames, each a bit askew
+        const L: [number, number, number, number][] = [[0.0, 0.2, 0.22, 1.0], [0.12, 0.09, 0.7, 0.88], [0.19, -0.05, 1.1, 0.74]];
+        L.forEach(([dx, dy, rz, s], i) => b.add(i === 1 ? 'armor2' : 'armor', bbox(0.36 * ps * s, 0.045, d * s, 0.012), j.x + sx * dx * ps, j.y + dy * ps, (i - 1) * 0.02, 0.04 * (i - 1), 0.05 * i, -sx * rz));
+        b.bolts('trim', [[j.x + sx * 0.02, j.y + 0.235 * ps, 0.12], [j.x - sx * 0.06, j.y + 0.22 * ps, -0.14]], 'y', 0.018);
+        b.add('rust', box(0.16 * ps, 0.05, 0.02), j.x + sx * 0.12 * ps, j.y + 0.08 * ps, d * 0.45, 0, 0, -sx * 0.7, false);
+        top = V(j.x, j.y + 0.23 * ps, 0);
       }
-      if (kind === 'heavy') b.add('armor2', bbox(w * 0.8, h * 0.45, d * 0.85, 0.02), x + sx * 0.06, y - h * 0.75, 0, 0, 0, sx * 0.14);
+      if (kind === 'heavy') b.add('armor2', bbox(0.3 * ps, 0.05, d * 0.8, 0.012), j.x + sx * 0.24 * ps, j.y - 0.14 * ps, 0, 0, 0, -sx * 1.35);
+      padMarks(b, o, sx, top, d);
     });
-    pad.rotation.z = -sx * (kind === 'light' ? 0.2 : 0.1);
   }
 
-  plate(torso, pal, key + ':abdomen', V(0, 0.32, 0.02), { id: 'abdomen', region: 'torso', zone: 'pelvis', order: 1 }, (b) => {
-    b.add('armor2', bbox(D.chestW * 0.5, 0.15, D.chestD * 0.62, 0.02), 0.02, 0.33, -0.02, 0, 0.06, 0);
-    b.add('rust', bbox(0.1, 0.17, D.chestD * 0.55, 0.01), -D.chestW * 0.27, 0.3, -0.02, 0, 0, -0.12);
-    b.add('trim', box(D.chestW * 0.4, 0.014, 0.016), 0.02, 0.4, D.chestD * 0.31 - 0.03, 0, 0.06, 0, false);
+  // segmented scrap lames over the waist (waist pistons stay visible at the sides)
+  plate(torso, pal, ok + ':abdomen', V(0, 0.33, 0.02), { id: 'abdomen', region: 'torso', zone: 'pelvis', order: 1 }, (b) => {
+    b.add('armor2', bbox(D.chestW * 0.42, 0.1, D.chestD * 0.56, 0.015), 0.02, 0.41, -0.02, -0.06, 0.05, 0);
+    b.add('armor', bbox(D.chestW * 0.36, 0.09, D.chestD * 0.5, 0.015), -0.01, 0.31, 0.0, -0.1, -0.04, 0.03);
+    b.add('rust', bbox(0.08, 0.15, D.chestD * 0.45, 0.01), -D.chestW * 0.22, 0.34, -0.02, 0, 0, -0.12);
+    b.bolts('trim', [[0.14, 0.42, D.chestD * 0.28], [-0.12, 0.32, D.chestD * 0.25]], 'z', 0.014);
   });
   if (D.skirt) {
-    plate(torso, pal, key + ':skirt', V(0, 0.08, 0.14), { id: 'skirt', region: 'torso', zone: 'pelvis', order: 0 }, (b) => {
-      b.add('armor', bbox(0.24, 0.24, 0.045, 0.008), 0.11, 0.06, D.chestD * 0.4, -0.25, 0.1, 0.06);
-      b.add('rust', bbox(0.2, 0.2, 0.045, 0.008), -0.13, 0.08, D.chestD * 0.38, -0.2, -0.15, -0.1);
-      for (const sx of [1, -1]) b.rod('rod', V(sx * 0.12, 0.2, D.chestD * 0.4), V(sx * 0.12, 0.3, D.chestD * 0.35), 0.008, 4);
-      b.add('armor2', bbox(0.05, 0.22, 0.3, 0.01), D.chestW * 0.3, 0.07, 0, 0, 0, 0.2);
+    plate(torso, pal, ok + ':skirt', V(0, 0.08, 0.14), { id: 'skirt', region: 'torso', zone: 'pelvis', order: 0 }, (b) => {
+      b.add('armor', bbox(0.22, 0.24, 0.04, 0.008), 0.1, 0.07, D.chestD * 0.38, -0.25, 0.1, 0.06);
+      b.add('rust', bbox(0.18, 0.2, 0.04, 0.008), -0.12, 0.09, D.chestD * 0.36, -0.2, -0.15, -0.1);
+      for (const sx of [1, -1]) b.rod('rod', V(sx * 0.11, 0.2, D.chestD * 0.38), V(sx * 0.11, 0.3, D.chestD * 0.33), 0.008, 4);
+      b.add('armor2', bbox(0.045, 0.22, 0.28, 0.01), D.chestW * 0.28, 0.08, 0, 0, 0, 0.22);
     });
   }
 }
 
-// ------------------------------------------------------------------ MID: industrial work machine
-function midArmor(torso: THREE.Group, pal: Palette, key: string, D: TorsoDims, kind: TorsoKind) {
+// ------------------------------------------------------------------ MID: heavy industrial work machine
+function midArmor(torso: THREE.Group, pal: Palette, key: string, D: TorsoDims, kind: TorsoKind, o: Outfit | undefined) {
   const half = D.chestW / 2;
-  const y0 = 0.48, y1 = y0 + D.chestH, ym = (y0 + y1) / 2;
+  const H = D.chestH;
+  const y0 = 0.48, y1 = y0 + H, ym = (y0 + y1) / 2;
   const zf = D.chestD / 2;
+  const ok = key + outfitKey(o);
 
-  plate(torso, pal, key + ':collar', V(0, y1 + 0.05, 0), { id: 'collar', region: 'torso', zone: 'chestOuter', order: 1 }, (b) => {
-    b.add('armor', bbox(D.chestW + 0.02, 0.12, D.chestD + 0.02, 0.04), 0, y1 + 0.04, -0.02);
-    b.add('hazard', box(D.chestW * 0.86, 0.05, 0.02), 0, y1 + 0.03, zf + 0.0, 0, 0, 0, false);
-    b.add('armor2', bbox(D.chestW * 0.62, 0.03, D.chestD * 0.5, 0.01), 0, y1 + 0.11, -0.04);
+  plate(torso, pal, ok + ':collar', V(0, y1 + 0.05, 0), { id: 'collar', region: 'torso', zone: 'chestOuter', order: 1 }, (b) => {
+    // sloped engine-hood collar (top face catches the light from the 45° camera)
+    b.add('armor', prism([[-zf * 0.7, 0], [zf - 0.04, 0], [zf * 0.5, 0.1], [-zf * 0.55, 0.13]], D.chestW * 0.56, 0.02), 0, y1 - 0.02, -0.02);
+    b.add('armor2', bbox(D.chestW * 0.78, 0.05, D.chestD * 0.7, 0.015), 0, y1 - 0.02, -0.04);
+    b.add('hazard', box(D.chestW * 0.5, 0.045, 0.02), 0, y1 + 0.02, zf - 0.03, 0, 0, 0, false);
+    b.add('inner', cyl(0.13, 0.15, 0.05, 12), 0, y1 + 0.12, -0.03);
     for (const sx of [1, -1]) {
-      b.add('trim', bbox(0.1, 0.08, 0.08, 0.015), sx * half * 0.66, y1 + 0.13, zf - 0.08);
-      b.add('lamp', cylZ(0.032, 0.02, 10), sx * half * 0.66, y1 + 0.13, zf - 0.035, 0, 0, 0, false);
+      b.add('trim', bbox(0.1, 0.08, 0.08, 0.015), sx * half * 0.6, y1 + 0.1, zf - 0.12);
+      b.add('lamp', cylZ(0.032, 0.02, 10), sx * half * 0.6, y1 + 0.1, zf - 0.075, 0, 0, 0, false);
     }
+    if (o === 'thug') for (const sx of [1, -1]) b.add('rod', new THREE.ConeGeometry(0.03, 0.12, 5), sx * 0.24, y1 + 0.14, -0.08, -0.3, 0, -sx * 0.4, false);
   });
 
   for (const sx of [1, -1] as const) {
     const id = sx > 0 ? 'chest.L' : 'chest.R';
-    plate(torso, pal, `${key}:${id}`, V(sx * half * 0.55, ym, zf * 0.5), { id, region: 'torso', zone: 'chest', order: 0 }, (b) => {
-      b.add('armor', bbox(half - 0.01, D.chestH, D.chestD - 0.04, 0.06), sx * (half / 2 + 0.01), ym - 0.01, -0.02);
+    plate(torso, pal, `${ok}:${id}`, V(sx * half * 0.55, ym, zf * 0.5), { id, region: 'torso', zone: 'chest', order: 0 }, (b) => {
+      // V-tapered block (front profile: wide at the shoulders, narrower at the waist)
+      b.add('armor', slab([[sx * 0.02, 0], [sx * (half - 0.1), 0], [sx * half, H * 0.55], [sx * (half - 0.02), H], [sx * 0.02, H]], D.chestD - 0.06, 0.03), 0, y0, -0.02);
+      // sloped upper chest plate
+      b.add('armor2', bbox(half - 0.06, 0.05, D.chestD * 0.5, 0.015), sx * (half / 2 + 0.02), y1 - 0.02, zf * 0.45, -0.45, 0, 0);
       if (sx > 0) {
-        // intake grille
-        b.add('inner', box(half * 0.6, D.chestH * 0.55, 0.02), sx * half * 0.52, ym, zf - 0.02, 0, 0, 0, false);
-        for (let i = 0; i < 4; i++) b.add('trim', box(half * 0.64, 0.022, 0.04), sx * half * 0.52, ym - D.chestH * 0.22 + i * D.chestH * 0.145, zf, -0.4, 0, 0, false);
+        b.add('inner', box(half * 0.6, H * 0.45, 0.02), sx * half * 0.52, y0 + H * 0.45, zf - 0.02, 0, 0, 0, false);
+        for (let i = 0; i < 4; i++) b.add('trim', box(half * 0.64, 0.022, 0.04), sx * half * 0.52, y0 + H * 0.27 + i * H * 0.12, zf, -0.4, 0, 0, false);
       } else {
-        // bolted access panel + a hydraulic cover
-        b.add('armor2', bbox(half * 0.62, D.chestH * 0.6, 0.04, 0.01), sx * half * 0.52, ym + 0.01, zf - 0.01);
-        b.bolts('trim', [[sx * half * 0.26, ym + 0.12, zf + 0.012], [sx * half * 0.78, ym + 0.12, zf + 0.012], [sx * half * 0.26, ym - 0.1, zf + 0.012], [sx * half * 0.78, ym - 0.1, zf + 0.012]]);
+        b.add('armor2', bbox(half * 0.62, H * 0.5, 0.04, 0.01), sx * half * 0.52, y0 + H * 0.45, zf - 0.01);
+        b.bolts('trim', [[sx * half * 0.26, y0 + H * 0.66, zf + 0.012], [sx * half * 0.78, y0 + H * 0.66, zf + 0.012], [sx * half * 0.26, y0 + H * 0.24, zf + 0.012], [sx * half * 0.78, y0 + H * 0.24, zf + 0.012]]);
       }
-      b.add('hazard', box(half - 0.06, 0.05, 0.02), sx * (half / 2 + 0.01), y0 + 0.04, zf - 0.02, 0, 0, 0, false);
-      b.add('armor2', bbox(0.06, D.chestH * 0.8, D.chestD * 0.6, 0.012), sx * (half + 0.015), ym, -0.03);
+      b.add('hazard', box(half - 0.12, 0.045, 0.02), sx * (half / 2 - 0.02), y0 + 0.05, zf - 0.02, 0, 0, 0, false);
+      b.add('armor2', bbox(0.07, H * 0.75, D.chestD * 0.62, 0.015), sx * (half + 0.02), ym + 0.02, -0.03, 0, 0, sx * 0.06);
+      chestMarks(b, o, sx, half, y0, H, zf);
     });
   }
 
   const zb = -D.chestD / 2;
-  plate(torso, pal, key + ':back', V(0, ym, zb), { id: 'back', region: 'back', zone: 'back', order: 0 }, (b) => {
-    // power pack: housing, radiator fins, twin exhaust stacks
-    b.add('armor', bbox(D.chestW - 0.14, D.chestH + 0.14, 0.22, 0.04), 0, ym + 0.02, zb + 0.06);
-    for (let i = 0; i < 6; i++) b.add('trim', box(0.022, D.chestH * 0.7, 0.07), -half * 0.5 + i * half * 0.2, ym, zb - 0.07, 0, 0, 0, false);
+  plate(torso, pal, ok + ':back', V(0, ym, zb), { id: 'back', region: 'back', zone: 'back', order: 0 }, (b) => {
+    b.add('armor', bbox(D.chestW - 0.14, H + 0.14, 0.2, 0.04), 0, ym + 0.02, zb + 0.06);
+    for (let i = 0; i < 6; i++) b.add('trim', box(0.022, H * 0.7, 0.07), -half * 0.5 + i * half * 0.2, ym, zb - 0.06, 0, 0, 0, false);
     for (const sx of [1, -1]) {
-      b.add('trim', cyl(0.045, 0.055, D.chestH + 0.28, 8), sx * half * 0.68, ym + 0.14, zb - 0.02);
-      b.add('inner', cyl(0.055, 0.045, 0.05, 8), sx * half * 0.68, ym + 0.14 + (D.chestH + 0.28) / 2, zb - 0.02);
+      b.add('trim', cyl(0.045, 0.055, H + 0.34, 8), sx * half * 0.7, ym + 0.17, zb - 0.02);
+      b.add('inner', cyl(0.055, 0.045, 0.05, 8), sx * half * 0.7, ym + 0.17 + (H + 0.34) / 2, zb - 0.02);
     }
     b.add('hazard', box(D.chestW - 0.2, 0.05, 0.02), 0, y1 + 0.06, zb - 0.05, 0, 0, 0, false);
   });
 
   for (const sx of [1, -1] as const) {
     const id = sx > 0 ? 'shoulder.L' : 'shoulder.R';
-    const at = V(sx * D.padX, D.padY, 0);
-    const pad = plate(torso, pal, `${key}:${id}`, at, { id, region: 'torso', zone: 'shoulder', order: sx > 0 ? 0 : 1 }, (b) => {
-      const { padW: w, padH: h, padD: d } = D;
-      const x = at.x, y = at.y;
-      b.add('armor', bbox(w, h, d, 0.07), x, y, 0);
-      b.add('armor2', bbox(w * 0.8, 0.05, d * 0.8, 0.02), x, y + h / 2 + 0.01, 0);
-      b.add('hazard', box(0.03, h * 0.5, d * 0.86), x + sx * (w / 2 + 0.005), y - 0.02, 0, 0, 0, 0, false);
-      b.bolts('trim', [[x - w * 0.3, y + h / 2 + 0.035, d * 0.3], [x + w * 0.3, y + h / 2 + 0.035, d * 0.3], [x - w * 0.3, y + h / 2 + 0.035, -d * 0.3], [x + w * 0.3, y + h / 2 + 0.035, -d * 0.3]], 'y', 0.02);
-      if (sx > 0) {
-        b.add('trim', bbox(0.12, 0.09, 0.1, 0.015), x + sx * 0.04, y + h / 2 + 0.07, d * 0.25);
-        b.add('lamp', cylZ(0.035, 0.02, 10), x + sx * 0.04, y + h / 2 + 0.07, d * 0.25 + 0.055, 0, 0, 0, false);
-      } else {
-        b.add('paint', box(0.09, 0.012, d * 0.7), x - sx * w * 0.15, y + h / 2 + 0.04, 0, 0, 0, 0, false);
-      }
-      if (kind === 'heavy') b.add('armor2', bbox(w * 0.86, h * 0.45, d * 0.9, 0.035), x + sx * 0.06, y - h * 0.68, 0, 0, 0, sx * 0.12);
+    const j = J(sx);
+    const at = V(j.x + sx * 0.08, j.y + 0.1, 0);
+    plate(torso, pal, `${ok}:${id}`, at, { id, region: 'torso', zone: 'shoulder', order: sx > 0 ? 0 : 1 }, (b) => {
+      const d = D.padD;
+      // heavy block pauldron seated on the joint: sloped top (front profile), deep outer face, lower lame
+      const ps = Math.min(padK(D), 1.12);
+      const P = (x: number, y: number): [number, number] => [j.x + sx * x * ps, j.y + y * ps];
+      b.add('armor', slab([P(-0.08, 0.17), P(0.08, 0.24), P(0.22, 0.2), P(0.27, 0.08), P(0.26, -0.1), P(0.1, -0.05), P(-0.06, 0.06)], d, 0.04), 0, 0, 0);
+      b.add('armor2', slab([P(0.12, -0.07), P(0.28, -0.12), P(0.27, -0.27), P(0.15, -0.25)], d * 0.84, 0.02), 0, 0, 0);
+      b.add('inner', box(0.02, 0.1 * ps, d * 0.7), j.x + sx * 0.272 * ps, j.y - 0.01 * ps, 0, 0, 0, 0, false); // seam
+      b.add('hazard', box(0.03, 0.1 * ps, d * 0.82), j.x + sx * 0.27 * ps, j.y + 0.12 * ps, 0, 0, 0, -sx * 0.3, false);
+      b.bolts('trim', [[j.x + sx * 0.04 * ps, j.y + 0.225 * ps, d * 0.3], [j.x + sx * 0.04 * ps, j.y + 0.225 * ps, -d * 0.3], [j.x + sx * 0.16 * ps, j.y + 0.235 * ps, d * 0.3], [j.x + sx * 0.16 * ps, j.y + 0.235 * ps, -d * 0.3]], 'y', 0.02);
+      if (sx > 0 && o !== 'vigilante') {
+        b.add('trim', bbox(0.12, 0.09, 0.1, 0.015), j.x + sx * 0.1 * ps, j.y + 0.29 * ps, d * 0.25);
+        b.add('lamp', cylZ(0.035, 0.02, 10), j.x + sx * 0.1 * ps, j.y + 0.29 * ps, d * 0.25 + 0.055, 0, 0, 0, false);
+      } else if (sx < 0) b.add('paint', box(0.09, 0.012, d * 0.7), j.x + sx * 0.1 * ps, j.y + 0.235 * ps, 0, 0, 0, sx * 0.25, false);
+      if (kind === 'heavy') b.add('armor2', bbox(0.26 * ps, 0.06, d * 0.8, 0.02), j.x + sx * 0.26 * ps, j.y - 0.32 * ps, 0, 0, 0, -sx * 1.4);
+      padMarks(b, o, sx, V(j.x + sx * 0.1 * ps, j.y + 0.24 * ps, 0), d);
     });
-    pad.rotation.z = -sx * (kind === 'light' ? 0.16 : 0.08);
   }
 
-  plate(torso, pal, key + ':abdomen', V(0, 0.3, 0.02), { id: 'abdomen', region: 'torso', zone: 'pelvis', order: 1 }, (b) => {
-    b.add('armor', bbox(D.chestW * 0.66, 0.13, D.chestD * 0.66, 0.03), 0, 0.38, -0.02);
-    b.add('armor2', bbox(D.chestW * 0.58, 0.11, D.chestD * 0.6, 0.03), 0, 0.25, -0.02);
-    for (const sx of [1, -1]) b.add('rust', bbox(0.08, 0.22, D.chestD * 0.4, 0.015), sx * D.chestW * 0.34, 0.31, -0.02);
+  plate(torso, pal, ok + ':abdomen', V(0, 0.3, 0.02), { id: 'abdomen', region: 'torso', zone: 'pelvis', order: 1 }, (b) => {
+    b.add('armor', bbox(D.chestW * 0.6, 0.12, D.chestD * 0.62, 0.03), 0, 0.39, -0.02);
+    b.add('armor2', bbox(D.chestW * 0.5, 0.1, D.chestD * 0.56, 0.03), 0, 0.27, -0.02);
+    for (const sx of [1, -1]) b.add('rust', bbox(0.07, 0.2, D.chestD * 0.36, 0.015), sx * D.chestW * 0.31, 0.32, -0.02);
   });
   if (D.skirt) {
-    plate(torso, pal, key + ':skirt', V(0, 0.06, 0.14), { id: 'skirt', region: 'torso', zone: 'pelvis', order: 0 }, (b) => {
-      b.add('armor', bbox(0.46, 0.24, 0.07, 0.02), 0, 0.05, D.chestD * 0.4, -0.18, 0, 0);
-      b.add('hazard', box(0.4, 0.06, 0.02), 0, 0.1, D.chestD * 0.4 + 0.04, -0.18, 0, 0, false);
-      for (const sx of [1, -1]) b.add('armor2', bbox(0.07, 0.24, 0.36, 0.02), sx * (D.chestW * 0.34), 0.06, 0, 0, 0, sx * 0.16);
+    plate(torso, pal, ok + ':skirt', V(0, 0.06, 0.14), { id: 'skirt', region: 'torso', zone: 'pelvis', order: 0 }, (b) => {
+      b.add('armor', bbox(0.42, 0.22, 0.07, 0.02), 0, 0.05, D.chestD * 0.4, -0.18, 0, 0);
+      b.add('hazard', box(0.36, 0.05, 0.02), 0, 0.1, D.chestD * 0.4 + 0.04, -0.18, 0, 0, false);
+      for (const sx of [1, -1]) b.add('armor2', bbox(0.07, 0.22, 0.34, 0.02), sx * (D.chestW * 0.33), 0.06, 0, 0, 0, sx * 0.16);
     });
   }
 }
 
-// ------------------------------------------------------------------ UPPER: curved military shells
-function upperArmor(torso: THREE.Group, pal: Palette, key: string, D: TorsoDims, kind: TorsoKind) {
+// ------------------------------------------------------------------ UPPER: refined humanoid shells
+function upperArmor(torso: THREE.Group, pal: Palette, key: string, D: TorsoDims, kind: TorsoKind, o: Outfit | undefined) {
   const half = D.chestW / 2;
-  const y0 = 0.48, y1 = y0 + D.chestH, ym = (y0 + y1) / 2;
+  const H = D.chestH;
+  const y0 = 0.48, y1 = y0 + H, ym = (y0 + y1) / 2;
   const zf = D.chestD / 2;
+  const ps = padK(D);
+  const ok = key + outfitKey(o);
 
-  plate(torso, pal, key + ':collar', V(0, y1 + 0.03, -0.02), { id: 'collar', region: 'torso', zone: 'chestOuter', order: 1 }, (b) => {
-    b.add('armor2', cyl(0.2, 0.27, 0.09, 16), 0, y1 + 0.01, -0.02);
-    b.add('armor', arcY(0.17, 0.24, Math.PI * 1.1, Math.PI * 1.9, 0.16, 10), 0, y1 + 0.08, -0.02); // high rear collar
-    b.add('rust', torus(0.205, 0.014, 5, 18), 0, y1 + 0.055, -0.02, Math.PI / 2, 0, 0, false);
-    b.add('paint', box(0.05, 0.012, D.chestD * 0.55), 0, y1 + 0.06, -0.28, 0, 0, 0, false);
+  plate(torso, pal, ok + ':collar', V(0, y1 + 0.03, -0.02), { id: 'collar', region: 'torso', zone: 'chestOuter', order: 1 }, (b) => {
+    b.add('armor2', cyl(0.17, 0.24, 0.08, 16), 0, y1 + 0.01, -0.02);
+    b.add('armor', arcY(0.15, 0.21, Math.PI * 1.1, Math.PI * 1.9, 0.15, 10), 0, y1 + 0.08, -0.02); // high rear collar
+    b.add(o === 'citizen' ? 'gold' : 'rust', torus(0.18, 0.013, 5, 18), 0, y1 + 0.05, -0.02, Math.PI / 2, 0, 0, false);
+    b.add('paint', box(0.045, 0.012, D.chestD * 0.5), 0, y1 + 0.05, -0.26, 0, 0, 0, false);
   });
 
   for (const sx of [1, -1] as const) {
     const id = sx > 0 ? 'chest.L' : 'chest.R';
-    plate(torso, pal, `${key}:${id}`, V(sx * half * 0.5, ym, zf * 0.3), { id, region: 'torso', zone: 'chest', order: 0 }, (b) => {
-      // pectoral shell + flank shell + keel half
-      b.add('armor', ell(), sx * half * 0.46, ym + 0.03, 0.02, 0.15, 0, -sx * 0.1, true, half * 0.58, D.chestH * 0.6, zf * 0.92);
-      b.add('armor2', ell(12, 8), sx * (half - 0.12), ym - 0.04, -0.05, 0, 0, sx * 0.12, true, 0.15, D.chestH * 0.55, zf * 0.8);
-      b.add('rust', prism([[-0.02, 0], [0.06, 0.02], [0.06, D.chestH * 0.7], [-0.02, D.chestH * 0.8]], 0.05), sx * 0.03, y0 + 0.02, zf * 0.62);
-      b.add('glow', box(half * 0.42, 0.018, 0.02), sx * half * 0.5, ym - D.chestH * 0.2, zf * 0.9, 0.3, -sx * 0.35, 0, false);
+    plate(torso, pal, `${ok}:${id}`, V(sx * half * 0.5, ym, zf * 0.3), { id, region: 'torso', zone: 'chest', order: 0 }, (b) => {
+      // sculpted pectoral shell (higher, narrower at the bottom) + flank shell + keel half + glow line
+      b.add('armor', ell(), sx * half * 0.44, ym + 0.07, 0.0, 0.28, -sx * 0.15, -sx * 0.18, true, half * 0.5, H * 0.46, zf * 0.82);
+      b.add('armor2', ell(12, 8), sx * (half - 0.1), ym - 0.06, -0.06, 0, 0, sx * 0.16, true, 0.11, H * 0.46, zf * 0.7);
+      b.add('rust', box(half * 0.6, 0.014, 0.03), sx * half * 0.44, ym - H * 0.06, zf * 0.72, 0.28, -sx * 0.3, -sx * 0.1, false); // pec edge inlay
+      b.add('rust', prism([[-0.02, 0], [0.06, 0.02], [0.06, H * 0.72], [-0.02, H * 0.82]], 0.045), sx * 0.03, y0 + 0.0, zf * 0.62);
+      b.add('glow', box(half * 0.4, 0.016, 0.02), sx * half * 0.5, ym - H * 0.16, zf * 0.92, 0.3, -sx * 0.35, 0, false);
+      chestMarks(b, o, sx, half * 0.9, y0 + 0.04, H * 0.85, zf * 0.86);
     });
   }
 
   const zb = -D.chestD / 2;
-  plate(torso, pal, key + ':back', V(0, ym, zb + 0.1), { id: 'back', region: 'back', zone: 'back', order: 0 }, (b) => {
-    b.add('armor', ell(16, 10), 0, ym + 0.02, zb + 0.14, 0, 0, 0, true, D.chestW * 0.44, D.chestH * 0.62, 0.2);
+  plate(torso, pal, ok + ':back', V(0, ym, zb + 0.1), { id: 'back', region: 'back', zone: 'back', order: 0 }, (b) => {
+    b.add('armor', ell(16, 10), 0, ym + 0.04, zb + 0.14, 0, 0, 0, true, D.chestW * 0.42, H * 0.6, 0.19);
     for (const sx of [1, -1]) {
-      b.add('rust', bbox(0.14, D.chestH * 0.7, 0.1, 0.03), sx * half * 0.42, ym + 0.02, zb - 0.02);
-      b.add('glow', box(0.06, D.chestH * 0.5, 0.02), sx * half * 0.42, ym + 0.02, zb - 0.075, 0, 0, 0, false);
+      b.add('rust', bbox(0.13, H * 0.66, 0.09, 0.03), sx * half * 0.4, ym + 0.03, zb - 0.0);
+      b.add('glow', box(0.05, H * 0.46, 0.02), sx * half * 0.4, ym + 0.03, zb - 0.05, 0, 0, 0, false);
     }
-    b.add('armor2', bbox(0.1, D.chestH * 0.8, 0.06, 0.02), 0, ym + 0.02, zb - 0.03);
+    b.add('armor2', bbox(0.09, H * 0.78, 0.05, 0.02), 0, ym + 0.03, zb - 0.02);
   });
 
   for (const sx of [1, -1] as const) {
     const id = sx > 0 ? 'shoulder.L' : 'shoulder.R';
-    const at = V(sx * D.padX, D.padY, 0);
-    const pad = plate(torso, pal, `${key}:${id}`, at, { id, region: 'torso', zone: 'shoulder', order: sx > 0 ? 0 : 1 }, (b) => {
-      const { padW: w, padH: h, padD: d } = D;
-      const x = at.x, y = at.y;
-      b.add('armor', ell(16, 10), x, y - h * 0.05, 0, 0, 0, sx * 0.08, true, w * 0.6, h * 0.62, d * 0.6);
-      b.add('rust', box(0.035, h * 0.3, d * 0.9), x + sx * w * 0.02, y + h * 0.46, 0, 0, 0, sx * 0.08, false); // dorsal ridge
-      b.add('armor2', ell(16, 8), x + sx * 0.03, y - h * 0.48, 0, 0, 0, sx * 0.1, true, w * 0.6, h * 0.42, d * 0.54);
-      if (kind === 'heavy') b.add('armor', ell(14, 8), x + sx * 0.07, y - h * 0.95, 0, 0, 0, sx * 0.16, true, w * 0.52, h * 0.34, d * 0.48);
-      b.add('rust', torus(1, 0.03, 5, 20), x + sx * 0.03, y - h * 0.48, 0, Math.PI / 2, 0, 0, false, w * 0.6, d * 0.54, 1);
-      b.add('paint', box(0.06, 0.012, d * 0.72), x + sx * w * 0.1, y + h * 0.84, 0, 0, 0, sx * 0.1, false);
+    const j = J(sx);
+    const at = V(j.x + sx * 0.06, j.y + 0.1, 0);
+    plate(torso, pal, `${ok}:${id}`, at, { id, region: 'torso', zone: 'shoulder', order: sx > 0 ? 0 : 1 }, (b) => {
+      const d = D.padD;
+      // sleek layered pauldron: dome cap over the joint + two cascading lames down the outside
+      b.add('armor', ell(16, 10), j.x + sx * 0.05 * ps, j.y + 0.1 * ps, 0, 0, 0, -sx * 0.32, true, 0.2 * ps, 0.12 * ps, d * 0.5);
+      b.add('rust', box(0.03, 0.03, d * 0.86), j.x + sx * 0.05 * ps, j.y + 0.215 * ps, 0, 0, 0, -sx * 0.32, false); // graphite ridge
+      b.add('armor2', ell(14, 8), j.x + sx * 0.17 * ps, j.y - 0.02 * ps, 0, 0, 0, -sx * 0.85, true, 0.16 * ps, 0.05 * ps, d * 0.46);
+      b.add('armor', ell(14, 8), j.x + sx * 0.22 * ps, j.y - 0.13 * ps, 0, 0, 0, -sx * 1.15, true, 0.12 * ps, 0.04 * ps, d * 0.42);
+      b.add('rust', torus(1, 0.014, 4, 20), j.x + sx * 0.17 * ps, j.y - 0.02 * ps, 0, Math.PI / 2, -sx * 0.85, 0, false, 0.16 * ps, d * 0.46, 1);
+      if (kind === 'heavy') b.add('armor2', ell(14, 8), j.x + sx * 0.25 * ps, j.y - 0.24 * ps, 0, 0, 0, -sx * 1.35, true, 0.11 * ps, 0.04 * ps, d * 0.4);
+      b.add('paint', box(0.05, 0.012, d * 0.66), j.x + sx * 0.08 * ps, j.y + 0.2 * ps, 0, 0, 0, -sx * 0.32, false);
+      padMarks(b, o, sx, V(j.x + sx * 0.05 * ps, j.y + 0.21 * ps, 0), d);
     });
-    pad.rotation.z = -sx * (kind === 'light' ? 0.2 : 0.1);
   }
 
   // segmented abdomen lames tapering into the slim waist
-  plate(torso, pal, key + ':abdomen', V(0, 0.3, 0), { id: 'abdomen', region: 'torso', zone: 'pelvis', order: 1 }, (b) => {
+  plate(torso, pal, ok + ':abdomen', V(0, 0.3, 0), { id: 'abdomen', region: 'torso', zone: 'pelvis', order: 1 }, (b) => {
     const s = D.chestW / 1.02;
-    [[0.42, 0.25, 'armor'], [0.33, 0.215, 'armor2'], [0.24, 0.185, 'armor']].forEach(([y, r, mk]) => {
-      b.add(mk as 'armor', cyl(r as number * s, (r as number) * s * 0.92, 0.085, 14), 0, y as number, -0.01, 0, 0, 0, true, 1, 1, 0.74);
+    ([[0.42, 0.23, 'armor'], [0.33, 0.195, 'armor2'], [0.24, 0.165, 'armor']] as [number, number, 'armor' | 'armor2'][]).forEach(([y, r, mk]) => {
+      b.add(mk, cyl(r * s, r * s * 0.9, 0.08, 14), 0, y, -0.01, 0, 0, 0, true, 1, 1, 0.72);
     });
-    b.add('rust', box(0.06, 0.24, 0.03), 0, 0.33, 0.17 * s, -0.08, 0, 0, false);
+    b.add('rust', box(0.05, 0.24, 0.03), 0, 0.33, 0.16 * s, -0.08, 0, 0, false);
   });
   if (D.skirt) {
-    plate(torso, pal, key + ':skirt', V(0, 0.06, 0.12), { id: 'skirt', region: 'torso', zone: 'pelvis', order: 0 }, (b) => {
-      b.add('armor', prism([[0, 0.14], [0.05, 0.12], [0.07, -0.12], [0, -0.14]], 0.3), 0, 0.06, D.chestD * 0.34, -0.12, 0, 0);
+    plate(torso, pal, ok + ':skirt', V(0, 0.06, 0.12), { id: 'skirt', region: 'torso', zone: 'pelvis', order: 0 }, (b) => {
+      b.add('armor', prism([[0, 0.14], [0.05, 0.12], [0.07, -0.12], [0, -0.14]], 0.28), 0, 0.06, D.chestD * 0.34, -0.12, 0, 0);
       b.add('paint', box(0.04, 0.2, 0.02), 0, 0.06, D.chestD * 0.34 + 0.07, -0.12, 0, 0, false);
-      for (const sx of [1, -1]) b.add('armor2', ell(10, 6), sx * (D.chestW * 0.3), 0.06, 0.02, 0, 0, sx * 0.25, true, 0.05, 0.16, 0.2);
+      for (const sx of [1, -1]) b.add('armor2', ell(10, 6), sx * (D.chestW * 0.29), 0.06, 0.02, 0, 0, sx * 0.25, true, 0.045, 0.15, 0.19);
     });
   }
+}
+
+// ------------------------------------------------------------------ Phase 7 outfits (decoration, never tagged)
+/**
+ * Social role costume (contract.ts Outfit) on the torso: one merged segment (shared geometry, few
+ * draw calls), attached to the inner frame (neck, waist, yoke) so it never floats when plates fall.
+ * Plate-borne marks (spikes, war paint, stripes, lamp, gold edges) live in the plate recipes above.
+ */
+function buildOutfit(torso: THREE.Group, pal: Palette, key: string, D: TorsoDims, o: Outfit) {
+  const zf = D.chestD / 2;
+  const wr = 0.19 * D.k; // waist radius (belt)
+  part(torso, pal, `${key}:outfit:${o}`, V(0, 0, 0), (b) => {
+    switch (o) {
+      case 'resident': {
+        // rag scarf wound round the neck column with a hanging tail, cloth satchel on the left hip
+        b.add('cloth', torus(0.12, 0.045, 6, 12), 0, 0.92, 0.0, Math.PI / 2 - 0.15, 0, 0, true, 1, 1.2, 1);
+        b.add('cloth2', bbox(0.1, 0.32, 0.025, 0.008), -0.1, 0.78, 0.13, 0.2, 0, 0.18);
+        b.add('cloth', bbox(0.2, 0.2, 0.11, 0.03), wr + 0.1, 0.06, 0.02, 0, 0, 0.08);
+        b.add('cloth2', bbox(0.21, 0.07, 0.115, 0.02), wr + 0.1, 0.14, 0.02, 0, 0, 0.08);
+        b.hose('rubber', [V(wr + 0.06, 0.15, 0.04), V(0.06, 0.5, 0.2), V(-0.16, 0.88, 0.08)], 0.013, 8); // strap
+        break;
+      }
+      case 'mechanic': {
+        // tool belt with pouches + wrench, short leather apron hanging from the belt
+        b.add('cloth', torus(wr, 0.03, 4, 16), 0, 0.16, 0, Math.PI / 2, 0, 0, true, 1.08, 0.82, 1);
+        b.add('trim', box(0.07, 0.06, 0.02), 0, 0.16, wr * 0.82 + 0.02, 0, 0, 0, false);
+        for (const [x, z] of [[wr * 0.9, 0.05], [-wr * 0.85, 0.08], [wr * 0.5, -wr * 0.6]] as [number, number][]) b.add('cloth2', bbox(0.09, 0.11, 0.07, 0.015), x, 0.1, z);
+        b.add('rod', box(0.03, 0.2, 0.015), -wr - 0.03, 0.06, 0.02, 0, 0, 0.12, false); // wrench handle
+        b.add('rod', torus(0.035, 0.012, 4, 8), -wr - 0.04, -0.05, 0.02, 0, Math.PI / 2, 0, false);
+        b.add('cloth', prism([[0, 0.02], [0.02, 0], [0.05, -0.34], [0.02, -0.34]], 0.36, 0.006), 0, 0.14, zf * 0.55);
+        break;
+      }
+      case 'thug': {
+        // heavy chain slung from the right shoulder yoke across to the left hip + studded belt
+        const pts: THREE.Vector3[] = [];
+        for (let i = 0; i <= 11; i++) {
+          const t = i / 11;
+          pts.push(V(-0.42 + 0.68 * t, 0.84 - 0.66 * t - Math.sin(t * Math.PI) * 0.06, zf * 0.92 + 0.04 + Math.sin(t * Math.PI) * 0.06));
+        }
+        pts.forEach((p, i) => b.add('rod', torus(0.035, 0.011, 4, 8), p.x, p.y, p.z, 0, i % 2 ? Math.PI / 2 : 0, -0.85, false));
+        b.add('rubber', torus(wr, 0.032, 4, 16), 0, 0.15, 0, Math.PI / 2, 0, 0, true, 1.1, 0.85, 1);
+        for (let i = 0; i < 6; i++) {
+          const a = (i / 6) * Math.PI * 2;
+          b.add('rod', new THREE.ConeGeometry(0.018, 0.05, 4), Math.cos(a) * wr * 1.12, 0.15, Math.sin(a) * wr * 0.88, 0, -a, -Math.PI / 2, false);
+        }
+        break;
+      }
+      case 'vigilante': {
+        // white sash over the left shoulder + bandolier pouches
+        b.hose('paint', [V(0.3, 0.86, zf * 0.7), V(0.1, 0.6, zf * 0.98 + 0.03), V(-0.18, 0.3, zf * 0.8), V(-0.22, 0.16, 0.1)], 0.03, 10);
+        b.add('cloth', torus(wr, 0.03, 4, 16), 0, 0.16, 0, Math.PI / 2, 0, 0, true, 1.08, 0.82, 1);
+        for (const x of [-0.08, 0.06]) b.add('cloth', bbox(0.08, 0.09, 0.06, 0.012), x, 0.16, wr * 0.82 + 0.03);
+        break;
+      }
+      case 'laborer': {
+        // hi-vis harness straps over the shoulders + reflective belt
+        for (const sx of [1, -1]) {
+          b.hose('cloth', [V(sx * 0.2, 0.2, zf * 0.7), V(sx * 0.24, 0.6, zf * 1.0 + 0.03), V(sx * 0.2, 0.98, 0.02), V(sx * 0.22, 0.6, -zf - 0.03), V(sx * 0.2, 0.2, -zf * 0.7)], 0.026, 14);
+        }
+        b.add('cloth', torus(wr, 0.034, 4, 16), 0, 0.16, 0, Math.PI / 2, 0, 0, true, 1.12, 0.86, 1);
+        b.add('rod', torus(wr + 0.012, 0.012, 3, 16), 0, 0.16, 0, Math.PI / 2, 0, 0, false, 1.12, 0.86, 1);
+        break;
+      }
+      case 'citizen': {
+        // long cloak from the shoulders down the back (lined), gold clasp chain, front tabard with gold hem
+        const geoCloak = (r0: number, r1: number) => new THREE.CylinderGeometry(r0, r1, 1.5, 14, 1, true, Math.PI * 0.62, Math.PI * 0.76);
+        b.add('cloth', geoCloak(0.44, 0.6), 0, 0.24, -0.06, 0.06, 0, 0, true, 1.12, 1, 0.82);
+        b.add('cloth2', geoCloak(0.43, 0.59), 0, 0.24, -0.06, 0.06, 0, 0, false, -1.1, 1, 0.8); // lining (mirrored = inward)
+        b.add('gold', torus(1, 0.014, 4, 18, Math.PI * 0.76), 0, -0.5, -0.1, Math.PI / 2, 0, Math.PI * 0.12 + Math.PI, false, 0.6 * 1.12, 0.6 * 0.82, 1);
+        b.hose('gold', [V(-0.3, 0.97, 0.02), V(0, 0.9, 0.16), V(0.3, 0.97, 0.02)], 0.012, 8);
+        for (const sx of [1, -1]) b.add('gold', cylZ(0.04, 0.025, 10), sx * 0.3, 0.97, 0.03, 0, 0, 0, false);
+        b.add('cloth', prism([[0, 0.02], [0.03, 0], [0.06, -0.58], [0.03, -0.58]], 0.26, 0.006), 0, 0.22, zf * 0.5);
+        b.add('gold', box(0.27, 0.03, 0.02), 0, -0.34, zf * 0.5 + 0.07, 0, 0, 0, false);
+        break;
+      }
+    }
+  });
 }
 
 // ------------------------------------------------------------------ manipulator

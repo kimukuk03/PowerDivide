@@ -4,13 +4,14 @@ import { buildPartModel, type LegsOut, type PartModel } from './partModels';
 import { angleDiff, clamp, dampAngle, disposeObject, easeOut, lerp } from '../core/utils';
 import {
   DEFAULT_LOOK, NO_ACTION, guardRaise, newArmPose, newBackDrive,
-  type ArmDrive, type ArmPose, type BackDrive, type BackUpdate, type HeatState, type PartSkin, type RigAction, type RigFxSink, type RobotLook,
+  type ArmDrive, type ArmPose, type BackDrive, type BackUpdate, type HeatState, type PartSkin, type RigAction, type RigFxSink, type RobotLook, type Stance,
 } from './contract';
 import { SOCKET_LAYOUT } from './layout';
 import { buildBody, type Manipulator } from './models/body';
 import { ArmorDamage } from './armorDamage';
 import { solveArmPose } from './anim/armPose';
 import { applyBodyPose, resolveLegsYaw } from './anim/bodyPose';
+import { applyStanceArm, applyStanceBody } from './anim/stance';
 
 export { SOCKET_LAYOUT };
 
@@ -145,6 +146,8 @@ export class RobotRig {
   crouch = 0;
   /** Phase 6: current interaction pose (salvage / graft / repair ...). Set by player / NPC code. */
   action: RigAction = NO_ACTION;
+  /** Phase 7: idle body language (NPC logic sets it; anim/stance.ts animates; visual only). */
+  stance: Stance = 'neutral';
   /** Phase 6: where armour debris / sparks / weld effects go (null = no world effects). */
   fx: RigFxSink | null = null;
   /** Phase 6: dead / wreck: arms hang loosely regardless of weapon style. */
@@ -261,7 +264,7 @@ export class RobotRig {
     s.partId = partId;
     if (skin && partId) this.skins[slot] = skin;
     else delete this.skins[slot];
-    this.armor.resetOwner(slot, skin?.gone, skin?.look ?? null);
+    this.armor.resetOwner(slot, skin?.gone, skin?.look ?? null, skin?.plates ?? null);
     if (slot === 'core') this.coreGlow = null;
     if (id) {
       const def = PARTS[id];
@@ -336,9 +339,9 @@ export class RobotRig {
     }
   }
 
-  /** Phase 6.1: skin of the part in `slot` as it is now (donor look + missing plate ids), for handing the part over. */
+  /** Phase 6.1: skin of the part in `slot` as it is now (donor look + missing plate ids; Phase 7: + the plates it carries), for handing the part over. */
   partSkin(slot: SlotId): PartSkin {
-    return { look: this.skins[slot]?.look ?? this.look, gone: this.armor.goneIds(slot) };
+    return { look: this.skins[slot]?.look ?? this.look, gone: this.armor.goneIds(slot), plates: this.armor.ownerPlates(slot) };
   }
 
   heldModel(slot: ArmSlot): PartModel | null {
@@ -368,6 +371,7 @@ export class RobotRig {
     const s = this.sockets[slot];
     const d = this.drives[slot];
     const pose = solveArmPose(d, this.poses[slot]);
+    if (!d.limp) applyStanceArm(this, slot, pose);
     s.pivot.rotation.set(pose.shoulderPitch, pose.shoulderYaw, d.side * 0.1 + pose.shoulderRoll);
     const arm = s.model?.arm;
     if (arm) {
@@ -479,6 +483,7 @@ export class RobotRig {
     });
     this.legsOut = typeof out === 'number' ? { bob: out } : out ?? { bob: 0 };
     const pose = applyBodyPose(this, { dt, aimYaw: m.aimYaw, speed: m.speed, speed01: m.speed01, airborne: m.airborne ?? 0, ability: !!m.ability });
+    applyStanceBody(this, dt);
     this.upper.position.y = this.hipHeight + this.legsOut.bob + pose.lift;
 
     for (const slot of ['armL', 'armR'] as ArmSlot[]) this.drives[slot].time += dt;

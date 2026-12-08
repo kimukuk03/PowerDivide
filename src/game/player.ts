@@ -19,7 +19,9 @@ import { resolveArmorHit } from './hitResolve';
 import type { PartSkin } from '../robot/contract';
 import type { Wreck } from './wreck';
 import type { GroundPlate } from './armorPickups';
-import type { PlateInfo } from '../robot/armorDamage';
+import { moduleSide, type PlateInfo } from '../robot/armorDamage';
+/** Phase 7 chain salvage tuning. */
+const PLATE_CHAIN = BALANCE.player.plateChain;
 import { createLocoState, groundBlocks, stepLocomotion, terrainRideHeight, type LocoResult, type LocoState } from './locomotion';
 import {
   WEAPON_BEHAVIORS, applyShield, effectiveWeapon, heatTick, newArmRuntime, shieldMoveMul,
@@ -124,6 +126,8 @@ export class Player implements WeaponOwner, Combatant, BackOwner {
   /** Phase 4: items held in each hand (scrap plate). The arm part stays installed underneath. */
   held: HeldItems = { armL: null, armR: null };
   arms: Record<ArmSlot, ArmRuntime> = { armL: newArmRuntime(), armR: newArmRuntime() };
+  /** Phase 7: seconds since either arm last struck / fired (civilians panic when the player attacks nearby). */
+  sinceAttack() { return Math.min(this.arms.armL.sinceStrike, this.arms.armR.sinceStrike); }
   loco: LocoState;
   lastLoco: LocoResult | null = null;
   action: Action | null = null;
@@ -507,11 +511,16 @@ export class Player implements WeaponOwner, Combatant, BackOwner {
     const wreck = this.game.wrecks.nearest(this.pos, BALANCE.wreck.interactRadius, (w) => w.scrap > 0 || w.intactSlots().length > 0 || w.plateCount() > 0);
     // Phase 6.2: plates use a shorter reach than wrecks, so standing at a wreck still targets the wreck
     const plate = this.game.plates.nearest(this.pos, BALANCE.player.plateRadius);
-    // (tap = salvage panel / take plate, hold = repair)  closest wins
+    // (tap = salvage panel / take plate, hold = repair / chain plate salvage)
+    // Phase 7: closest wins, biased toward where the mouse points (plate lying next to a wreck:
+    // point at the one you mean — no extra key). The HUD marker shows the chosen target.
+    const aim = this.game.aimPoint;
     let best: InteractTarget | null = null, bd = Infinity;
     const consider = (tg: InteractTarget, x: number, z: number) => {
       const d = (x - this.pos.x) ** 2 + (z - this.pos.z) ** 2;
-      if (d < bd) { bd = d; best = tg; }
+      const da = Math.min((x - aim.x) ** 2 + (z - aim.z) ** 2, 9);
+      const score = d * 0.55 + da * 0.45;
+      if (score < bd) { bd = score; best = tg; }
     };
     if (pick) consider({ kind: 'part', pickup: pick }, pick.group.position.x, pick.group.position.z);
     if (wreck) consider({ kind: 'wreck', wreck }, wreck.pos.x, wreck.pos.z);
@@ -534,14 +543,19 @@ export class Player implements WeaponOwner, Combatant, BackOwner {
     if (this.eHeld >= 0) {
       if (input.down('KeyE')) {
         this.eHeld += dt;
-        if (!this.repairing && this.eHeld >= BALANCE.repair.holdTime && !this.action) {
+        if (!this.repairing && !this.chain && this.eHeld >= BALANCE.repair.holdTime && !this.action) {
           this.eHeld = 99; // consumed by the hold
-          this.startRepair();
+          // Phase 7: the hold depends on the target — plate = chain salvage, wreck = weld repair
+          const tg = this.interactTarget();
+          if (tg?.kind === 'plate') this.startChain(tg.plate);
+          else this.startRepair();
         }
+        else if (this.chain) this.stepChain(dt);
       } else {
         tapE = this.eHeld < BALANCE.repair.holdTime;
         this.eHeld = -1;
         if (this.repairing) this.stopRepair();
+        if (this.chain) this.stopChain();
       }
     }
     // ESC: cancel action first, then close menu.
@@ -845,31 +859,111 @@ export class Player implements WeaponOwner, Combatant, BackOwner {
       return;
     }
     this.plateConfirm = null;
+    // (a tap stays ONE plate; the hold chains — Phase 7)
+    this.flyPlate(g, plan.mode === 'replace');
+    this.game.tutorial?.note('plate');
+  }
+
+  /** Empty slots already promised to plates in flight, per zone+side (so a chain never over-fills a zone). */
+  private reserved = new Map<string, number>();
+  private resKey(g: { zone: string; module: string }) { return `${g.zone}|${moduleSide(g.module) ?? ''}`; }
+
+  /** Would this ground plate go into an empty slot that no plate in flight has claimed yet? */
+  private reservedFit(g: GroundPlate): boolean {
+    const armor = this.rig.armor;
+    const plan = armor.attachPlan(g.zone, g.tagId, g.module);
+    if (!plan || plan.mode !== 'empty') return false;
+    const side = moduleSide(g.module);
+    const free = side ? armor.emptySlots(g.zone, side) : armor.emptySlots(g.zone);
+    return free > (this.reserved.get(this.resKey(g)) ?? 0);
+  }
+
+  private flyPlate(g: GroundPlate, replace: boolean) {
+    const k = this.resKey(g);
+    this.reserved.set(k, (this.reserved.get(k) ?? 0) + 1);
     this.platesIncoming++;
     this.posePulse = { kind: 'salvage', t: 0, total: 0.5, lookYaw: yawOf(g.pos.x - this.pos.x, g.pos.z - this.pos.z) };
     this.game.audio.play('pickup', 0.06);
-    this.game.plates.pickUp(g, this.chestPoint, (info) => this.attachPlate(info, plan.mode === 'replace'));
+    this.game.plates.pickUp(g, this.chestPoint, (info) => {
+      this.reserved.set(k, Math.max(0, (this.reserved.get(k) ?? 1) - 1));
+      this.attachPlate(info, replace);
+    });
   }
+
+  // ---- Phase 7: [E] HOLD on a plate = chain salvage (nearby plates for EMPTY slots, one after another)
+  private chain: { t: number; n: number } | null = null;
+
+  private startChain(first: GroundPlate) {
+    this.menu = null;
+    this.chain = { t: 0, n: 0 };
+    // the first plate at once, the next one interval later (a short hold = one plate)
+    if (this.reservedFit(first)) { this.flyPlate(first, false); this.chain.n++; this.chain.t = PLATE_CHAIN.every; }
+    else this.chain.t = 0.05;
+    this.game.tutorial?.note('plate');
+  }
+
+  private stepChain(dt: number) {
+    const c = this.chain!;
+    if (this.action || !this.alive) { this.stopChain(); return; }
+    c.t -= dt;
+    if (c.t > 0) return;
+    c.t = PLATE_CHAIN.every;
+    // nearest plate that fits a free empty slot (never replaces anything, never duplicates)
+    const g = this.game.plates.nearest(this.pos, PLATE_CHAIN.radius, (p) => this.reservedFit(p));
+    if (!g) {
+      if (this.platesIncoming === 0) {
+        this.game.hud.toast(t(c.n ? 'toast.plateChainDone' : 'toast.plateChainNone', { n: c.n }), c.n ? 'good' : 'warn');
+        this.stopChain();
+      }
+      return;
+    }
+    this.flyPlate(g, false);
+    c.n++;
+  }
+
+  private stopChain() {
+    this.chain = null;
+  }
+
+  /** Phase 7: salvageable plates around us (HUD). */
+  get platesNearby() { return this.game.plates.nearby; }
+  /** Phase 7: chain salvage in progress (HUD). */
+  get chaining() { return !!this.chain; }
 
   /** Wreck panel: take one plate the wreck really still wears (fits an empty slot -> onto us, else onto the ground). */
   salvageWreckPlate(w: Wreck) {
     const hud = this.game.hud;
     if (this.platesIncoming > 0) return;
-    const out = new THREE.Vector3();
-    const info = w.salvagePlate((zone, id) => {
+    // Phase 7: one press takes a whole armour MODULE (the one that fills most of our empty slots);
+    // fitting plates fly onto us, the rest is put down next to the wreck (salvageable later).
+    const outs: THREE.Vector3[] = [];
+    const list = w.salvageModule((zone, id) => {
       const pl = this.rig.armor.attachPlan(zone, id);
       return pl ? (pl.mode === 'empty' ? 2 : 0) : -1;
-    }, out);
-    if (!info) { hud.toast(t('toast.plateWreckNone'), 'warn'); return; }
-    const plan = this.rig.armor.attachPlan(info.zone, info.tagId);
-    if (plan?.mode === 'empty') {
-      this.platesIncoming++;
-        this.game.plates.fly(info, out, this.chestPoint, (i) => this.attachPlate(i, false));
-    } else {
-      const at = new THREE.Vector3().lerpVectors(w.pos, this.pos, 0.45);
-      this.game.plates.drop(info, at);
-      hud.toast(t('toast.plateDropped', { zone: t(`armorZone.${info.zone}`) }));
-    }
+    }, outs);
+    if (!list.length) { hud.toast(t('toast.plateWreckNone'), 'warn'); return; }
+    const free = new Map<string, number>();
+    let dropped = 0;
+    list.forEach((info, i) => {
+      const side = moduleSide(info.module);
+      const k = `${info.zone}|${side ?? ''}`;
+      if (!free.has(k)) free.set(k, (side ? this.rig.armor.emptySlots(info.zone, side) : this.rig.armor.emptySlots(info.zone)) - (this.reserved.get(k) ?? 0));
+      if ((free.get(k) ?? 0) > 0) {
+        free.set(k, free.get(k)! - 1);
+        this.reserved.set(k, (this.reserved.get(k) ?? 0) + 1);
+        this.platesIncoming++;
+        this.game.plates.fly(info, outs[i], this.chestPoint, (inf) => {
+          this.reserved.set(k, Math.max(0, (this.reserved.get(k) ?? 1) - 1));
+          this.attachPlate(inf, false);
+        });
+      } else {
+        const at = new THREE.Vector3().lerpVectors(w.pos, this.pos, 0.4 + Math.random() * 0.15);
+        at.x += (Math.random() - 0.5) * 0.8; at.z += (Math.random() - 0.5) * 0.8;
+        this.game.plates.drop(info, at);
+        dropped++;
+      }
+    });
+    if (dropped) hud.toast(t('toast.moduleDropped', { module: t(`armorModule.${list[0].module.split('.')[0]}`), n: dropped }));
     this.game.tutorial?.note('plate');
   }
 

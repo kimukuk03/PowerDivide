@@ -20,9 +20,14 @@ import type { Loadout } from './weapons/types';
 import type { Wreck } from './wreck';
 import type { PartPickup, Resource } from './pickups';
 import type { NpcArchetype } from './combat';
+import type { NpcActivity, NpcRole } from '../config/level';
+import { ROLES, SOCIAL, roleOf, type RoleRules } from '../config/roles';
+import type { GroundPlate } from './armorPickups';
+import type { Stance } from '../robot/contract';
 import { deriveCombat, legsScore, npcUpkeep, weaponScore, type NpcCombat } from './npc/loadout';
 import type { Pack } from './npc/pack';
 import { forageable } from './npc/forage';
+import { t } from '../i18n';
 
 /** Spawn options (Phase 3). */
 export interface EnemySpawnOpts {
@@ -40,6 +45,11 @@ export interface EnemySpawnOpts {
   hp01?: number;
   /** Phase 6.1: starting armour plate coverage 0..1 (default: random by tier). */
   armor?: number;
+  /** Phase 7: social role / idle activity (config/level.ts NpcRole, NpcActivity). */
+  role?: NpcRole;
+  activity?: NpcActivity;
+  spot?: { x: number; z: number; yaw?: number };
+  route?: { x: number; z: number }[];
 }
 
 /** Attack execution sub-state (runs inside fight / hunt, and with the free arm while grafting). */
@@ -47,8 +57,9 @@ type Act = 'none' | 'windup' | 'beam' | 'recover';
 
 /** A salvage / graft errand. */
 interface Job {
-  /** 'ground': graft a part lying on the ground (scavengers, Phase 4). */
-  kind: 'wreck' | 'pack' | 'graft' | 'ground';
+  /** 'ground': graft a part lying on the ground (scavengers, Phase 4). 'plate': Phase 7 ground armour plate. */
+  kind: 'wreck' | 'pack' | 'graft' | 'ground' | 'plate';
+  plate?: GroundPlate | null;
   wreck: Wreck | null;
   res: Resource | null;
   pickup: PartPickup | null;
@@ -70,6 +81,8 @@ interface Job {
 }
 
 const ARM_SLOTS = ['armL', 'armR'] as const;
+/** The object a job claims (wreck / resource / part pickup / ground plate). */
+const jobKey = (j: Job): object => (j.wreck ?? j.res ?? j.pickup ?? j.plate)!;
 const ALL_SLOTS: SlotId[] = ['armL', 'armR', 'extra', 'legs', 'core'];
 /** Phase 6.1: starting armour coverage odds by tier: [bare frame, partial, full]. */
 const COVERAGE_ODDS: Record<string, [number, number, number]> = {
@@ -90,6 +103,10 @@ const _b = new THREE.Vector3();
 const _c = new THREE.Vector3();
 const _d = new THREE.Vector3();
 const _dmg = new THREE.Vector3();
+/** Phase 7: last time (game s) a thug-warning toast was shown (one hint now and then, not per thug). */
+let lastWarnToast = -99;
+/** Phase 7: knee bend per stance (0..1, rig.crouch). */
+const STANCE_CROUCH: Partial<Record<Stance, number>> = { cower: 0.7, work: 0.35, weld: 0.3, fitPlate: 0.25 };
 
 /**
  * Soft claims: a wreck / battery pack an NPC is already walking to is skipped by the others
@@ -237,6 +254,31 @@ export class Enemy implements Combatant, BackOwner {
   private runHitsT = -99;
   private cornerUntil = -1;
 
+  // ---- Phase 7: social role (config/roles.ts)
+  readonly role: NpcRole;
+  readonly rules: RoleRules;
+  private activity: NpcActivity;
+  private spot: { x: number; z: number; yaw?: number } | null;
+  private route: { x: number; z: number }[] | null;
+  private routeIdx = 0;
+  /** Routine sub-state: walking to the activity point, or doing it there. */
+  private routineAt = false;
+  private routinePause = 0;
+  private routineGoal = new THREE.Vector3();
+  private routineSpellT = 0;
+  private routineStance: Stance = 'relaxed';
+  private warnT = 0;
+  private warnCd = 0;
+  private lastPlayerHitT = -99;
+  private panicT = 0;
+  private panicFrom = new THREE.Vector3();
+  private intimCd = rand(8, 20);
+  private intimVictim: Enemy | null = null;
+  private intimT = 0;
+  private plateCd = rand(3, 8);
+  private platesTaken = 0;
+  private sparkT = 0;
+
   constructor(private game: Game, type: string, x: number, z: number, opts: EnemySpawnOpts = {}) {
     this.def = ENEMIES[type];
     if (!this.def) throw new Error(`Unknown enemy type: ${type}`);
@@ -251,6 +293,11 @@ export class Enemy implements Combatant, BackOwner {
     this.hp = def.hp * clamp(opts.hp01 ?? 1, 0.05, 1);
     this.archetype = opts.archetype ?? 'standard';
     this.packKey = opts.pack ?? null;
+    this.role = opts.role ?? roleOf(type, opts.archetype, opts.faction);
+    this.rules = ROLES[this.role];
+    this.activity = opts.activity ?? this.rules.activity;
+    this.spot = opts.spot ? { ...opts.spot } : null;
+    this.route = opts.route?.length ? opts.route.map((p) => ({ ...p })) : null;
     this.pos = new THREE.Vector3(x, 0, z);
     this.home = this.pos.clone();
     this.combat = deriveCombat(def, this.loadout);
@@ -419,7 +466,12 @@ export class Enemy implements Combatant, BackOwner {
     if (source && source !== this) {
       this.lastAttacker = source;
       this.lastHitT = this.clock;
-      if (source.isPlayer) this.aggroPlayer = true;
+      if (source.isPlayer) {
+        this.lastPlayerHitT = this.clock;
+        // Phase 7: non-combatants run instead of picking a fight with the player
+        if (this.rules.whenHit === 'fight') this.aggroPlayer = true;
+      }
+      if (this.rules.civilian) this.callProtectors(source);
       // fights are audible to nearby NPCs (packs / scavengers), including the player's hits
       this.game.emitNoise(this.pos, 'combat', source);
       this.packRef?.onMemberHit(this, source);
@@ -438,6 +490,7 @@ export class Enemy implements Combatant, BackOwner {
   private die(killer: Combatant | null, powerLoss: boolean) {
     if (!this.alive) return;
     this.alive = false;
+    this.rig.root.visible = true; // (Phase 7 render culling may have hidden it; the wreck takes this rig)
     const g = this.game;
     this.abortJob();
     for (const w of g.wrecks.list) w.releaseAll(this);
@@ -522,13 +575,33 @@ export class Enemy implements Combatant, BackOwner {
       this.leashReturn = true;
       this.setMode('return');
     }
+    this.warnCd -= dt;
+    this.panicT -= dt;
+    this.intimCd -= dt;
     if (!player.alive) this.aggroPlayer = false;
-    else if (this.pdist < this.def.aggroRange && this.mode !== 'flee') {
+    else if (this.pdist < this.def.aggroRange && this.mode !== 'flee' && this.rules.playerOnSight !== 'never' && !this.aggroPlayer) {
       const ok = !this.leashReturn || (this.pdist < this.def.aggroRange * 0.6 && fromHome < (leash ?? 1e9) * 0.8);
-      if (ok) {
+      // Phase 7: thugs warn first (threat pose + red cue); guards / soldiers / rivals engage at once
+      if (ok && (this.rules.playerOnSight === 'attack' || this.clock - this.lastPlayerHitT < 3)) {
+        this.aggroPlayer = true;
+        this.leashReturn = false;
+      } else if (ok && this.mode !== 'warn' && !this.engaged() && this.mode !== 'graft') this.beginWarn();
+    }
+    if (this.mode === 'warn') {
+      this.warnT -= dt;
+      if (!player.alive || this.pdist > this.def.aggroRange + SOCIAL.warnCancelMargin) {
+        this.warnCd = SOCIAL.warnCooldown;
+        this.setMode('wander');
+        this.thinkT = 0;
+      } else if (this.warnT <= 0) {
         this.aggroPlayer = true;
         this.leashReturn = false;
       }
+    }
+    // Phase 7: robots that only defended themselves calm down when the player leaves them alone
+    if (this.aggroPlayer && this.rules.playerOnSight === 'never' && this.clock - this.lastPlayerHitT > SOCIAL.calmTime && this.pdist > SOCIAL.calmDist) {
+      this.aggroPlayer = false;
+      if (this.target === player) { this.target = null; if (this.mode === 'fight' || this.mode === 'hunt') this.setMode('wander'); }
     }
     if (this.aggroPlayer && player.alive && this.target !== player && this.mode !== 'flee' && !this.leashReturn) {
       // pack hunters let the pack decide (it may hunt the player, ignore it or withdraw);
@@ -571,6 +644,15 @@ export class Enemy implements Combatant, BackOwner {
       case 'regroup':
         this.stepSteer(dt);
         break;
+      case 'routine':
+        this.stepRoutine(dt);
+        break;
+      case 'warn':
+        if (this.act === 'none') this.facing = dampAngle(this.facing, yawOf(player.pos.x - this.pos.x, player.pos.z - this.pos.z), 8, dt);
+        break;
+      case 'cower':
+        if (this.modeT > 0.2 && this.act === 'none') this.facing = dampAngle(this.facing, yawOf(this.pos.x - this.panicFrom.x, this.pos.z - this.panicFrom.z), 3, dt);
+        break;
       case 'return':
         this.wantMove.set(this.home.x - this.pos.x, 0, this.home.z - this.pos.z);
         this.navTo(this.home.x, this.home.z);
@@ -609,6 +691,10 @@ export class Enemy implements Combatant, BackOwner {
 
     this.move(dt);
     this.updateVisuals(dt);
+    this.rig.stance = this.currentStance();
+    // Phase 7: real knee bend for low stances (the legs' existing crouch input; standing still only)
+    const sc = STANCE_CROUCH[this.rig.stance] ?? 0;
+    this.rig.crouch = sc > 0 && this.wantMove.lengthSq() < 0.01 ? sc : 0;
 
     if (this.battery <= 0) {
       this.battery = 0;
@@ -633,6 +719,20 @@ export class Enemy implements Combatant, BackOwner {
       if (this.mode === 'fight' || this.mode === 'hunt') this.setMode('wander');
     }
     if ((this.mode === 'flee' && this.steer === 'none') || this.leashReturn) return;
+    if (this.mode === 'warn') return;
+    // Phase 7: non-combatants run from fights / shooting and hide
+    if (this.rules.timid && !this.aggroPlayer && this.mode !== 'graft') {
+      const danger = this.socialDanger();
+      if (danger) {
+        this.panic(danger);
+        return;
+      }
+      if (this.panicT > 0 && this.mode !== 'flee') {
+        if (this.mode !== 'cower') this.setMode('cower');
+        return;
+      }
+      if (this.mode === 'cower') this.setMode('wander');
+    }
     if (this.archetype === 'scavenger') {
       this.scavThink(fromHome);
       return;
@@ -674,7 +774,9 @@ export class Enemy implements Combatant, BackOwner {
       return;
     }
     // retaliation / territory first; then food; hunting for food only when there's nothing to eat
-    const foe = this.chooseTarget(myPower, la, false);
+    // (Phase 7: only ecosystem roles hunt / hold territory; the others just answer whoever hits them)
+    const R = this.rules;
+    const foe = R.ecosystem ? this.chooseTarget(myPower, la, false) : (la && R.whenHit === 'fight' ? la : null);
     if (foe) {
       this.engage(foe);
       return;
@@ -682,21 +784,23 @@ export class Enemy implements Combatant, BackOwner {
     if (this.mode === 'salvage' && this.job) return;
     if (!la) {
       // not in danger (nobody alive has hit me recently)
-      const job = this.planJob();
+      const job = R.salvage ? this.planJob() : null;
       if (job) {
         this.target = null;
         this.startJob(job);
         return;
       }
+      if (R.plates && this.tryPlateJob()) return;
     }
-    const prey = this.chooseTarget(myPower, la, true);
+    const prey = R.ecosystem ? this.chooseTarget(myPower, la, true) : null;
     if (prey) {
       this.engage(prey);
       return;
     }
     if (this.target) this.target = null;
     if (this.mode === 'fight' || this.mode === 'hunt') this.setMode('wander');
-    if (this.tryDefect(myPower)) return;
+    if (R.ecosystem && this.tryDefect(myPower)) return;
+    if (this.routineThink(fromHome)) return;
     this.idleThink(fromHome);
   }
 
@@ -725,6 +829,8 @@ export class Enemy implements Combatant, BackOwner {
     let bestScore = -Infinity;
     for (const r of this.game.robots()) {
       if (r === this || r.isPlayer || !isHostile(this, r)) continue;
+      // Phase 7: non-combatants are not fair game (raiders only go for badly hurt ones), unless they hit me
+      if (r !== la && r instanceof Enemy && r.rules.civilian && !(this.role === 'raider' && r.hp01() < 0.5)) continue;
       const d = dist2d(r.pos, this.pos);
       if (d > NPC.prey.radius + 6) continue;
       if ((this.giveUp.get(r.uid) ?? -1) > this.clock) continue;
@@ -798,6 +904,287 @@ export class Enemy implements Combatant, BackOwner {
     if (this.fleeDir.lengthSq() < 1e-4) this.fleeDir.set(Math.random() - 0.5, 0, Math.random() - 0.5);
     this.fleeDir.normalize();
     this.setMode('flee');
+  }
+
+  // ====================================================================== Phase 7: social roles
+  /** Thug: threatening pose + red cue; attacks if the player is still close when it ends. */
+  private beginWarn() {
+    if (this.warnCd > 0) return;
+    this.setMode('warn');
+    this.warnT = SOCIAL.warnTime;
+    this.target = null;
+    const g = this.game;
+    _a.set(this.pos.x, 0.05, this.pos.z);
+    g.effects.ringPulse(_a, 0xff3020, 1.8 * this.def.scale, 0.5);
+    _a.set(this.pos.x, this.height + 0.35, this.pos.z);
+    g.effects.glowBurst(_a, 0xff3020, 0.15, 0.55, 0.35);
+    this.rig.flash = Math.max(this.rig.flash, 0.6);
+    this.sfx('alert', 0.5, 0.7);
+    if (g.stats.time - lastWarnToast > 25) {
+      lastWarnToast = g.stats.time;
+      g.hud.toast(t('toast.thugWarn'), 'warn');
+    }
+  }
+
+  /** A protected robot (civilian) of this faction was hit: nearby vigilantes go for the attacker. */
+  private callProtectors(attacker: Combatant) {
+    if (attacker === this || !attacker.alive) return;
+    const r2 = SOCIAL.protectRadius * SOCIAL.protectRadius;
+    for (const e of this.game.enemies) {
+      // (any civilian, whatever its faction label: the slum's vigilantes look after the residents)
+      if (!e.alive || e === this || !e.rules.protects || e === attacker) continue;
+      if ((e.pos.x - this.pos.x) ** 2 + (e.pos.z - this.pos.z) ** 2 > r2) continue;
+      e.defend(attacker);
+    }
+  }
+
+  /** Vigilante: answer an attack on someone it protects. */
+  defend(attacker: Combatant) {
+    if (!this.alive || !isHostile(this, attacker)) return;
+    if (attacker.isPlayer) { this.aggroPlayer = true; this.lastPlayerHitT = this.clock; }
+    else { this.lastAttacker = attacker; this.lastHitT = this.clock; }
+    if (this.mode !== 'graft') this.engage(attacker);
+    this.thinkT = Math.min(this.thinkT, 0);
+  }
+
+  /** Thug intimidation: the resident cowers away from the thug for a while. */
+  scare(by: Combatant) {
+    if (!this.alive || !this.rules.timid || this.engaged()) return;
+    this.panicFrom.set(by.pos.x, 0, by.pos.z);
+    this.panicT = rand(2.5, 4);
+    this.setMode('cower');
+  }
+
+  /** Something frightening near a timid robot (recent hit, fight / explosion / death noise, player attacking). */
+  private socialDanger(): THREE.Vector3 | null {
+    const g = this.game;
+    const la = this.lastAttacker;
+    if (la && la.alive && this.clock - this.lastHitT < 3) return _b.copy(la.pos);
+    const p = g.player;
+    if (p.alive && this.pdist < SOCIAL.playerAttackRadius && p.sinceAttack() < 0.8) return _b.copy(p.pos);
+    const now = g.stats.time;
+    const r2 = SOCIAL.panicRadius * SOCIAL.panicRadius;
+    for (let i = g.noises.length - 1; i >= 0; i--) {
+      const n = g.noises[i];
+      if (now - n.time > SOCIAL.noiseAge) break;
+      if (n.source === this) continue;
+      if ((n.pos.x - this.pos.x) ** 2 + (n.pos.z - this.pos.z) ** 2 < r2) return _b.copy(n.pos);
+    }
+    return null;
+  }
+
+  /** Run away from `from`, then cower (crouched, arms over the head) until things calm down. */
+  private panic(from: THREE.Vector3) {
+    this.panicFrom.set(from.x, 0, from.z);
+    if (this.mode === 'cower' && this.panicT > 0) { this.panicT = Math.max(this.panicT, rand(SOCIAL.cowerTime[0], SOCIAL.cowerTime[1]) * 0.6); return; }
+    if (this.mode === 'flee') return;
+    this.abortJob();
+    this.intimVictim = null;
+    this.target = null;
+    this.fleeFrom = null;
+    this.fleeT = SOCIAL.fleeTime;
+    this.fleeDir.set(this.pos.x - from.x, 0, this.pos.z - from.z);
+    if (this.fleeDir.lengthSq() < 1e-4) this.fleeDir.set(Math.random() - 0.5, 0, Math.random() - 0.5);
+    this.fleeDir.normalize();
+    this.setMode('flee');
+    this.panicT = SOCIAL.fleeTime + rand(SOCIAL.cowerTime[0], SOCIAL.cowerTime[1]);
+  }
+
+  /** Idle body language for the rig (visual only). */
+  private currentStance(): Stance {
+    switch (this.mode) {
+      case 'warn': return 'threaten';
+      case 'cower': return 'cower';
+      case 'routine': return this.routineStance;
+      case 'salvage': return this.job?.kind === 'plate' && this.job.arrived ? 'fitPlate' : 'neutral';
+      case 'fight': case 'hunt': return this.role === 'thug' ? 'aggressive' : 'neutral';
+      case 'wander': case 'search': case 'stalk': return this.rules.idleStance;
+      default: return 'neutral';
+    }
+  }
+
+  // ---- routine (idle activity)
+  /** Starts / keeps the role's idle activity. false = plain wander / dormant rules apply. */
+  private routineThink(fromHome: number): boolean {
+    if (this.packRef || this.archetype === 'scavenger') return false;
+    const b01 = this.battery01();
+    if (b01 < NPC.hunger.starving01) return false;
+    if (this.mode === 'routine') return true;
+    if (this.mode !== 'wander' && this.mode !== 'dormant' && this.mode !== 'search' && this.mode !== 'return') return false;
+    if (this.mode === 'return' && fromHome > 3) return false;
+    const act = this.activity;
+    if (act === 'wander') {
+      // thugs: sometimes go and push a resident around (no damage)
+      if (this.role === 'thug' && this.intimCd <= 0) return this.tryIntimidate();
+      return false;
+    }
+    // variety: an occasional plain wander spell between activity spells
+    if (this.mode === 'wander' && this.idleT > 0 && act !== 'post' && act !== 'patrol') return false;
+    if (Math.random() < SOCIAL.activity.wanderBreakChance && this.mode !== 'wander' && act !== 'post' && act !== 'patrol') {
+      this.enterIdle('wander');
+      return true;
+    }
+    this.setMode('routine');
+    this.routineAt = false;
+    this.routinePause = 0;
+    this.routineSpellT = rand(SOCIAL.activity.spell[0], SOCIAL.activity.spell[1]);
+    this.pickRoutineGoal();
+    return true;
+  }
+
+  private tryIntimidate(): boolean {
+    const I = SOCIAL.intimidate;
+    this.intimCd = rand(I.cooldown[0], I.cooldown[1]);
+    if (Math.random() > I.chance) return false;
+    let best: Enemy | null = null, bd = I.radius;
+    for (const e of this.game.enemies) {
+      if (!e.alive || !e.rules.timid || e.role === 'thug' || e.engaged()) continue;
+      const d = dist2d(e.pos, this.home);
+      if (d < bd) { bd = d; best = e; }
+    }
+    if (!best) return false;
+    this.intimVictim = best;
+    this.intimT = 0;
+    this.setMode('routine');
+    this.routineAt = false;
+    this.routineSpellT = 12;
+    return true;
+  }
+
+  private pickRoutineGoal() {
+    const A = SOCIAL.activity;
+    const s = this.spot ?? { x: this.home.x, z: this.home.z };
+    if ((this.activity === 'carry' || this.activity === 'patrol') && this.route && this.route.length) {
+      const p = this.route[this.routeIdx % this.route.length];
+      this.routineGoal.set(p.x, 0, p.z);
+    } else if (this.activity === 'gather') {
+      const a = Math.random() * Math.PI * 2, r = A.gatherRadius * Math.sqrt(Math.random());
+      this.routineGoal.set(s.x + Math.cos(a) * r, 0, s.z + Math.sin(a) * r);
+    } else this.routineGoal.set(s.x, 0, s.z);
+    this.goalT = 0;
+  }
+
+  private stepRoutine(dt: number) {
+    const A = SOCIAL.activity;
+    this.routineSpellT -= dt;
+    // thug intimidation run
+    const v = this.intimVictim;
+    if (v) {
+      if (!v.alive || this.routineSpellT <= 0) { this.endIntimidation(); return; }
+      const dx = v.pos.x - this.pos.x, dz = v.pos.z - this.pos.z, d = Math.hypot(dx, dz);
+      if (!this.routineAt && d > SOCIAL.intimidate.approach) {
+        this.wantMove.set(dx, 0, dz);
+        this.navTo(v.pos.x, v.pos.z);
+        this.speedMul = 0.55;
+        this.faceMove(dt);
+        this.routineStance = 'aggressive';
+        return;
+      }
+      if (!this.routineAt) { this.routineAt = true; v.scare(this); this.sfx('alert', 1, 0.35); }
+      this.intimT += dt;
+      this.routineStance = 'threaten';
+      if (this.act === 'none') this.facing = dampAngle(this.facing, yawOf(dx, dz), 6, dt);
+      if (this.intimT > SOCIAL.intimidate.time) this.endIntimidation();
+      return;
+    }
+    if (this.routineSpellT <= 0 && this.activity !== 'post' && this.activity !== 'patrol') {
+      this.enterIdle('wander');
+      return;
+    }
+    const goal = this.routineGoal;
+    const dx = goal.x - this.pos.x, dz = goal.z - this.pos.z, d = Math.hypot(dx, dz);
+    if (!this.routineAt) {
+      this.goalT += dt;
+      if (d > 0.6 && this.goalT < 20) {
+        this.wantMove.set(dx, 0, dz);
+        this.navTo(goal.x, goal.z);
+        this.speedMul = this.activity === 'carry' && this.routeIdx % 2 === 1 ? A.carrySpeedMul : this.activity === 'patrol' ? 0.45 : A.walkSpeedMul;
+        this.faceMove(dt);
+        this.routineStance = this.activity === 'carry' && this.routeIdx % 2 === 1 ? 'carry' : this.rules.idleStance;
+        return;
+      }
+      this.routineAt = true;
+      this.routinePause = this.activity === 'carry' ? rand(A.carryPause[0], A.carryPause[1])
+        : this.activity === 'patrol' ? rand(A.patrolPause[0], A.patrolPause[1])
+        : this.activity === 'gather' ? rand(A.gatherHop[0], A.gatherHop[1]) : 1e9;
+    }
+    // at the activity point
+    const s = this.spot;
+    let faceYaw: number | null = s?.yaw ?? null;
+    if (faceYaw === null && s && (this.activity === 'work' || this.activity === 'weld' || this.activity === 'gather')) {
+      const fx = s.x - this.pos.x, fz = s.z - this.pos.z;
+      if (fx * fx + fz * fz > 0.04) faceYaw = yawOf(fx, fz);
+    }
+    if (faceYaw !== null && this.act === 'none') this.facing = dampAngle(this.facing, faceYaw, 4, dt);
+    switch (this.activity) {
+      case 'gather': case 'work': this.routineStance = 'work'; break;
+      case 'weld': this.routineStance = 'weld'; this.weldSparks(dt); break;
+      case 'fitPlate': this.routineStance = 'fitPlate'; this.weldSparks(dt * 0.4); break;
+      case 'chat': this.routineStance = 'chat'; break;
+      case 'carry': this.routineStance = 'work'; break;
+      case 'post': this.routineStance = 'neutral'; break;
+      default: this.routineStance = this.rules.idleStance;
+    }
+    this.routinePause -= dt;
+    if (this.routinePause <= 0) {
+      this.routeIdx++;
+      this.routineAt = false;
+      this.pickRoutineGoal();
+    }
+  }
+
+  private endIntimidation() {
+    this.intimVictim = null;
+    this.intimT = 0;
+    this.routineAt = false;
+    this.setMode('return');
+  }
+
+  /** Small welding sparks at the working hand (near the player only). */
+  private weldSparks(dt: number) {
+    this.sparkT -= dt;
+    if (this.sparkT > 0 || this.pdist > SOCIAL.activity.sparkDist) return;
+    this.sparkT = SOCIAL.activity.sparkEvery * (0.6 + Math.random() * 0.8);
+    const f = this.facing, r = 0.75 * this.def.scale;
+    _a.set(this.pos.x + Math.sin(f) * r, 0.9 * this.def.scale + Math.random() * 0.2, this.pos.z + Math.cos(f) * r);
+    this.game.effects.sparks(_a, 3, 0xffe070, 3.5);
+    if (Math.random() < 0.3) this.game.effects.glint(_a, 0xbfe8ff, 0.25, 0.08);
+  }
+
+  // ---- Phase 7: NPCs salvage loose armour plates for their own empty slots
+  private tryPlateJob(): boolean {
+    const P = SOCIAL.plates;
+    if (this.plateCd > this.clock || this.platesTaken >= P.maxPerLife || this.battery01() < NPC.hunger.starving01) return false;
+    this.plateCd = this.clock + P.cooldown;
+    const armor = this.rig.armor;
+    if (!armor.usesPlates) return false;
+    const gp = this.game.plates.nearest(this.pos, P.radius, (g) => {
+      if (this.isBlacklisted(g) || !this.inTerritory(g.pos) || this.pathNearPlayer(g.pos)) return false;
+      return armor.attachPlan(g.zone, g.tagId, g.module)?.mode === 'empty';
+    });
+    if (!gp) return false;
+    const job = this.newJob('plate', null, null);
+    job.plate = gp;
+    job.channel = P.channel;
+    this.target = null;
+    this.startJob(job);
+    return true;
+  }
+
+  private completePlate(j: Job) {
+    const g = this.game;
+    const gp = j.plate!;
+    if (!g.plates.has(gp)) return;
+    const armor = this.rig.armor;
+    const chest = () => _c.set(this.pos.x, 1.2 * this.def.scale, this.pos.z);
+    g.plates.pickUp(gp, chest, (info) => {
+      if (!this.alive || !armor.attach(info, this.rig.fx, g.world, false)) {
+        g.plates.drop(info, this.alive ? this.pos : gp.pos);
+        return;
+      }
+      if (this.pdist < 30) { chest(); g.effects.sparks(_c, 8, 0xffe070, 4); this.sfx('weld', 0.2, 0.4); }
+    });
+    this.platesTaken++;
   }
 
   // ====================================================================== Phase 4: pack hunter
@@ -1165,12 +1552,12 @@ export class Enemy implements Combatant, BackOwner {
   private isBlacklisted(o: object) {
     if ((this.blacklist.get(o) ?? -1) > this.clock) return true;
     const c = claims.get(o);
-    return !!c && c !== this && c.alive && !!c.job && (c.job.wreck === o || c.job.res === o || c.job.pickup === o);
+    return !!c && c !== this && c.alive && !!c.job && (c.job.wreck === o || c.job.res === o || c.job.pickup === o || c.job.plate === o);
   }
 
   private startJob(job: Job) {
     this.job = job;
-    claims.set((job.wreck ?? job.res ?? job.pickup)!, this);
+    claims.set(jobKey(job), this);
     this.setMode('salvage');
   }
 
@@ -1183,7 +1570,7 @@ export class Enemy implements Combatant, BackOwner {
     const radius = hungry ? S.hungryRadius : S.radius;
     const room = this.batteryMax - this.battery;
     // no upgrades while hungry (more upkeep), hurt, on cooldown or out of grafts
-    const canGraft = this.graftCd <= 0 && this.graftCount < NPC.graft.maxPerLife && hp01 >= NPC.graft.minHp01 && !hungry;
+    const canGraft = this.rules.graft && this.graftCd <= 0 && this.graftCount < NPC.graft.maxPerLife && hp01 >= NPC.graft.minHp01 && !hungry;
     let best: Job | null = null;
     let bestScore = 0;
     for (const w of g.wrecks.list) {
@@ -1297,13 +1684,14 @@ export class Enemy implements Combatant, BackOwner {
   }
 
   private endJob(j: Job) {
-    const key = (j.wreck ?? j.res ?? j.pickup)!;
+    const key = jobKey(j);
     if (claims.get(key) === this) claims.delete(key);
     if (this.job === j) this.job = null;
   }
 
   private jobValid(j: Job): boolean {
     if (j.kind === 'pack') return !!j.res && this.game.pickups.hasResource(j.res);
+    if (j.kind === 'plate') return !!j.plate && this.game.plates.has(j.plate) && !!this.rig.armor.attachPlan(j.plate.zone, j.plate.tagId, j.plate.module);
     if (j.kind === 'ground') {
       const p = j.pickup!;
       if (!this.game.pickups.parts.includes(p) || p.flying) return false;
@@ -1327,7 +1715,7 @@ export class Enemy implements Combatant, BackOwner {
       this.thinkT = Math.min(this.thinkT, 0.1);
       return;
     }
-    const tp = j.wreck ? j.wreck.pos : j.res ? j.res.group.position : j.pickup!.group.position;
+    const tp = j.wreck ? j.wreck.pos : j.res ? j.res.group.position : j.plate ? j.plate.pos : j.pickup!.group.position;
     const dx = tp.x - this.pos.x, dz = tp.z - this.pos.z;
     const d = Math.hypot(dx, dz);
     if (!j.arrived) {
@@ -1338,7 +1726,7 @@ export class Enemy implements Combatant, BackOwner {
         this.faceMove(dt);
         j.travelT += dt;
         if (j.travelT > NPC.salvage.travelTimeout) {
-          this.blacklist.set((j.wreck ?? j.res ?? j.pickup)!, this.clock + NPC.salvage.blacklistTime);
+          this.blacklist.set(jobKey(j), this.clock + NPC.salvage.blacklistTime);
           this.abortJob();
           this.setMode('wander');
         }
@@ -1400,6 +1788,8 @@ export class Enemy implements Combatant, BackOwner {
       if (j.pocketScrap) this.carriedScrap += w.takeScrap(NPC.scavenger.scrapCarryMax - this.carriedScrap);
       g.effects.ringPulse(w.pos, 0x40e0ff, 1.5);
       this.sfx('pickup', 0.08, 0.6);
+    } else if (j.kind === 'plate') {
+      this.completePlate(j);
     } else {
       this.completeGraft(j);
     }
@@ -1900,7 +2290,7 @@ export class Enemy implements Combatant, BackOwner {
     a.newPartId = null;
     a.slot = undefined;
     a.lookYaw = null;
-    if ((this.mode === 'graft' || this.mode === 'salvage') && j?.arrived) {
+    if ((this.mode === 'graft' || this.mode === 'salvage') && j?.arrived && j.kind !== 'plate') {
       const tp = j.wreck ? j.wreck.pos : j.pickup ? j.pickup.group.position : null;
       if (tp) a.lookYaw = yawOf(tp.x - this.pos.x, tp.z - this.pos.z);
       a.progress = clamp(j.t / Math.max(0.01, j.channel), 0, 1);
