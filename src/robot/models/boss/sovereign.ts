@@ -143,13 +143,19 @@ function buildTorso(torso: THREE.Group, pal: SpecialPalette) {
     const sx = Math.sign(S.x);
     const id = sx > 0 ? 'shoulder.L' : 'shoulder.R';
     plate(torso, pal, `${k}:${id}`, V(S.x * 1.06, S.y + 0.05, S.z), { id, region: 'torso', zone: 'shoulder', order: sx > 0 ? 0 : 1 }, (b) => {
-      const at = (g: THREE.BufferGeometry, mat: 'armor' | 'armor2' | 'gold', dy = 0) => b.add(mat, g, S.x + sx * 0.012, S.y + 0.03 + dy, S.z, 0, 0, -sx * 0.26);
+      // flatter shell sloped along the shoulder line; its inner side stretches toward the collar so the
+      // pauldron flows out of the upper chest instead of sitting on the shoulder like a separate cup
+      const at = (g: THREE.BufferGeometry, mat: 'armor' | 'armor2' | 'gold', dy = 0) => b.add(mat, g, S.x - sx * 0.012, S.y + 0.012 + dy, S.z - 0.004, 0, 0, -sx * 0.3);
       const o = V(0, 0, 0);
-      const R = { x: 0.104, y: 0.08, z: 0.11 };
-      at(patch(o, R.x, R.y, R.z, 0, 0.98, -Math.PI, Math.PI, { sx, th: 0.013, nu: 24, nv: 7 }), 'armor');
-      at(patch(o, R.x * 1.035, R.y * 1.035, R.z * 1.035, 0.9, 0.97, -2.0, 2.0, { sx, th: 0.005, nu: 20, nv: 1, bevel: 0 }), 'gold');
-      at(patch(o, R.x * 0.99, R.y * 0.99, R.z * 0.98, 0.95, 1.33, -1.75, 1.75, { sx, th: 0.012, nu: 16, nv: 4 }), 'armor2', -0.012);
-      at(patch(o, R.x * 0.96, R.y * 0.96, R.z * 0.94, 1.3, 1.66, -1.45, 1.45, { sx, th: 0.011, nu: 14, nv: 4 }), 'armor', -0.026);
+      const R = { x: 0.094, y: 0.072, z: 0.104 };
+      const sh = (t: number, a: number) => 1 + 0.62 * Math.max(0, -Math.cos(a)) ** 1.5 * Math.sin(t) - 0.08 * Math.abs(Math.sin(a)) * Math.sin(t);
+      at(patch(o, R.x, R.y, R.z, 0, 1.02, -Math.PI, Math.PI, { sx, th: 0.012, nu: 28, nv: 7, shape: sh }), 'armor');
+      at(patch(o, R.x * 1.03, R.y * 1.03, R.z * 1.03, 0.94, 1.0, -1.9, 1.9, { sx, th: 0.004, nu: 20, nv: 1, bevel: 0, shape: sh }), 'gold');
+      at(patch(o, R.x * 1.0, R.y * 1.0, R.z * 0.97, 1.0, 1.36, -1.6, 1.6, { sx, th: 0.011, nu: 16, nv: 4 }), 'armor2', -0.014);
+      at(patch(o, R.x * 0.97, R.y * 0.97, R.z * 0.93, 1.32, 1.66, -1.35, 1.35, { sx, th: 0.01, nu: 14, nv: 4 }), 'armor', -0.03);
+      // trapezius yoke: covers the clavicle / shoulder socket between the collar and the pauldron
+      b.add('armor2', patch(V(0, S.y - 0.035, S.z - 0.005), Math.abs(S.x) + 0.02, 0.115, 0.115, 0.42, 1.38, -1.25, 1.25, { sx, th: 0.011, nu: 14, nv: 8 }), 0, 0, 0);
+      b.add('gold', patch(V(0, S.y - 0.035, S.z - 0.005), Math.abs(S.x) + 0.0235, 0.1185, 0.1185, 0.42, 0.47, -1.2, 1.2, { sx, th: 0.004, nu: 14, nv: 1, bevel: 0 }), 0, 0, 0);
     });
   }
   // ---- corset waist: shingled lames (pelvis zone), the conduit rings glow between them
