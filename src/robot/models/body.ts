@@ -412,7 +412,8 @@ function upperArmor(torso: THREE.Group, pal: Palette, key: string, D: TorsoDims,
     const pad = plate(torso, pal, `${key}:${id}`, at, { id, region: 'torso', zone: 'shoulder', order: sx > 0 ? 0 : 1 }, (b) => {
       const { padW: w, padH: h, padD: d } = D;
       const x = at.x, y = at.y;
-      b.add('armor', ell(16, 10), x, y, 0, 0, 0, 0, true, w * 0.62, h * 0.85, d * 0.56);
+      b.add('armor', ell(16, 10), x, y - h * 0.05, 0, 0, 0, sx * 0.08, true, w * 0.6, h * 0.62, d * 0.6);
+      b.add('rust', box(0.035, h * 0.3, d * 0.9), x + sx * w * 0.02, y + h * 0.46, 0, 0, 0, sx * 0.08, false); // dorsal ridge
       b.add('armor2', ell(16, 8), x + sx * 0.03, y - h * 0.48, 0, 0, 0, sx * 0.1, true, w * 0.6, h * 0.42, d * 0.54);
       if (kind === 'heavy') b.add('armor', ell(14, 8), x + sx * 0.07, y - h * 0.95, 0, 0, 0, sx * 0.16, true, w * 0.52, h * 0.34, d * 0.48);
       b.add('rust', torus(1, 0.03, 5, 20), x + sx * 0.03, y - h * 0.48, 0, Math.PI / 2, 0, 0, false, w * 0.6, d * 0.54, 1);

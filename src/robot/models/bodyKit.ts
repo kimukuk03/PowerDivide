@@ -126,7 +126,7 @@ export class Palette {
     const accent = this.opts.accent ?? Palette.paintColor(look);
     // No env map in the game: keep metalness low or the faces turn black.
     switch (k) {
-      case 'armor': return std(Palette.armorColor(look), up ? 0.34 : mid ? 0.58 : 0.82, up ? 0.22 : mid ? 0.28 : 0.2, { map: wear });
+      case 'armor': return std(Palette.armorColor(look), up ? 0.46 : mid ? 0.58 : 0.82, up ? 0.22 : mid ? 0.28 : 0.2, { map: wear });
       case 'armor2': return std(Palette.armor2Color(look), up ? 0.3 : mid ? 0.6 : 0.8, up ? 0.45 : 0.22, { map: wear });
       case 'rust': return up
         ? std(new THREE.Color(look.bodyColor).lerp(GRAPHITE, 0.82), 0.4, 0.4, { map: wear })
