@@ -8,7 +8,8 @@
  *   review-out/PowerDivide_Phase6.1_Review.zip
  *
  * Zero extra dependencies: Vite is started programmatically, system Chrome (fallback Edge) is driven
- * over the DevTools Protocol with Node's global WebSocket (Node 22+), software WebGL (SwiftShader).
+ * over the DevTools Protocol with Node's global WebSocket (Node 22+). Phase 6.2: hardware WebGL first
+ * (scripts/lib/harness.mjs); SwiftShader only as an explicit fallback when no GPU is available.
  * The Phase 6 baseline is captured once from a temporary git worktree at tag `phase6-backup`
  * (outside the repo, node_modules junction) and cached in review-out/baseline-phase6/.
  *
@@ -21,6 +22,10 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { launch as launchHarness, cleanupAll as harnessCleanup } from './lib/harness.mjs';
+
+/** WebGL renderer the captures were made with (written into the README). */
+const RENDERER = { name: 'unknown', gpu: false };
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT_BASE = path.join(ROOT, 'review-out');
@@ -111,47 +116,13 @@ class Cdp {
 }
 
 async function launchBrowser() {
-  const exe = BROWSERS.find((p) => fs.existsSync(p));
-  if (!exe) throw new Error('Chrome / Edge not found (looked in: ' + BROWSERS.join(', ') + ')');
-  const port = await freePort();
-  // fresh, writable profile folder (never the user's profile); removed at exit
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'pd-chrome-review-'));
-  const args = [
-    '--headless=new', `--remote-debugging-port=${port}`, '--remote-debugging-address=127.0.0.1',
-    `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions',
-    '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist',
-    `--window-size=${W},${H}`, '--hide-scrollbars', '--mute-audio', '--disable-background-timer-throttling',
-    '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', 'about:blank',
-  ];
-  const proc = spawn(exe, args, { stdio: 'ignore', windowsHide: true });
-  const exited = new Promise((res) => proc.once('exit', res));
-  cleanups.push(async () => {
-    if (proc.exitCode === null) {
-      proc.kill();
-      await Promise.race([exited, sleep(4000)]);
-      if (proc.exitCode === null) try { execFileSync('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore' }); } catch { /* gone */ }
-      await Promise.race([exited, sleep(3000)]);
-    }
-    for (let i = 0; i < 5; i++) {
-      try { fs.rmSync(profile, { recursive: true, force: true }); break; } catch { await sleep(500); }
-    }
-  });
-  log(`browser: ${path.basename(exe)} (debug port ${port}, temp profile ${profile})`);
-  let pageWs = null;
-  const t0 = Date.now();
-  while (!pageWs) {
-    if (Date.now() - t0 > 20000) throw new Error('browser did not open its DevTools port in 20 s');
-    if (proc.exitCode !== null) throw new Error(`browser exited early (code ${proc.exitCode})`);
-    try {
-      const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-      pageWs = list.find((t) => t.type === 'page')?.webSocketDebuggerUrl ?? null;
-    } catch { /* not up yet */ }
-    if (!pageWs) await sleep(250);
-  }
-  const cdp = await Cdp.connect(pageWs);
+  // Phase 6.2: GPU first (hardware ANGLE / D3D11); SwiftShader only as an explicit, logged fallback.
+  const b = await launchHarness({ width: W, height: H, log: (...a) => log(...a) });
+  RENDERER.name = b.renderer;
+  RENDERER.gpu = b.gpu;
+  cleanups.push(() => harnessCleanup());
+  const cdp = b.cdp;
   cleanups.push(() => cdp.close());
-  await cdp.send('Page.enable');
-  await cdp.send('Runtime.enable');
   cdp.on('Runtime.exceptionThrown', (p) => log('  page exception:', p.exceptionDetails?.exception?.description?.split('\n')[0] ?? p.exceptionDetails?.text));
   cdp.on('Runtime.consoleAPICalled', (p) => {
     if (p.type === 'error' || ARGS.has('--keep-browser-log')) log(`  console.${p.type}:`, p.args.map((a) => a.value ?? a.description ?? '').join(' ').slice(0, 300));
@@ -397,11 +368,11 @@ function writeReadme(meta, results) {
     '',
     `- 캡처 일시: ${meta.date}`,
     `- Git 커밋: \`${meta.commit}\`${meta.dirty ? ' (커밋되지 않은 변경 포함)' : ''} · 브랜치 \`${meta.branch}\``,
-    `- 생성 명령: \`npm run review:art\` (scripts/review-art.mjs) · 브라우저: ${meta.browser} 헤드리스, 소프트웨어 WebGL(SwiftShader)`,
+    `- 생성 명령: \`npm run review:art\` (scripts/review-art.mjs) · 브라우저: ${meta.browser} 헤드리스 · WebGL: ${RENDERER.name} (${RENDERER.gpu ? '하드웨어 가속' : '소프트웨어 SwiftShader 대체 실행'})`,
     '',
     '**모든 이미지는 현재 코드의 실제 게임 로봇 리그(src/robot/rig.ts)와 실제 게임 화면을 그대로 렌더링한 캡처입니다. 컨셉 아트나 보정한 그림이 아닙니다.**',
     '모델은 아직 코드로 만든 임시(프로시저럴) 형상이며, GLB로 교체되면 같은 명령으로 다시 찍을 수 있습니다.',
-    '소프트웨어 렌더링이라 실제 GPU 화면보다 안티에일리어싱·그림자 품질이 조금 다를 수 있습니다.',
+    RENDERER.gpu ? '하드웨어 GPU로 렌더링했습니다(헤드리스라 창 크기·DPI는 고정).' : '소프트웨어 렌더링(대체 실행)이라 실제 GPU 화면보다 안티에일리어싱·그림자 품질이 조금 다를 수 있습니다.',
     '',
     '검수 페이지 캡처는 `art-preview.html?preset=<이름>&capture=1` 화면입니다(브라우저에서 직접 열어 회전·클립 재생 가능).',
     '',

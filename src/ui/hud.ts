@@ -249,7 +249,7 @@ export class Hud {
 
     // interaction prompt
     const goalPrompt = prog?.atGoal && p.alive ? `<b>[E]</b> ${esc(t('prompt.goal'))}` : '';
-    const prompt = goalPrompt || (!p.menu && !p.action && target && p.alive ? promptHtml(target) : '');
+    const prompt = goalPrompt || (!p.menu && !p.action && target && p.alive ? promptHtml(target, p) : '');
     if (prompt) this.set('prompt', prompt, true);
     this.show('prompt', !!prompt);
   }
@@ -263,7 +263,7 @@ const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 const defaultFor = (slot: SlotId) => (slot === 'legs' ? 'legs_biped' : slot === 'core' ? 'core_junk' : 'stub');
 const upkeepShort = (id: string) => t('hud.upkeepShort', { n: partUpkeep(id).toFixed(2) });
 
-function promptHtml(target: InteractTarget): string {
+function promptHtml(target: InteractTarget, p: Player): string {
   if (target.kind === 'part') {
     const id = target.pickup.partId;
     if (target.pickup.def.held) {
@@ -272,6 +272,17 @@ function promptHtml(target: InteractTarget): string {
       return `<b>[E]</b> ${esc(t('prompt.held', { part: partName(id) }))} <span class="dim">${esc(stats)}</span>`;
     }
     return `<b>[E]</b> ${esc(t('prompt.part', { part: partName(id) }))} <span class="dim">${esc(previewText(id))}</span>`;
+  }
+  if (target.kind === 'plate') {
+    // Phase 6.2: exactly what [E] does with this plate
+    const g = target.plate;
+    const zone = t(`armorZone.${g.zone}`);
+    const hp = Math.round(p.rig.armor.plateHpFor(g.zone, g.look, g.hp01));
+    const plan = p.rig.armor.attachPlan(g.zone, g.tagId);
+    const tier = t(`tier.${g.look?.tier ?? 'lower'}`);
+    if (!plan) return `<span class="dim">${esc(t('prompt.plateNoSlot', { zone, tier }))}</span>`;
+    if (plan.mode === 'replace') return `<b>[E]</b> ${esc(t('prompt.plateReplace', { zone, tier, hp, old: Math.round(plan.hp) }))}`;
+    return `<b>[E]</b> ${esc(t('prompt.plate', { zone, tier, hp }))}`;
   }
   const w = target.wreck;
   return `<b>${esc(enemyName(w.typeId))}</b> ${esc(t('prompt.wreck61'))} <span class="dim">${esc(lootSummary(w))}</span>`;
@@ -286,6 +297,8 @@ function lootSummary(w: Wreck): string {
   if (w.scrap > 0) out.push(t('loot.scrap', { n: w.scrap }));
   const parts = w.intactSlots().length;
   if (parts > 0) out.push(t('loot.parts', { n: parts }));
+  const plates = w.plateCount();
+  if (plates > 0) out.push(t('loot.plates', { n: plates }));
   return out.join(' · ');
 }
 
@@ -527,7 +540,10 @@ function renderWreckMenu(p: Player, w: Wreck, options: SlotId[]): string {
       `<div class="cmp dim">${esc(t('menu.wreck.cmpNow', { part: [...new Set(mine)].join(' / ') }))}</div></div>`);
   });
   if (cards.length) rows.push(`<div class="wk-grid">${cards.join('')}</div>`);
-  if (options.length === 0) rows.push(`<div class="opt dim">${esc(t('menu.wreck.none'))}</div>`);
+  // Phase 6.2: plates the wreck really still wears (taken one per press)
+  const plates = w.plateCount();
+  if (plates > 0) rows.push(`<div class="opt">[${options.length + 1}] ${esc(t('menu.wreck.plates', { n: plates }))}</div>`);
+  if (options.length === 0 && plates === 0) rows.push(`<div class="opt dim">${esc(t('menu.wreck.none'))}</div>`);
   // destroyed parts: shown for context, not selectable
   for (const slot of Object.keys(w.parts) as SlotId[]) {
     const wp = w.parts[slot]!;
@@ -535,7 +551,7 @@ function renderWreckMenu(p: Player, w: Wreck, options: SlotId[]): string {
     rows.push(`<div class="opt broken">${esc(partName(wp.partId))} <span>(${esc(slotLabel(slot))})</span> ${esc(t('menu.wreck.broken'))}</div>`);
   }
   if (w.scrap > 0) rows.push(`<div class="menu-desc">${esc(t('toast.holdToRepair', { n: w.scrap }))}</div>`);
-  rows.push(`<div class="menu-foot">${esc(t('menu.foot.wreck', { n: Math.max(1, options.length) }))}</div>`);
+  rows.push(`<div class="menu-foot">${esc(t('menu.foot.wreck', { n: Math.max(1, options.length + (plates > 0 ? 1 : 0)) }))}</div>`);
   return rows.join('');
 }
 

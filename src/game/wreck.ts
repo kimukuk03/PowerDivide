@@ -4,7 +4,8 @@ import type { SlotId } from '../config/parts';
 import { RobotRig } from '../robot/rig';
 import { lookFor } from '../config/looks';
 import { clamp, lerp } from '../core/utils';
-import type { PartSkin, RobotLook } from '../robot/contract';
+import type { ArmorZone, PartSkin, RobotLook } from '../robot/contract';
+import type { PlateInfo } from '../robot/armorDamage';
 import type { Combatant } from './combat';
 import type { Game } from './game';
 
@@ -187,8 +188,8 @@ export class Wreck {
       if (p && !p.intact) this.breakSlot(slot);
     }
 
-    // Phase 6.1: the armour it still wears is repair stock (hold [E])
-    this.scrap += Math.round(this.rig.armor.visiblePlates() * BALANCE.repair.perPlateScrap);
+    // Phase 6.2: its broken skeleton is repair scrap (hold [E]); plates it still wears are salvaged as plates
+    if (this.rig.armor.usesPlates) this.scrap += BALANCE.repair.wreckFrameScrap;
 
     this.collectLook();
     this.computeFinalLift();
@@ -266,16 +267,22 @@ export class Wreck {
     return this.rig.look;
   }
 
+  /** Phase 6.2: armour plates this wreck REALLY still wears (lost-in-combat plates are on the ground). */
+  plateCount(): number {
+    return this.disposed ? 0 : this.rig.armor.presentPlates();
+  }
+
   /**
-   * Phase 6.1 wreck repair: removes one armour plate from the wreck body (outer first) for the
-   * welder; writes its world position. False when no plate is left (scrap still works).
+   * Phase 6.2: takes one real plate off the wreck (removed from its model; its real HP fraction,
+   * look and shape go with it). `prefer` ranks zones. Writes the plate's world position. null = none left.
    */
-  takeArmorPlate(out: THREE.Vector3): boolean {
-    if (this.disposed) return false;
-    if (!this.rig.armor.takePlate(out)) return false;
+  salvagePlate(prefer: (zone: ArmorZone, tagId: string) => number, out: THREE.Vector3): PlateInfo | null {
+    if (this.disposed) return null;
+    const info = this.rig.armor.salvagePlate(prefer, out);
+    if (!info) return null;
     if (this.settled) this.refreshStatic();
     this.touch();
-    return true;
+    return info;
   }
 
   /** Removes up to `max` scrap (default all). Returns the amount removed. */

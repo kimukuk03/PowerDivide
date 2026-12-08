@@ -36,6 +36,18 @@ export const DAMAGE = {
   /** Max plates one hit can break (huge hits strip several, but not the whole robot at once). */
   maxBreakPerHit: 3,
   /**
+   * Phase 6.2 hit location: a hit lands on the plate SLOT that best faces it: score = facing x
+   * hitFocus + random x hitSpread. An empty slot sends the hit to the frame (holes are weak spots).
+   */
+  hitFocus: 1.0,
+  hitSpread: 0.9,
+  /** Phase 6.2: HP fraction a plate that was BROKEN off has when someone attaches it (intact salvage keeps its real HP). */
+  salvageHp01: 0.4,
+  /** Phase 6.2: a salvaged plate never starts below this HP (so one stray bullet does not knock it straight off). */
+  salvageMinHp: 4,
+  /** Phase 6.2: one scrap unit restores this fraction of an attached plate's max HP (repair never creates plates). */
+  repairPerScrap01: 0.6,
+  /**
    * Frame damage look while plates are real HP (stage for sparks / smoke / core flicker):
    * frame hp01 <= frameStage[0] -> stage 3, <= frameStage[1] -> stage 4.
    */
