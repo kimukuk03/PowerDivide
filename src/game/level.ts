@@ -72,6 +72,13 @@ export function buildLevel(world: THREE.Group, terrain: Terrain, L: LevelDef) {
       const g = buildLowWall(o, lowIndex++ % 2 === 0 ? 'barrier' : 'pipe');
       world.add(g);
       terrain.add({ ...o, kind: 'low', color: 0x8a8780 }, g);
+    } else if (isJunkStack(o)) {
+      // Phase 6.1: free-standing junk cover reads as a stacked scrap pile, not a plain box
+      const color = o.color ?? junkColors[i % junkColors.length];
+      const g = buildJunkStack(o, color, rnd);
+      g.userData.occluder = o.h >= 1.5;
+      world.add(g);
+      terrain.add({ ...o, kind: 'solid', color }, g);
     } else {
       addSolid(o.x, o.z, o.w, o.d, o.h, o.color ?? junkColors[i % junkColors.length]);
     }
@@ -269,6 +276,53 @@ function buildLowWall(o: BoxDef, style: 'barrier' | 'pipe') {
     }
   }
   g.add(b.build({ roughness: 0.9, metalness: 0.15 }, true));
+  return g;
+}
+
+/** Uncoloured (junk-palette) or scrap-brown solid cover blocks up to 8 m: drawn as scrap stacks. */
+const JUNK_STACK_COLOR = 0x5a4a38;
+function isJunkStack(o: BoxDef) {
+  return (o.color === undefined || o.color === JUNK_STACK_COLOR) && Math.max(o.w, o.d) <= 8 && o.h >= 1.2;
+}
+
+/**
+ * Tall scrap stack filling the collider (so bullets stop where it looks solid): a core block at
+ * full height, slabs / plates / drums leaning on the sides and clutter on top. One merged mesh.
+ */
+function buildJunkStack(o: BoxDef, color: number, rnd: () => number) {
+  const b = new Batch();
+  const tint = new THREE.Color(color);
+  const shade = (k: number) => tint.clone().multiplyScalar(k).getHex();
+  b.box(o.w * 0.9, o.h, o.d * 0.9, 0, o.h / 2, 0, 0, shade(0.85));
+  // horizontal layers: compressed scrap bales with slightly different footprints
+  const layers = Math.max(2, Math.round(o.h / 0.8));
+  for (let l = 0; l < layers; l++) {
+    const lh = o.h / layers;
+    const y = lh * (l + 0.5);
+    const k = 0.75 + rnd() * 0.45;
+    b.box(o.w * (0.92 + rnd() * 0.08), lh * 0.92, o.d * (0.92 + rnd() * 0.08), (rnd() - 0.5) * 0.08, y, (rnd() - 0.5) * 0.08, (rnd() - 0.5) * 0.06, rnd() < 0.2 ? 0x3a3c40 : shade(k));
+  }
+  // plates and drums leaning against the faces (inside the collider footprint)
+  const n = 3 + Math.floor(rnd() * 3);
+  for (let i = 0; i < n; i++) {
+    const side = Math.floor(rnd() * 4);
+    const alongX = side < 2;
+    const u = (rnd() - 0.5) * (alongX ? o.w : o.d) * 0.7;
+    const off = (alongX ? o.d : o.w) / 2 - 0.08;
+    const x = alongX ? u : (side === 2 ? -off : off);
+    const z = alongX ? (side === 0 ? -off : off) : u;
+    const ph = o.h * (0.35 + rnd() * 0.45);
+    if (rnd() < 0.35) b.cyl(0.32, ph * 0.8, x * 0.92, ph * 0.4, z * 0.92, 0, 0, rnd() < 0.5 ? 0x6a5030 : 0x4d5850);
+    else b.box(alongX ? 0.6 + rnd() * 0.8 : 0.1, ph, alongX ? 0.1 : 0.6 + rnd() * 0.8, x, ph / 2, z, 0, shade(0.6 + rnd() * 0.6), (rnd() - 0.5) * 0.3);
+  }
+  // top clutter (a little above the collider is fine: it is a pile)
+  for (let i = 0; i < 3; i++) {
+    const s = 0.3 + rnd() * 0.4;
+    b.box(s * 1.5, s * 0.5, s, (rnd() - 0.5) * o.w * 0.6, o.h + s * 0.2, (rnd() - 0.5) * o.d * 0.6, rnd() * Math.PI, shade(0.7 + rnd() * 0.5));
+  }
+  const g = new THREE.Group();
+  g.position.set(o.x, 0, o.z);
+  g.add(b.build({ roughness: 0.85, metalness: 0.3 }, true));
   return g;
 }
 
