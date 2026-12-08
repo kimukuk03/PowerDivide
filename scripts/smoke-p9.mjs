@@ -61,7 +61,7 @@ const PAGE = String.raw`(async () => {
   // =================================================================== 6 sovereign entrance
   g.debug.invincible = true;
   B.debugKill('purge'); S(30);
-  B.debugGoto('sovereign'); S(20); F(0.3);
+  B.debugGoto('sovereign'); S(20); g.debugTeleport(0, -125); S(5); F(0.3);
   r.sov = { active: C.active, id: C.id };
   const dSov = F(40, () => !C.active);
   const sb = B.sovereign?.brain;
@@ -86,7 +86,7 @@ const PAGE = String.raw`(async () => {
 
   // =================================================================== 9 ending skip (fresh run)
   g.beginRun('campaign'); F(0.3); hold('Space', true); F(1.2); hold('Space', false);
-  B.debugGoto('sovereign'); S(20); F(0.3); hold('Space', true); F(1.2); hold('Space', false); F(0.5);
+  B.debugGoto('sovereign'); S(20); g.debugTeleport(0, -125); S(5); F(0.3); hold('Space', true); F(1.2); hold('Space', false); F(0.5);
   const sb2 = B.sovereign?.brain;
   r.sovSkip = { intro: sb2?.intro, cine: C.active };
   B.debugKill('sovereign');

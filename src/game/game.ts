@@ -548,14 +548,14 @@ export class Game {
     cam.updateMatrixWorld();
     this.cullMat.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
     this.cullFrustum.setFromProjectionMatrix(this.cullMat);
-    const P = this.player.pos;
+    const P = this.cine.active ? this.cine.focus : this.player.pos;
     for (const e of this.enemies) {
       if (!e.alive) continue;
       const near = (e.pos.x - P.x) ** 2 + (e.pos.z - P.z) ** 2 < 18 * 18; // shadows reach in from just outside
       // (Phase 8: tall bosses / the balcony: the sphere grows with the robot)
       this.cullSphere.center.set(e.pos.x, Math.max(1.5, e.height * 0.5 + 2), e.pos.z);
       this.cullSphere.radius = Math.max(6, e.height + 3);
-      e.rig.root.visible = near || this.cullFrustum.intersectsSphere(this.cullSphere);
+      e.rig.root.visible = !this.cine.hides(e) && (near || this.cullFrustum.intersectsSphere(this.cullSphere));
     }
   }
 

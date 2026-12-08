@@ -187,7 +187,6 @@ export class CineDirector implements CineHost {
       r.quaternion.identity();
       this.playerActor = null;
     }
-    for (const e of this.hidden) if (e.alive) e.rig.root.visible = true;
     this.hidden = [];
     // armour plates knocked off cinematic actors stay out of the gameplay world
     g.plates.removeNewer(this.plateMark, g.player.pos.x, g.player.pos.z, 1e6);
@@ -289,10 +288,13 @@ export class CineDirector implements CineHost {
 
   hideNpcs(x: number, z: number, r: number) {
     for (const e of this.game.enemies) {
-      if (!e.alive || !e.rig.root.visible) continue;
-      if (Math.hypot(e.pos.x - x, e.pos.z - z) < r) { e.rig.root.visible = false; this.hidden.push(e); }
+      if (!e.alive || this.hidden.includes(e)) continue;
+      if (Math.hypot(e.pos.x - x, e.pos.z - z) < r) this.hidden.push(e);
     }
   }
+
+  /** Real NPC hidden by the running scene (Game.cullRobots keeps it invisible). */
+  hides(e: Enemy) { return !!this.scene && this.hidden.includes(e); }
 
   freezeAI(on: boolean) { this.aiFrozen = on; }
   sfx(name: SfxName, vol = 1, pitch = 1) { this.game.audio.play(name, 0.02, vol, pitch); }

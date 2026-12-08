@@ -288,7 +288,7 @@ export function installDebugPanel(game: Game): void {
     }),
     button('dbg-cine-midboss', t('debug.cine.midboss'), () => { C.unsee('midboss'); C.play('midboss'); }));
   row(cineSec,
-    button('dbg-cine-sov', t('debug.cine.sovereign'), () => { C.unsee('sovereign'); B.debugGoto('sovereign'); refresh(); }),
+    button('dbg-cine-sov', t('debug.cine.sovereign'), () => { C.unsee('sovereign'); B.debugGoto('sovereign'); game.debugTeleport(0, -125); refresh(); }),
     button('dbg-cine-ending', t('debug.cine.ending'), () => { B.debugGoto('sovereign'); B.debugKill('sovereign'); refresh(); }));
 
   // ---------------------------------------------------------------- ecosystem
