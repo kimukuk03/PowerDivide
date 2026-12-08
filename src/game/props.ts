@@ -21,15 +21,36 @@ import type { Terrain } from './terrain';
  *  lamp      lamp post with glowing head                        banner   faction banner on a pole (color)
  *  gate      gate frame over an opening of width w             grating  broken walkway floor plates + rails
  *  statue    broken robot statue on a pedestal                  (unknown kinds: plain box)
+ *  vista     upper-city propaganda screen (skyline + sanctum)   skyline  distant white towers + sanctum spire
+ *
+ * Phase 6.1: tall kinds (see OCCLUDER_KINDS) are built as their own group marked
+ * `userData.occluder` so game/occlusion.ts can fade them when they hide the player.
  */
 export function buildProps(world: THREE.Group, terrain: Terrain, props: PropDef[]) {
+  // Phase 6.1: one lit + one glow material shared by every prop mesh of the run (the occlusion
+  // fade clones a material only while that prop is faded, see game/occlusion.ts).
+  const litMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0.3 });
+  const glowMat = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
   const chunks = new Map<number, { lit: Piece[]; glow: Piece[] }>();
   for (const p of props) {
-    const key = Math.floor(p.z / 50);
-    let ch = chunks.get(key);
-    if (!ch) { ch = { lit: [], glow: [] }; chunks.set(key, ch); }
+    // Phase 6.1: tall props that can hide the player from the 45 deg camera get their own meshes
+    // (group marked as an occluder) instead of the merged chunk.
+    const own = isOccluder(p);
+    let ch: { lit: Piece[]; glow: Piece[] } | undefined;
+    if (own) ch = { lit: [], glow: [] };
+    else {
+      const key = Math.floor(p.z / 50);
+      ch = chunks.get(key);
+      if (!ch) { ch = { lit: [], glow: [] }; chunks.set(key, ch); }
+    }
     const b = new PropBuilder(p, ch.lit, ch.glow);
     (BUILDERS[p.kind] ?? buildBox)(b, p);
+    if (own) {
+      const g = new THREE.Group();
+      g.userData.occluder = true;
+      addMeshes(g, ch, litMat, glowMat);
+      world.add(g);
+    }
     if (p.collide) {
       const w = p.w ?? 1, d = p.d ?? 1, h = p.h ?? 1;
       const turned = Math.abs(Math.round((p.rot ?? 0) / (Math.PI / 2))) % 2 === 1;
@@ -38,16 +59,21 @@ export function buildProps(world: THREE.Group, terrain: Terrain, props: PropDef[
       terrain.add({ x: p.x, z: p.z, w: fw, d: fd, h: Math.max(h, 1.5), kind: 'solid', color: p.color ?? 0x5a5f63 }, null);
     }
   }
-  for (const ch of chunks.values()) {
-    if (ch.lit.length) {
-      const m = mesh(merge(ch.lit), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0.3 }), 0, 0, 0, true);
-      world.add(m);
-    }
-    if (ch.glow.length) {
-      const m = mesh(merge(ch.glow), new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }), 0, 0, 0, false);
-      world.add(m);
-    }
-  }
+  for (const ch of chunks.values()) addMeshes(world, ch, litMat, glowMat);
+}
+
+/** Prop kinds tall enough to hide a robot from the quarter-view camera (faded by game/occlusion.ts). */
+const OCCLUDER_KINDS = new Set(['factory', 'warehouse', 'block', 'tank', 'crates', 'generator', 'statue', 'gate', 'vista']);
+
+function isOccluder(p: PropDef) {
+  if (OCCLUDER_KINDS.has(p.kind)) return true;
+  // overhead pipe runs along walls (>= 2.5 m up)
+  return p.kind === 'pipe' && (p.h ?? 2.2) >= 2.5;
+}
+
+function addMeshes(parent: THREE.Object3D, ch: { lit: Piece[]; glow: Piece[] }, litMat: THREE.Material, glowMat: THREE.Material) {
+  if (ch.lit.length) parent.add(mesh(merge(ch.lit), litMat, 0, 0, 0, true));
+  if (ch.glow.length) parent.add(mesh(merge(ch.glow), glowMat, 0, 0, 0, false));
 }
 
 type Piece = THREE.BufferGeometry;
@@ -112,6 +138,11 @@ class PropBuilder {
 
   glowBox(w: number, h: number, d: number, x: number, y: number, z: number, color: number) {
     this.box(w, h, d, x, y, z, color, 0, true);
+  }
+
+  /** Box pitched back by `tilt` radians around local X (top leans toward -Z). */
+  tiltBox(w: number, h: number, d: number, x: number, y: number, z: number, color: number, tilt: number, glow = false) {
+    this.push(new THREE.BoxGeometry(w, h, d), x, y, z, -tilt, 0, 0, color, glow);
   }
 }
 
@@ -257,6 +288,88 @@ const BUILDERS: Record<string, (b: PropBuilder, p: PropDef) => void> = {
       b.box(0.08, 0.08, d, sx * (w / 2 - 0.05), 1.0, 0, 0xd0a020);
       for (let z = -d / 2 + 0.2; z <= d / 2; z += 2) b.box(0.08, 1.0, 0.08, sx * (w / 2 - 0.05), 0.5, z, 0x5a5f63);
     }
+  },
+
+  // Phase 6.1 (12.2 visual goal): a ruined upper-city propaganda screen. Shows the far-off white
+  // skyline and the "refinery sanctum" spire the player is heading for (the 45 deg camera can never
+  // see the real far north, so the goal is shown on these screens at region borders). Faces +Z.
+  vista(b, p) {
+    const w = p.w ?? 7, sh = p.h ?? 3, y0 = 0.7, tilt = 0.42;
+    const c = Math.cos(tilt), s = Math.sin(tilt);
+    // point on the tilted screen: u across, v up the screen from its bottom edge
+    const at = (v: number) => ({ y: y0 + v * c, z: -v * s });
+    for (const sx of [-1, 1]) {
+      b.box(0.3, y0 + sh * c + 0.2, 0.3, sx * (w / 2 + 0.1), (y0 + sh * c + 0.2) / 2, -sh * s * 0.5, 0x3a3c40);
+      b.box(0.8, 0.25, 0.8, sx * (w / 2 + 0.1), 0.12, -sh * s * 0.5, 0x2a2c30);
+    }
+    const mid = at(sh / 2);
+    b.tiltBox(w + 0.3, sh + 0.3, 0.18, 0, mid.y, mid.z - 0.06, 0x2e3238, tilt);
+    b.tiltBox(w, sh, 0.05, 0, mid.y, mid.z + 0.04, 0x101418, tilt, true);
+    // sky gradient bands + horizon
+    for (const [v, col] of [[0.55, 0x1a2a3a], [0.75, 0x22384c], [0.9, 0x2c4660]] as [number, number][]) {
+      const q = at(sh * v);
+      b.tiltBox(w * 0.96, sh * 0.14, 0.02, 0, q.y, q.z + 0.07, col, tilt, true);
+    }
+    const hz = at(sh * 0.22);
+    b.tiltBox(w * 0.96, 0.05, 0.02, 0, hz.y, hz.z + 0.08, 0x40c0ff, tilt, true);
+    // skyline: white / silver towers rising from the horizon (heights = fraction of the screen)
+    const towers = [-0.42, -0.34, -0.27, -0.18, 0.17, 0.25, 0.33, 0.41];
+    towers.forEach((u, i) => {
+      const th = sh * (0.22 + ((i * 37) % 11) / 30);
+      const q = at(sh * 0.22 + th / 2);
+      b.tiltBox(w * 0.06, th, 0.02, u * w, q.y, q.z + 0.09, i % 2 ? 0xe8eef6 : 0xbfc8d4, tilt, true);
+    });
+    // the sanctum: nave, two bell towers, tall tapering spire with a warm core light
+    const nave = at(sh * 0.22 + sh * 0.12);
+    b.tiltBox(w * 0.2, sh * 0.24, 0.02, 0, nave.y, nave.z + 0.1, 0xf4f6fa, tilt, true);
+    for (const sx of [-1, 1]) {
+      const bt = at(sh * 0.22 + sh * 0.2);
+      b.tiltBox(w * 0.035, sh * 0.4, 0.02, sx * w * 0.08, bt.y, bt.z + 0.11, 0xffffff, tilt, true);
+    }
+    for (let k = 0; k < 6; k++) {
+      const v = sh * (0.46 + k * 0.075);
+      const q = at(v);
+      b.tiltBox(w * (0.06 - k * 0.009), sh * 0.08, 0.02, 0, q.y, q.z + 0.11, 0xffffff, tilt, true);
+    }
+    const tip = at(sh * 0.93);
+    b.tiltBox(w * 0.03, w * 0.03, 0.03, 0, tip.y, tip.z + 0.12, 0xffd890, tilt, true);
+    const rose = at(sh * 0.32);
+    b.tiltBox(w * 0.04, w * 0.04, 0.03, 0, rose.y, rose.z + 0.12, 0xffc870, tilt, true);
+    // broken corner: dead pixels
+    const dead = at(sh * 0.12);
+    b.tiltBox(w * 0.22, sh * 0.2, 0.03, w * 0.36, dead.y, dead.z + 0.12, 0x0a0c0e, tilt, true);
+  },
+
+  // Phase 6.1: distant upper-city skyline with the white refinery sanctum (no collision). Placed
+  // beyond the north map edge for a future intro / ending camera shot: the 45 deg gameplay camera
+  // sees at most ~17-25 m north of the player, so it never shows up in normal play.
+  skyline(b, p) {
+    const w = p.w ?? 90;
+    const n = 14;
+    for (let i = 0; i < n; i++) {
+      const x = -w / 2 + (w * (i + 0.5)) / n + (b.rnd() - 0.5) * 3;
+      if (Math.abs(x) < 9) continue; // the sanctum stands in the middle
+      const tw = 4 + b.rnd() * 4, th = 18 + b.rnd() * 26, z = (b.rnd() - 0.5) * 16;
+      const col = b.rnd() < 0.5 ? 0xe4e8ee : 0xc2c8d0;
+      b.box(tw, th, tw, x, th / 2, z, col);
+      b.box(tw * 0.6, th * 0.15, tw * 0.6, x, th + th * 0.075, z, shade(col, 0.92));
+      for (let y = 4; y < th - 2; y += 4) b.glowBox(tw * 0.8, 0.4, 0.05, x, y, z + tw / 2 + 0.03, 0xbfe8ff);
+      b.glowBox(0.5, 0.5, 0.5, x, th * 1.16 + 0.3, z, 0xff3040);
+    }
+    // sanctum: nave, flying buttresses, twin towers, central spire
+    const white = 0xf2f4f8;
+    b.box(14, 16, 24, 0, 8, 0, white);
+    b.box(10, 4, 22, 0, 18, 0, shade(white, 0.95)); // roof ridge
+    for (const sx of [-1, 1]) {
+      for (let k = -1; k <= 1; k++) b.box(2, 12, 2, sx * 9, 6, k * 8, shade(white, 0.9));
+      b.box(4.5, 34, 4.5, sx * 5, 17, 12, white);
+      b.cyl(2.4, 8, sx * 5, 38, 12, shade(white, 0.95), false, 4, 0.2);
+    }
+    b.cyl(4.5, 30, 0, 31, 0, white, false, 6, 3.2);
+    b.cyl(3.2, 26, 0, 59, 0, white, false, 6, 0.3);
+    b.glowBox(5, 5, 0.3, 0, 22, 12.1, 0xffd890); // rose window
+    for (let y = 6; y < 15; y += 3) b.glowBox(1.2, 2, 0.2, 0, y, 12.1, 0xfff0c8);
+    b.glowBox(1.2, 1.2, 1.2, 0, 73, 0, 0xfff4d0);
   },
 
   statue(b, p) {
