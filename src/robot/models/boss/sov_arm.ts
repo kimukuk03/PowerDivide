@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { ArmFrameSpec, ToolCtx, ToolModel } from '../../contract';
-import { V, cylZ, frameSeg, plate, sph, torus, type MatKey } from '../bodyKit';
+import { V, cylX, frameSeg, part, plate, sph, torus, type MatKey } from '../bodyKit';
 import { SOV_MATS, SpecialPalette, addMat, lathe } from './sov_kit';
+import { band, patch, tab } from './sov_shell';
 
 /**
  * Sovereign arm (Agent B): long slim arm with a custom frame + a delicate jointed hand.
@@ -166,46 +167,96 @@ export function buildSovArm(ctx: ToolCtx): ToolModel {
   g.name = 'sovArm';
   const k = `sov:arm:${s}`;
 
-  // ---- upper arm (shoulder frame)
+  // ---- upper arm (shoulder frame): silver bone + graphite core, two panel shells split at the sides,
+  // a pearl deltoid lame under the pauldron, gold band; precise elbow joint (twin discs + hub)
   const upper = new THREE.Group();
   upper.name = 'upperProxy';
   upper.matrixAutoUpdate = false;
   upper.matrix.makeTranslation(0, U + F, 0);
   g.add(upper);
+  const UR: [number, number][] = [[-U + 0.06, 0.041], [-U * 0.78, 0.048], [-U * 0.5, 0.056], [-0.17, 0.061], [-0.08, 0.057], [-0.05, 0.05]];
+  const ur = (_p: number, y: number) => tab(UR, y);
   frameSeg(upper, pal, k + ':upperF', (b) => {
-    b.add('frame', sph(0.062, 14, 10), 0, 0, 0);
-    b.add('trim', torus(0.058, 0.006, 6, 20), 0, -0.035, 0, Math.PI / 2, 0, 0, false);
-    b.add('frame', lathe([[0.022, -U + 0.04], [0.02, -U * 0.6], [0.026, -0.16], [0.036, -0.06]], 10), 0, 0, 0);
-    b.add('inner', lathe([[0.014, -U + 0.08], [0.034, -U * 0.55], [0.036, -U * 0.35], [0.02, -0.1]], 10, 0.75), 0, 0, -0.006);
-    b.add('glow', new THREE.BoxGeometry(0.006, U * 0.46, 0.006), -s * 0.012, -U * 0.47, 0.032, 0, 0, 0, false);
-    b.add('frame', sph(0.04, 12, 8), 0, -U, 0);
-    for (const sx of [1, -1]) b.add('trim', cylZ(0.022, 0.012, 12).rotateY(Math.PI / 2), sx * 0.036, -U, 0, 0, 0, 0, false);
+    b.add('frame', sph(0.06, 16, 12), 0, 0, 0);
+    b.add('trim', torus(0.056, 0.006, 6, 22), 0, -0.036, 0, Math.PI / 2, 0, 0, false);
+    b.add('inner', band((p, y) => ur(p, y) - 0.014, -Math.PI, Math.PI, -U + 0.05, -0.05, { th: 0.008, nu: 14, nv: 6, bevel: 0 }), 0, 0, 0);
+    b.add('frame', lathe([[0.016, -U + 0.03], [0.018, -U * 0.5], [0.022, -0.08]], 10), 0, 0, 0);
+    // seam conduits (both sides, show in the panel gaps)
+    for (const sx of [1, -1]) b.add('glow', new THREE.BoxGeometry(0.005, U * 0.62, 0.005), sx * 0.049, -U * 0.48, 0, 0, 0, 0, false);
+    // elbow: hub + twin side discs with gold rings + a small linkage piston on the back
+    b.add('frame', sph(0.036, 12, 10), 0, -U, 0);
+    for (const sx of [1, -1]) {
+      b.add('trim', cylX(0.034, 0.012, 18), sx * 0.036, -U, 0);
+      b.add('gold', torus(0.026, 0.003, 4, 18), sx * 0.043, -U, 0, 0, Math.PI / 2, 0, false);
+    }
+    b.rod('rod', V(0, -U + 0.13, -0.034), V(0, -U + 0.025, -0.036), 0.0055, 6);
+    b.add('frame', new THREE.CylinderGeometry(0.0095, 0.0095, 0.05, 8), 0, -U + 0.135, -0.034);
   });
   plate(upper, pal, k + ':ua', V(0, -U * 0.45, 0), { id: 'upperArm', region: 'arm', zone: 'upperArm', order: 0 }, (b) => {
-    b.add('armor', lathe([[0.04, -U + 0.07], [0.046, -U * 0.8], [0.053, -U * 0.55], [0.06, -U * 0.32], [0.064, -0.13], [0.058, -0.075], [0.04, -0.055]], 18, 0.92), 0, 0, 0);
-    b.add('armor2', lathe([[0.065, -0.17], [0.067, -0.14], [0.065, -0.11]], 18, 0.93), 0, 0, 0);
+    // front / back panels (seams at the sides), the upper edge dips at the front for the shoulder
+    b.add('armor', band(ur, -1.45, 1.45, -U + 0.065, (p) => -0.1 - 0.025 * Math.cos(p), { th: 0.011, nu: 12, nv: 9 }), 0, 0, 0);
+    b.add('armor', band(ur, Math.PI - 1.45, Math.PI + 1.45, -U + 0.075, -0.09, { th: 0.011, nu: 12, nv: 9 }), 0, 0, 0);
+    // gold band just above the elbow
+    b.add('gold', band((p, y) => ur(p, y) + 0.003, -Math.PI, Math.PI, -U + 0.085, -U + 0.093, { th: 0.004, nu: 20, nv: 1, bevel: 0 }), 0, 0, 0);
+  });
+  plate(upper, pal, k + ':delt', V(s * 0.03, -0.07, 0), { id: 'deltoid', region: 'arm', zone: 'upperArm', order: 1 }, (b) => {
+    // pearl deltoid lame on the outer side under the pauldron
+    b.add('armor2', patch(V(0, -0.05, 0), 0.07, 0.09, 0.074, 0.55, 1.65, -1.25, 1.25, { sx: s, th: 0.009, nu: 12, nv: 6 }), 0, 0, 0);
   });
 
-  // ---- forearm (elbow frame)
+  // ---- forearm (elbow frame): C-shaped gauntlet open on the back (+Z), where the integrated emitter
+  // sits: a glowing coil channel under two vanes that open with the charge (pose.glow)
   const fore = new THREE.Group();
   fore.name = 'foreProxy';
   fore.matrixAutoUpdate = false;
   fore.matrix.makeTranslation(0, F, 0);
   g.add(fore);
+  const FR: [number, number][] = [[-F + 0.02, 0.03], [-F * 0.82, 0.034], [-F * 0.55, 0.045], [-F * 0.28, 0.05], [-0.08, 0.046], [-0.05, 0.04]];
+  const fr = (_p: number, y: number) => tab(FR, y);
   frameSeg(fore, pal, k + ':foreF', (b) => {
-    b.add('frame', lathe([[0.019, -F + 0.02], [0.02, -F * 0.5], [0.026, -0.06]], 10), 0, 0, 0);
-    b.add('inner', lathe([[0.012, -F + 0.06], [0.03, -F * 0.6], [0.03, -F * 0.3], [0.016, -0.07]], 10, 0.8), 0, 0, -0.004);
-    b.add('glow', new THREE.BoxGeometry(0.005, F * 0.42, 0.005), -s * 0.01, -F * 0.5, 0.03, 0, 0, 0, false);
-    b.add('trim', torus(0.029, 0.005, 6, 18), 0, -F + 0.012, 0, Math.PI / 2, 0, 0, false);
+    b.add('inner', band((p, y) => fr(p, y) - 0.013, -Math.PI, Math.PI, -F + 0.03, -0.05, { th: 0.008, nu: 14, nv: 6, bevel: 0 }), 0, 0, 0);
+    b.add('frame', lathe([[0.016, -F + 0.02], [0.018, -F * 0.5], [0.022, -0.06]], 10), 0, 0, 0);
+    // emitter coil channel along the back of the forearm (energy, brightened by the charge)
+    b.add('frame', band((p, y) => fr(p, y) - 0.006, -0.42, 0.42, -F + 0.06, -0.09, { th: 0.006, nu: 6, nv: 5, bevel: 0 }), 0, 0, 0);
+    for (let i = 0; i < 6; i++) {
+      const y = -0.12 - i * 0.042;
+      b.add('energy', band((p, yy) => fr(p, yy) - 0.002, -0.3, 0.3, y - 0.007, y + 0.007, { th: 0.005, nu: 5, nv: 1, bevel: 0 }), 0, 0, 0);
+    }
+    b.add('glow', new THREE.BoxGeometry(0.006, F * 0.62, 0.004), 0, -F * 0.5, fr(0, -F * 0.5) - 0.001, 0, 0, 0, false);
+    // wrist ring
+    b.add('trim', torus(0.029, 0.0055, 6, 20), 0, -F + 0.014, 0, Math.PI / 2, 0, 0, false);
   });
   plate(fore, pal, k + ':fa', V(0, -F * 0.5, 0), { id: 'forearm', region: 'arm', zone: 'forearm', order: 0 }, (b) => {
-    b.add('armor', lathe([[0.03, -F + 0.035], [0.034, -F + 0.07], [0.04, -F * 0.62], [0.05, -F * 0.34], [0.053, -F * 0.2], [0.048, -0.07], [0.036, -0.045]], 18, 0.9), 0, 0, 0);
-    b.add('gold', lathe([[0.0335, -F + 0.068], [0.035, -F + 0.058], [0.0335, -F + 0.048]], 18, 0.92), 0, 0, 0);
-    b.add('armor2', lathe([[0.051, -F * 0.3], [0.0535, -F * 0.25], [0.051, -F * 0.2]], 18, 0.91), 0, 0, 0);
+    // gauntlet: two panels (inner / outer) leaving the back channel open, gold cuff at the wrist
+    b.add('armor', band((p, y) => fr(p, y) + 0.002, 0.46, Math.PI - 0.04, -F + 0.035, -0.07, { th: 0.011, nu: 10, nv: 9 }), 0, 0, 0);
+    b.add('armor', band((p, y) => fr(p, y) + 0.002, Math.PI + 0.04, Math.PI * 2 - 0.46, -F + 0.035, -0.07, { th: 0.011, nu: 10, nv: 9 }), 0, 0, 0);
+    b.add('gold', band((p, y) => fr(p, y) + 0.005, 0.46, Math.PI * 2 - 0.46, -F + 0.04, -F + 0.05, { th: 0.004, nu: 18, nv: 1, bevel: 0 }), 0, 0, 0);
   });
   plate(fore, pal, k + ':ec', V(0, 0, -0.03), { id: 'elbowCap', region: 'arm', zone: 'forearm', order: 1 }, (b) => {
-    b.add('armor2', sph(1, 12, 8), 0, -0.012, -0.03, 0, 0, 0, true, 0.04, 0.05, 0.026);
+    b.add('armor2', patch(V(0, -0.02, 0), 0.05, 0.06, 0.048, 0.25, 2.1, Math.PI * 0.62, Math.PI * 1.38, { th: 0.009, nu: 8, nv: 6, sx: 1 }), 0, 0, 0);
   });
+  // emitter vanes: hinged along their outer long edge, lying over the coil channel; they swing open
+  // with the charge (HandPose.glow) and reveal the glowing coils
+  const vanes: THREE.Group[] = [];
+  const ry = -F * 0.45;
+  for (const sx of [1, -1] as const) {
+    const ha = sx * 0.45;
+    const hp = V(Math.sin(ha) * fr(ha, ry), 0, Math.cos(ha) * fr(ha, ry));
+    const hinge = new THREE.Group();
+    hinge.position.copy(hp);
+    hinge.userData.sx = sx;
+    part(hinge, pal, `${k}:vane${sx}`, V(0, 0, 0), (b) => {
+      const p0 = sx > 0 ? 0.015 : -0.45, p1 = sx > 0 ? 0.45 : -0.015;
+      b.add('armor2', band((p, y) => fr(p, y) + 0.006, p0, p1, -F + 0.075, -0.1, { th: 0.007, nu: 5, nv: 7 }).translate(-hp.x, 0, -hp.z), 0, 0, 0);
+      b.add('gold', band((p, y) => fr(p, y) + 0.0085, sx > 0 ? 0.02 : -0.06, sx > 0 ? 0.06 : -0.02, -F + 0.09, -0.12, { th: 0.003, nu: 1, nv: 7, bevel: 0 }).translate(-hp.x, 0, -hp.z), 0, 0, 0);
+    });
+    fore.add(hinge);
+    vanes.push(hinge);
+  }
+  const vaneOpen = (k: number) => {
+    const e = Math.min(1, Math.max(0, (k - 0.1) / 0.8));
+    for (const v of vanes) v.rotation.y = (v.userData.sx as number) * 0.95 * e * e * (3 - 2 * e);
+  };
 
   // ---- hand (wrist frame)
   const hr = makeBones(s);
@@ -214,6 +265,9 @@ export function buildSovArm(ctx: ToolCtx): ToolModel {
   hand.add(hr.root);
   hand.updateMatrixWorld(true);
   hand.bind(new THREE.Skeleton(hr.bones));
+  // bind-pose bounds (the lazily computed skinned box can be stale: review framing / Box3.setFromObject)
+  hand.geometry.computeBoundingBox();
+  hand.boundingBox = hand.geometry.boundingBox!.clone().expandByScalar(0.04);
   hand.frustumCulled = false;
   hand.castShadow = false;
   hand.receiveShadow = true;
@@ -281,6 +335,8 @@ export function buildSovArm(ctx: ToolCtx): ToolModel {
         palmGlow.scale.setScalar(0.5 + p.glow * 1.6);
         (palmGlow.material as THREE.MeshBasicMaterial).opacity = 0.25 + 0.7 * p.glow;
       }
+      // forearm emitter vanes open with the charge
+      vaneOpen(p.glow);
       blade.visible = p.blade > 0.02;
       if (blade.visible) blade.scale.set(0.6 + 0.4 * p.blade, p.blade, 1);
     }

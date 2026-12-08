@@ -792,6 +792,108 @@ const PRESETS: Preset[] = [
       })),
     ]),
   },
+
+  // ---- Phase 9 B presets (boss / royal guard visual overhaul): close-ups, coat, charge build-up.
+  // Close-ups use 1-2 robots (the framing fits the row width first).
+  {
+    id: 'preset-p9b-sov', label: '[캡처] Phase 9 군주 (정면·측면·후면·45°)', capture: true, settle: 2.5,
+    apply: () => custom('Phase 9 군주 — 정면 / 측면 / 후면 / 45° (외투 벗은 전투 상태)', 'front',
+      VIEWS4.map(([deg, name], i) => enemyCfg('sovereign', { stage: 0, title: name, gap: i > 0 ? 0.25 : 0, live: posed(deg, (rig) => { rig.bodyState.coat = 0; }) }))),
+  },
+  ...([
+    ['p9b-sov-close', '군주 상반신 정면 / 30°', [[0, '정면'], [30, '30°']], [0.5, 1], 1.5],
+    ['p9b-sov-close2', '군주 상반신 측면 / 후면', [[-90, '측면'], [180, '후면']], [0.5, 1], 1.5],
+    ['p9b-sov-face', '군주 얼굴 정면', [[0, '정면']], [0.86, 1], 3.2],
+    ['p9b-sov-face2', '군주 얼굴 35° / 측면', [[35, '35°'], [-90, '측면']], [0.86, 1], 2.6],
+    ['p9b-sov-legs', '군주 하반신 정면 / 측면', [[0, '정면'], [-90, '측면']], [0, 0.6], 1.2],
+  ] as [string, string, [number, string][], [number, number], number][]).map(([id, cap, views, fit, zoom]): Preset => ({
+    id: 'preset-' + id, label: `[캡처] Phase 9 ${cap}`, capture: true, settle: 2.5,
+    apply: () => {
+      custom(`Phase 9 ${cap}`, 'front', views.map(([deg, name], i) => enemyCfg('sovereign', {
+        stage: 0, title: name, gap: i > 0 ? 0.1 : 0, live: posed(deg, (rig) => { rig.bodyState.coat = 0; }),
+      })), fit);
+      queueMicrotask(() => { state.zoom = zoom; }); // applyPreset resets the zoom after apply()
+    },
+  })),
+  {
+    id: 'preset-p9b-coat', label: '[캡처] Phase 9 군주 외투', capture: true, settle: 2.5,
+    apply: () => custom('Phase 9 군주 외투 — 정면 / 45° / 측면 / 후면 (착용) + 벗기 중간', 'front', ([
+      [1, 0, '착용 · 정면', null], [1, 45, '착용 · 45°', null], [1, -90, '착용 · 측면', null], [1, 180, '착용 · 후면', null], [1, 180, '벗기 · 0.45', 0.45],
+    ] as [number, number, string, number | null][]).map(([coat, deg, title, shedK], i) => enemyCfg('sovereign', {
+      stage: 0, title, gap: i ? 0.3 : 0, live: posed(deg, (rig) => { rig.bodyState.coat = coat; rig.clip = shedK === null ? null : { name: 'shed', phase: 'strike', k: shedK }; }),
+    }))),
+  },
+  {
+    id: 'preset-p9b-coat-close', label: '[캡처] Phase 9 군주 외투 근접', capture: true, settle: 2.5,
+    apply: () => custom('Phase 9 군주 외투 근접 — 30° / 후면 150°', 'front', ([[30, '30°'], [150, '후면 150°']] as [number, string][]).map(([deg, title], i) => enemyCfg('sovereign', {
+      stage: 0, title, gap: i ? 0.2 : 0, live: posed(deg, (rig) => { rig.bodyState.coat = 1; rig.clip = null; }),
+    })), [0.3, 1]),
+  },
+  {
+    id: 'preset-p9b-sov-attacks', label: '[캡처] Phase 9 군주 공격·충전', capture: true, settle: 2.5,
+    apply: () => custom('Phase 9 군주 — 예고·충전 단계 (rig.clip)', 'quarter', ([
+      ['palm', 'wind', 0.5, 0, '손바닥 빔 · 예고'], ['palm', 'strike', 0.5, 0, '손바닥 빔 · 발사'], ['charge', 'wind', 0.35, 0, '충전 빔 · 모으기 초반'], ['charge', 'wind', 0.95, 0, '충전 빔 · 모으기 끝'],
+      ['charge', 'strike', 0.4, 0, '충전 빔 · 발사'], ['sweepBeam', 'strike', 0.5, 1, '휩쓸기 빔'], ['volley', 'strike', 0.5, 0, '볼트 연사'], ['strike', 'strike', 0.5, 0, '근접 베기'],
+    ] as [string, RigClip['phase'], number, number, string][]).map(([name, phase, k, dir, title], i) => enemyCfg('sovereign', {
+      stage: 0, title, row: i < 4 ? 0 : 1, gap: i % 4 ? 0.3 : 0, live: posed(0, (rig) => { rig.bodyState.coat = 0; rig.clip = { name, phase, k, dir }; }),
+    }))),
+  },
+  ...([
+    ['p9b-sov-charge', '군주 충전 근접 — 대기 / 손바닥 예고', [[null, '대기'], [['palm', 'wind', 1], '손바닥 예고']]],
+    ['p9b-sov-charge2', '군주 충전 근접 — 충전 0.5 / 충전 1.0', [[['charge', 'wind', 0.5], '충전 0.5'], [['charge', 'wind', 1], '충전 1.0']]],
+  ] as [string, string, [[string, RigClip['phase'], number] | null, string][]][]).map(([id, cap, list]): Preset => ({
+    id: 'preset-' + id, label: `[캡처] Phase 9 ${cap}`, capture: true, settle: 2.5,
+    apply: () => {
+      custom(`Phase 9 ${cap}`, 'front', list.map(([c, title], i) => enemyCfg('sovereign', {
+        stage: 0, title, gap: i ? 0.15 : 0, live: posed(20, (rig) => { rig.bodyState.coat = 0; rig.clip = c ? { name: c[0], phase: c[1], k: c[2] } : null; }),
+      })), [0.35, 1]);
+      queueMicrotask(() => { state.zoom = 1.3; });
+    },
+  })),
+  ...([
+    ['p9b-purge-close', '숙청대장 근접 정면', [[0, '정면']]],
+    ['p9b-purge-close2', '숙청대장 근접 35° / 측면', [[35, '35°'], [-90, '측면']]],
+  ] as [string, string, [number, string][]][]).map(([id, cap, views]): Preset => ({
+    id: 'preset-' + id, label: `[캡처] Phase 9 ${cap}`, capture: true, settle: 2.5,
+    apply: () => {
+      custom(`Phase 9 ${cap} (컷신 근접 시점)`, 'front', views.map(([deg, name], i) => enemyCfg('purge_captain', {
+        stage: 0, title: name, gap: i > 0 ? 0.15 : 0, live: posed(deg),
+      })), [0.4, 1]);
+      queueMicrotask(() => { state.zoom = views.length > 1 ? 1.2 : 1.5; });
+    },
+  })),
+  {
+    id: 'preset-p9b-purge-attacks', label: '[캡처] Phase 9 숙청대장 예고 동작', capture: true, settle: 2.5,
+    apply: () => custom('Phase 9 숙청대장 — 내려찍기 예고·정점·착지 / 휩쓸기 예고·타격 / 사격', 'quarter', ([
+      ['slam', 'wind', 0.5, 0, '내려찍기 · 예고 0.5'], ['slam', 'hold', 1, 0, '내려찍기 · 정점'], ['slam', 'recover', 0.1, 0, '내려찍기 · 착지'],
+      ['sweep', 'hold', 1, 1, '휩쓸기 · 예고'], ['sweep', 'strike', 0.55, 1, '휩쓸기 · 타격'], ['fire', 'strike', 0.4, 0, '중화기 사격'],
+    ] as [string, RigClip['phase'], number, number, string][]).map(([name, phase, k, dir, title], i) => enemyCfg('purge_captain', {
+      stage: 0, title, row: i < 3 ? 0 : 1, gap: i % 3 ? 0.3 : 0, live: posed(0, (rig) => { rig.clip = { name, phase, k, dir }; }),
+    }))),
+  },
+  {
+    id: 'preset-p9b-royal', label: '[캡처] Phase 9 근위대', capture: true, settle: 2.5,
+    apply: () => custom('Phase 9 근위대 — 정면 / 측면 / 후면 / 45°', 'front',
+      VIEWS4.map(([deg, name], i) => enemyCfg('royal_guard', { stage: 0, title: name, gap: i > 0 ? 0.25 : 0, live: posed(deg) }))),
+  },
+  {
+    id: 'preset-p9b-royal-close', label: '[캡처] Phase 9 근위대 근접', capture: true, settle: 2.5,
+    apply: () => custom('Phase 9 근위대 근접 — 30° / 창 충전', 'front', ([
+      [30, '30°', null], [20, '창 충전', ['lance', 'wind', 0.9]],
+    ] as [number, string, [string, RigClip['phase'], number] | null][]).map(([deg, name, c], i) => enemyCfg('royal_guard', {
+      stage: 0, title: name, gap: i > 0 ? 0.15 : 0, live: posed(deg, (rig) => { rig.clip = c ? { name: c[0], phase: c[1], k: c[2] } : null; }),
+    })), [0.4, 1]),
+  },
+  {
+    id: 'preset-p9b-game', label: '[캡처] Phase 9 보스 게임 시점', capture: true, settle: 2.5,
+    apply: () => custom('Phase 9 게임 45° 시점 — 플레이어 / 근위대 / 군주 / 숙청대장', 'game', [
+      P({ title: '플레이어', note: '×1', live: posed(0) }),
+      ...(['royal_guard', 'sovereign', 'purge_captain'] as const).filter((id) => ENEMIES[id]).map((id) => enemyCfg(id, {
+        stage: 0, gap: 0.4, note: '×' + ENEMIES[id].scale, live: posed(0, id === 'sovereign' ? (rig) => { rig.bodyState.coat = 0; } : undefined),
+      })),
+    ]),
+  },
+  // ---- end Phase 9 B presets
 ];
 
 /** Phase 8 view set for the 4-view sheets (degrees added to the page view yaw). */
