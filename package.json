@@ -18,6 +18,7 @@
     "smoke:p8": "node scripts/smoke-p8.mjs",
     "check:campaign": "node scripts/env-shots.mjs --no-shots",
     "review:7": "node scripts/review-7.mjs",
+    "review:8": "node scripts/review-8.mjs",
     "measure:move": "node scripts/measure-movement.mjs",
     "check:gpu": "node scripts/gpu-check.mjs"
   },
