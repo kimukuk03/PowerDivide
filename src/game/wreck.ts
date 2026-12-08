@@ -259,7 +259,10 @@ export class Wreck {
 
   /** Phase 6.1: skin of a salvageable part (null = the wreck robot's own look). */
   skinOf(slot: SlotId): PartSkin | null {
-    return this.parts[slot]?.skin ?? null;
+    // Phase 7: read live from the wreck body (plates salvaged off it since death are really gone)
+    if (!this.parts[slot]) return null;
+    const live = this.rig.partSkin(slot);
+    return { ...live, look: this.parts[slot]?.skin?.look ?? live.look };
   }
 
   /** Phase 6.1: the look armour welded from this wreck takes (the dead robot's colours). */
@@ -283,6 +286,24 @@ export class Wreck {
     if (this.settled) this.refreshStatic();
     this.touch();
     return info;
+  }
+
+  /**
+   * Phase 7: takes a whole armour MODULE (e.g. the left leg's plates) off the wreck — only plates it
+   * really still wears. Writes each plate's world position into `outAt`. Empty = none left.
+   */
+  salvageModule(prefer: (zone: ArmorZone, tagId: string) => number, outAt: THREE.Vector3[]): PlateInfo[] {
+    if (this.disposed) return [];
+    const list = this.rig.armor.salvageModule(prefer, outAt);
+    if (!list.length) return list;
+    if (this.settled) this.refreshStatic();
+    this.touch();
+    return list;
+  }
+
+  /** Phase 7: armour modules still (partly) on this wreck. */
+  modules() {
+    return this.disposed ? [] : this.rig.armor.moduleSummary().filter((m) => m.present > 0);
   }
 
   /** Removes up to `max` scrap (default all). Returns the amount removed. */

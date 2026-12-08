@@ -80,7 +80,10 @@ export type NpcStateKey =
   | 'dormant'   // 절전 (no food around: barely drains, wakes on threats)
   | 'return'    // 귀환 (leash)
   | 'stalk'     // 관찰 (Phase 4: pack/scavenger waiting near a fight or a guarded wreck)
-  | 'regroup';  // 집결 (Phase 4: pack member catching up with its pack)
+  | 'regroup'   // 집결 (Phase 4: pack member catching up with its pack)
+  | 'routine'   // 일상 (Phase 7: idle activity — work / weld / carry / chat / gather / patrol / post)
+  | 'warn'      // 경고 (Phase 7: thug threatening the player before attacking)
+  | 'cower';    // 숨음 (Phase 7: civilian crouching after running from a fight)
 
 /**
  * Phase 4 behaviour archetypes (long-term list in GAME_DESIGN.md; only these are implemented):

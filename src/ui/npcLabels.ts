@@ -27,7 +27,7 @@ const NEAR_RADIUS = 16;
 const NOTABLE_RADIUS = 30;
 /** 'near' mode + edge markers: approaching NPCs are shown up to this distance (m). */
 const APPROACH_RADIUS = 35;
-const NOTABLE_STATES = new Set<NpcStateKey>(['flee', 'salvage', 'graft', 'hunt', 'fight', 'stalk', 'regroup']);
+const NOTABLE_STATES = new Set<NpcStateKey>(['flee', 'salvage', 'graft', 'hunt', 'fight', 'stalk', 'regroup', 'warn', 'cower']);
 /** Off-screen margin in px. */
 const MARGIN = 40;
 /** Edge markers: distance from the screen edge (px) and max count. */

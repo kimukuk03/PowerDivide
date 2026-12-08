@@ -131,7 +131,11 @@ export class Hud {
     const full = arm.fullArmor();
     const pc = arm.plateCount();
     $('armor-fill').style.width = `${clamp01(full > 0 ? arm.armor() / full : 0) * 100}%`;
-    this.set('armor-text', `${arm.armor().toFixed(0)} · ${t('hud.plates', { a: pc.present, b: pc.total })}`);
+    // Phase 7: salvageable plates around the player (glow markers on the ground carry the same colours)
+    const nb = p.platesNearby;
+    const nearby = nb.n > 0
+      ? ` <span class="dim">· ${esc(t(nb.upgrade ? 'hud.platesNearbyUp' : 'hud.platesNearby', { n: nb.n, fit: nb.fit, up: nb.upgrade }))}</span>` : '';
+    this.set('armor-text', `${arm.armor().toFixed(0)} · ${esc(t('hud.plates', { a: pc.present, b: pc.total }))}${nearby}`, true);
     const od = $('od-fill');
     od.style.width = `${clamp01(p.overdrive ? 1 - p.odHeat : p.odLock ? p.odHeat : 1 - p.odHeat) * 100}%`;
     od.classList.toggle('active', p.overdrive);
@@ -249,7 +253,7 @@ export class Hud {
 
     // interaction prompt
     const goalPrompt = prog?.atGoal && p.alive ? `<b>[E]</b> ${esc(t('prompt.goal'))}` : '';
-    const prompt = goalPrompt || (!p.menu && !p.action && target && p.alive ? promptHtml(target, p) : '');
+    const prompt = goalPrompt || (p.chaining ? `<b>[E]</b> ${esc(t('hud.chain'))}` : '') || (!p.menu && !p.action && target && p.alive ? promptHtml(target, p) : '');
     if (prompt) this.set('prompt', prompt, true);
     this.show('prompt', !!prompt);
   }
@@ -278,11 +282,13 @@ function promptHtml(target: InteractTarget, p: Player): string {
     const g = target.plate;
     const zone = t(`armorZone.${g.zone}`);
     const hp = Math.round(p.rig.armor.plateHpFor(g.zone, g.look, g.hp01));
-    const plan = p.rig.armor.attachPlan(g.zone, g.tagId);
+    const plan = p.rig.armor.attachPlan(g.zone, g.tagId, g.module);
     const tier = t(`tier.${g.look?.tier ?? 'lower'}`);
-    if (!plan) return `<span class="dim">${esc(t('prompt.plateNoSlot', { zone, tier }))}</span>`;
-    if (plan.mode === 'replace') return `<b>[E]</b> ${esc(t('prompt.plateReplace', { zone, tier, hp, old: Math.round(plan.hp) }))}`;
-    return `<b>[E]</b> ${esc(t('prompt.plate', { zone, tier, hp }))}`;
+    // Phase 7: hold hint whenever other plates around would fit an empty slot
+    const hold = p.platesNearby.fit > (plan?.mode === 'empty' ? 1 : 0) ? `<br><span class="dim">${esc(t('prompt.plateHold'))}</span>` : '';
+    if (!plan) return `<span class="dim">${esc(t('prompt.plateNoSlot', { zone, tier }))}</span>${hold}`;
+    if (plan.mode === 'replace') return `<b>[E]</b> ${esc(t('prompt.plateReplace', { zone, tier, hp, old: Math.round(plan.hp) }))}${hold}`;
+    return `<b>[E]</b> ${esc(t('prompt.plate', { zone, tier, hp }))}${hold}`;
   }
   const w = target.wreck;
   return `<b>${esc(enemyName(w.typeId))}</b> ${esc(t('prompt.wreck61'))} <span class="dim">${esc(lootSummary(w))}</span>`;

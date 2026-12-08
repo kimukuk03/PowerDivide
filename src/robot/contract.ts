@@ -90,6 +90,20 @@ export interface RobotLook {
 export interface PartSkin {
   look: RobotLook;
   gone?: string[];
+  /**
+   * Phase 7: plates the part instance really carries, by tag id: real HP fraction, the donor look of a
+   * plate that was welded on from another robot and its transplanted shape. A part handed to another
+   * robot keeps exactly these plates (no reset, no duplication). Missing id = the part's own plate at
+   * full HP (or listed in `gone`).
+   */
+  plates?: Record<string, PlateCarry>;
+}
+
+/** Phase 7: one plate carried over with a part (see PartSkin.plates). */
+export interface PlateCarry {
+  hp01: number;
+  donor: RobotLook | null;
+  shape: THREE.Object3D | null;
 }
 
 /** Stable key of a look (material / thumbnail caches). */

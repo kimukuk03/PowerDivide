@@ -264,7 +264,7 @@ export class RobotRig {
     s.partId = partId;
     if (skin && partId) this.skins[slot] = skin;
     else delete this.skins[slot];
-    this.armor.resetOwner(slot, skin?.gone, skin?.look ?? null);
+    this.armor.resetOwner(slot, skin?.gone, skin?.look ?? null, skin?.plates ?? null);
     if (slot === 'core') this.coreGlow = null;
     if (id) {
       const def = PARTS[id];
@@ -339,9 +339,9 @@ export class RobotRig {
     }
   }
 
-  /** Phase 6.1: skin of the part in `slot` as it is now (donor look + missing plate ids), for handing the part over. */
+  /** Phase 6.1: skin of the part in `slot` as it is now (donor look + missing plate ids; Phase 7: + the plates it carries), for handing the part over. */
   partSkin(slot: SlotId): PartSkin {
-    return { look: this.skins[slot]?.look ?? this.look, gone: this.armor.goneIds(slot) };
+    return { look: this.skins[slot]?.look ?? this.look, gone: this.armor.goneIds(slot), plates: this.armor.ownerPlates(slot) };
   }
 
   heldModel(slot: ArmSlot): PartModel | null {

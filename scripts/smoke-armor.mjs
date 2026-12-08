@@ -13,6 +13,8 @@ const PAGE = String.raw`(async () => {
   const S = (n) => { for (let i = 0; i < n; i++) { g.step(1/60); g.input.endStep(); } };
   const key = (code, down) => window.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', { code }));
   const tapE = () => { key('KeyE', true); S(2); key('KeyE', false); S(2); };
+  // Phase 7: [E] targets are biased toward the mouse: point the (virtual) mouse at a world point
+  const aimAt = (v) => { const q = g.aimPoint.clone().set(v.x, 0, v.z).project(g.camera.camera); g.input.mouseNdc.set(q.x, q.y); };
   const r = {}; const ok = {};
   const errors = []; window.addEventListener('error', (e) => errors.push(String(e.message)));
   g.beginRun('test'); g.debug.aiPaused = true; g.debug.infiniteBattery = true;
@@ -43,12 +45,13 @@ const PAGE = String.raw`(async () => {
   ok['2 plates stay (90 s)'] = g.plates.count === ground1;
   // ---- 3 prompt near a plate
   p.rig.armor.setCoverage(0.15); S(2);
-  const gp = g.plates.list()[0];
-  g.debugTeleport(gp.pos.x - 0.8, gp.pos.z); S(3);
+  // (a plate that fits an empty slot: the replace flow is covered by its own prompt)
+  const gp = g.plates.list().find((q) => p.rig.armor.attachPlan(q.zone, q.tagId, q.module)?.mode === 'empty') ?? g.plates.list()[0];
+  g.debugTeleport(gp.pos.x - 0.8, gp.pos.z); S(1); aimAt(gp.pos); S(2);
   const tg = p.interactTarget();
   const promptEl = document.getElementById('prompt');
   g.frame(performance.now()); // HUD draw
-  r.prompt = { target: tg?.kind, text: promptEl ? promptEl.textContent : null };
+  r.prompt = { target: tg?.kind, same: tg?.plate === gp, text: promptEl ? promptEl.textContent : null };
   ok['3 [E] prompt on a ground plate'] = tg?.kind === 'plate' && !!(promptEl && /장갑판/.test(promptEl.textContent || ''));
   // ---- 4-8 take it
   const before = mine(); const pres0 = present(before); const g0 = g.plates.count; const target = tg.plate;
@@ -77,10 +80,15 @@ const PAGE = String.raw`(async () => {
   const opts = p.menu?.options?.length ?? 0;
   key('Digit' + (opts + 1), true); S(1); key('Digit' + (opts + 1), false); S(60);
   r.wreck = { menu, wreckPlates: [wp0, w.plateCount()], player: [pp0, present(mine())], ground: [gr0, g.plates.count] };
-  ok['10 wreck salvage takes a real plate (one less on the wreck)'] = w.plateCount() === wp0 - 1 && (present(mine()) === pp0 + 1 || g.plates.count === gr0 + 1);
+  // Phase 7: one press = one armour MODULE (k real plates off the wreck -> on us or next to the wreck)
+  const k = wp0 - w.plateCount();
+  ok['10 wreck salvage takes a real module (k plates off the wreck, all accounted for)'] = k >= 1 && (present(mine()) - pp0) + (g.plates.count - gr0) === k;
   // ---- 11 repair (hold E): frame + attached plates only, never a new plate
   p.durability = 40; const pp1 = present(mine()); const sc0 = w.scrap;
   if (p.menu) { key('Escape', true); S(1); key('Escape', false); S(1); }
+  // (salvaged plates were put down on the near side: stand on the far side and point at the wreck)
+  g.debugTeleport(w.pos.x + 1.6, w.pos.z); S(1); aimAt(w.pos); S(2);
+  r.repairTarget = p.interactTarget()?.kind;
   key('KeyE', true); S(150); key('KeyE', false); S(2);
   r.repair = { scrap: [sc0, w.scrap], frame: Math.round(p.durability), plates: [pp1, present(mine())] };
   ok['11 repair: frame up, no plate created'] = p.durability > 40 && present(mine()) === pp1;
@@ -93,7 +101,7 @@ const PAGE = String.raw`(async () => {
   const myPlate = g.plates.list().find((x) => x.look && x.look.tier === 'lower');
   let back = false;
   let ownT = null;
-  if (myPlate) { g.debugTeleport(myPlate.pos.x - 0.3, myPlate.pos.z); S(3); const c0 = present(mine()); const it = p.interactTarget(); ownT = it ? (it.kind === 'plate' ? (it.plate === myPlate ? 'same' : 'other-plate') + ':' + JSON.stringify(p.rig.armor.attachPlan(it.plate.zone, it.plate.tagId)) : it.kind) : null; if (it?.kind === 'plate') { tapE(); S(40); } back = present(mine()) === c0 + 1; }
+  if (myPlate) { g.debugTeleport(myPlate.pos.x - 0.3, myPlate.pos.z); S(1); aimAt(myPlate.pos); S(2); const c0 = present(mine()); const it = p.interactTarget(); ownT = it ? (it.kind === 'plate' ? (it.plate === myPlate ? 'same' : 'other-plate') + ':' + JSON.stringify(p.rig.armor.attachPlan(it.plate.zone, it.plate.tagId)) : it.kind) : null; if (it?.kind === 'plate') { tapE(); S(40); } back = present(mine()) === c0 + 1; }
   r.own = { lost, groundAdded: g.plates.count - gb, retaken: back, target: ownT };
   ok['12 own plates drop and can be re-attached'] = lost >= 1 && back;
   // ---- 13 no duplication: plates on robots + ground are conserved through take / salvage

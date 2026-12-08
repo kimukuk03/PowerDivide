@@ -20,7 +20,7 @@ import { Wrecks } from './wreck';
 import { Ecosystem } from './ecosystem';
 import { ENEMIES } from '../config/enemies';
 import { Effects } from './effects';
-import { Enemy } from './enemy';
+import { Enemy, type EnemySpawnOpts } from './enemy';
 import { buildLevel, type LevelRuntime } from './level';
 import { Occlusion } from './occlusion';
 import { Tutorial } from './tutorial';
@@ -250,9 +250,9 @@ export class Game {
 
   // ------------------------------------------------------------------ Phase 6 debug API (debug/panel.ts)
   /** Debug: spawns an NPC of `type` (config/enemies.ts id) at (x, z). */
-  spawnDebugEnemy(type: string, x: number, z: number): Enemy | null {
+  spawnDebugEnemy(type: string, x: number, z: number, opts: EnemySpawnOpts = {}): Enemy | null {
     if (!ENEMIES[type]) return null;
-    const e = new Enemy(this, type, x, z, {});
+    const e = new Enemy(this, type, x, z, opts);
     this.enemies.push(e);
     this.refreshRobots();
     return e;

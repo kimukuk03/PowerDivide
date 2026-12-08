@@ -23,15 +23,25 @@ export interface GroundPlate {
   tagId: string;
   look: RobotLook | null;
   hp01: number;
+  /** Phase 7: armour module ('leg.L', 'chest'...) and source robot id: one [E] takes a module's plates together. */
+  module: string;
+  src: number;
   cell: string;
   pos: THREE.Vector3;
 }
+
+/** Phase 7: what a ground plate would do for the player (marker colour). */
+export type PlateFit = 'empty' | 'upgrade' | 'none';
 
 const CELL = 8;
 const MAX_PLATES = 320;
 /** Plates further than this from the player are hidden (not removed). */
 const SHOW_DIST = 46;
 const FLIGHT_TIME = 0.42;
+/** Phase 7: salvageable plates within this distance of the player get a ground glow marker. */
+const MARK_DIST = 16;
+const MARK_MAX = 96;
+const FIT_COLOR: Record<PlateFit, number> = { empty: 0x5cffc8, upgrade: 0xffc85a, none: 0x9aa4ae };
 
 /** Darker "battle-damaged" copy of a material (cached: one per source material). */
 const scorched = new WeakMap<THREE.Material, THREE.Material>();
@@ -64,6 +74,15 @@ export class ArmorPickups {
   private seq = 0;
   private marker: THREE.Mesh;
   private showT = 0;
+  // Phase 7: soft ground glow under salvageable plates near the player (one instanced draw call)
+  private glow: THREE.InstancedMesh;
+  private glowMat: THREE.MeshBasicMaterial;
+  private markT = 0;
+  private time = 0;
+  /** Phase 7: plates within MARK_DIST of the player (n) and how many fit an empty slot (fit) — HUD line. */
+  readonly nearby = { n: 0, fit: 0, upgrade: 0 };
+  private readonly _m4 = new THREE.Matrix4();
+  private readonly _col = new THREE.Color();
 
   constructor(private game: Game) {
     PLATE_DROPS.sink = (d) => this.add(d);
@@ -74,9 +93,68 @@ export class ArmorPickups {
     this.marker.visible = false;
     this.marker.renderOrder = 3;
     game.scene.add(this.marker); // (the per-run world group is rebuilt on restart)
+    this.glowMat = new THREE.MeshBasicMaterial({
+      map: glowTexture(), transparent: true, opacity: 0.75, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false,
+    });
+    this.glow = new THREE.InstancedMesh(new THREE.PlaneGeometry(1.5, 1.5).rotateX(-Math.PI / 2), this.glowMat, MARK_MAX);
+    this.glow.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MARK_MAX * 3), 3);
+    this.glow.count = 0;
+    this.glow.frustumCulled = false;
+    this.glow.renderOrder = 2;
+    game.scene.add(this.glow);
+  }
+
+  /** Phase 7: what this plate would do for the player right now. */
+  fitFor(g: GroundPlate): PlateFit {
+    const armor = this.game.player.rig.armor;
+    const plan = armor.attachPlan(g.zone, g.tagId, g.module);
+    if (!plan) return 'none';
+    if (plan.mode === 'empty') return 'empty';
+    return armor.plateHpFor(g.zone, g.look, g.hp01) > plan.hp + 0.5 ? 'upgrade' : 'none';
+  }
+
+  /** Phase 7: ground glow markers + nearby counts (a few times a second; the pulse every frame). */
+  private updateMarkers(dt: number) {
+    this.time += dt;
+    this.glowMat.opacity = 0.55 + 0.25 * Math.sin(this.time * 3.2);
+    this.markT -= dt;
+    if (this.markT > 0) return;
+    this.markT = 0.2;
+    const p = this.game.player;
+    const nb = this.nearby;
+    nb.n = 0; nb.fit = 0; nb.upgrade = 0;
+    let i = 0;
+    if (p?.alive && p.rig.armor.usesPlates) {
+      const r2 = MARK_DIST * MARK_DIST;
+      const cx = Math.floor(p.pos.x / CELL), cz = Math.floor(p.pos.z / CELL), span = Math.ceil(MARK_DIST / CELL);
+      for (let x = cx - span; x <= cx + span; x++) for (let z = cz - span; z <= cz + span; z++) {
+        const l = this.grid.get(`${x},${z}`);
+        if (!l) continue;
+        for (const g of l) {
+          const d2 = (g.pos.x - p.pos.x) ** 2 + (g.pos.z - p.pos.z) ** 2;
+          if (d2 > r2) continue;
+          const fit = this.fitFor(g);
+          nb.n++;
+          if (fit === 'empty') nb.fit++;
+          else if (fit === 'upgrade') nb.upgrade++;
+          if (i >= MARK_MAX) continue;
+          const s = fit === 'none' ? 0.7 : 1;
+          this._m4.makeScale(s, 1, s).setPosition(g.pos.x, 0.035, g.pos.z);
+          this.glow.setMatrixAt(i, this._m4);
+          this._col.setHex(FIT_COLOR[fit]).multiplyScalar(fit === 'none' ? 0.35 : 1);
+          this.glow.setColorAt(i, this._col);
+          i++;
+        }
+      }
+    }
+    this.glow.count = i;
+    this.glow.instanceMatrix.needsUpdate = true;
+    if (this.glow.instanceColor) this.glow.instanceColor.needsUpdate = true;
   }
 
   get count() { return this.all.size; }
+  /** Still lying on the ground (not taken / in flight)? */
+  has(g: GroundPlate) { return this.all.has(g); }
   /** Debug / tests: every plate on the ground. */
   list(): GroundPlate[] { return [...this.all]; }
 
@@ -102,7 +180,7 @@ export class ArmorPickups {
     obj.updateMatrixWorld(true);
     obj.traverse((o) => { o.matrixAutoUpdate = false; });
     const pos = obj.position.clone();
-    const g: GroundPlate = { id: ++this.seq, obj, zone: d.zone, tagId: d.tagId, look: d.look, hp01: d.hp01, cell: this.key(pos.x, pos.z), pos };
+    const g: GroundPlate = { id: ++this.seq, obj, zone: d.zone, tagId: d.tagId, look: d.look, hp01: d.hp01, module: d.module, src: d.src, cell: this.key(pos.x, pos.z), pos };
     this.insert(g);
     if (this.all.size > MAX_PLATES) this.evictFarthest();
     return g;
@@ -177,7 +255,7 @@ export class ArmorPickups {
       if (m.isMesh && CLEAN.has(m)) { m.material = CLEAN.get(m)!; CLEAN.delete(m); }
     });
     g.obj.visible = true;
-    const info: PlateInfo = { zone: g.zone, tagId: g.tagId, look: g.look, hp01: g.hp01, shape: shapeTemplate(g.obj) };
+    const info: PlateInfo = { zone: g.zone, tagId: g.tagId, look: g.look, hp01: g.hp01, shape: shapeTemplate(g.obj), module: g.module, src: g.src };
     this.flights.push({ plate: g, info, t: 0, from: g.obj.position.clone(), to, done });
     return info;
   }
@@ -188,7 +266,7 @@ export class ArmorPickups {
     const obj = info.shape.clone(true);
     obj.position.copy(from);
     this.game.world.add(obj);
-    const plate: GroundPlate = { id: ++this.seq, obj, zone: info.zone, tagId: info.tagId, look: info.look, hp01: info.hp01, cell: '', pos: from.clone() };
+    const plate: GroundPlate = { id: ++this.seq, obj, zone: info.zone, tagId: info.tagId, look: info.look, hp01: info.hp01, module: info.module, src: info.src, cell: '', pos: from.clone() };
     this.flights.push({ plate, info, t: 0, from: from.clone(), to, done });
   }
 
@@ -199,7 +277,7 @@ export class ArmorPickups {
     obj.position.set(at.x, 0.06, at.z);
     obj.rotation.set(Math.random() * 0.3, Math.random() * Math.PI * 2, Math.random() * 0.3);
     this.game.world.add(obj);
-    this.add({ obj, zone: info.zone, tagId: info.tagId, look: info.look, hp01: info.hp01 });
+    this.add({ obj, zone: info.zone, tagId: info.tagId, look: info.look, hp01: info.hp01, module: info.module, src: info.src });
   }
 
   /** Plates in the air right now (knocked off and not landed + flying to a taker). */
@@ -207,6 +285,7 @@ export class ArmorPickups {
 
   update(dt: number) {
     tickDebris(dt);
+    this.updateMarkers(dt);
     for (let i = this.flights.length - 1; i >= 0; i--) {
       const f = this.flights[i];
       f.t += dt / FLIGHT_TIME;
@@ -242,6 +321,8 @@ export class ArmorPickups {
     this.grid.clear();
     this.flights.length = 0;
     this.marker.visible = false;
+    this.glow.count = 0;
+    this.nearby.n = this.nearby.fit = this.nearby.upgrade = 0;
     clearDebris();
   }
 
@@ -251,7 +332,28 @@ export class ArmorPickups {
     this.marker.removeFromParent();
     this.marker.geometry.dispose();
     (this.marker.material as THREE.Material).dispose();
+    this.glow.removeFromParent();
+    this.glow.geometry.dispose();
+    this.glowMat.map?.dispose();
+    this.glowMat.dispose();
   }
+}
+
+/** Soft round glow (radial gradient) for the ground markers. */
+function glowTexture(): THREE.Texture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const x = c.getContext('2d')!;
+  const gr = x.createRadialGradient(32, 32, 4, 32, 32, 31);
+  gr.addColorStop(0, 'rgba(255,255,255,0.55)');
+  gr.addColorStop(0.55, 'rgba(255,255,255,0.28)');
+  gr.addColorStop(0.8, 'rgba(255,255,255,0.6)');
+  gr.addColorStop(1, 'rgba(255,255,255,0)');
+  x.fillStyle = gr;
+  x.fillRect(0, 0, 64, 64);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }
 
 /** Original material of a scorched ground plate mesh (restored when picked up). */
