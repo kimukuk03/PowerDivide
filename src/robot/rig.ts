@@ -223,6 +223,17 @@ export class RobotRig {
     this.root.scale.setScalar(opts.scale ?? 1);
     this.armor = new ArmorDamage(this.root);
     this.armor.onMaterials = () => this.collectEmissives();
+    this.armor.ownLook = this.look;
+    const socketKey = new Map<THREE.Object3D, string>();
+    for (const k of Object.keys(this.sockets) as SlotId[]) socketKey.set(this.sockets[k].socket, k);
+    this.armor.keyOf = (o) => {
+      for (let x: THREE.Object3D | null = o; x && x !== this.root; x = x.parent) {
+        if (x.userData.pdGraft) return '';
+        const k = socketKey.get(x);
+        if (k) return k;
+      }
+      return 'body';
+    };
     this.setPart('legs', null); // default chassis; also collects emissive materials
   }
 
@@ -250,6 +261,7 @@ export class RobotRig {
     s.partId = partId;
     if (skin && partId) this.skins[slot] = skin;
     else delete this.skins[slot];
+    this.armor.resetOwner(slot, skin?.gone, skin?.look ?? null);
     if (slot === 'core') this.coreGlow = null;
     if (id) {
       const def = PARTS[id];
@@ -322,6 +334,11 @@ export class RobotRig {
       h.holder.position.set(slot === 'armL' ? 0.08 : -0.08, -1.0, 0.12);
       this.sockets[slot].pivot.add(h.holder);
     }
+  }
+
+  /** Phase 6.1: skin of the part in `slot` as it is now (donor look + missing plate ids), for handing the part over. */
+  partSkin(slot: SlotId): PartSkin {
+    return { look: this.skins[slot]?.look ?? this.look, gone: this.armor.goneIds(slot) };
   }
 
   heldModel(slot: ArmSlot): PartModel | null {
@@ -411,6 +428,19 @@ export class RobotRig {
       local = _v.copy(hitDirWorld).applyQuaternion(_q.invert()).normalize();
     }
     this.armor.setHealth(hp01, local);
+  }
+
+  /**
+   * Phase 6.1 real armour: one hit against the plates (see ArmorDamage.absorb). `hitDirWorld` =
+   * attacker -> robot. Returns how much reaches the frame.
+   */
+  absorbHit(amount: number, hitDirWorld: THREE.Vector3 | null, pierce: number) {
+    let local: THREE.Vector3 | null = null;
+    if (hitDirWorld && hitDirWorld.lengthSq() > 1e-6) {
+      this.upper.getWorldQuaternion(_q);
+      local = _v.copy(hitDirWorld).applyQuaternion(_q.invert()).normalize();
+    }
+    return this.armor.absorb(amount, local, pierce, this.fx, this.root.parent);
   }
 
   /** Current visual armour stage 0..4. */
@@ -518,6 +548,7 @@ export class RobotRig {
       const slot = want.slot!;
       const model = buildPartModel(PARTS[want.newPartId!], { look: this.look, side: slot === 'armR' ? -1 : 1 });
       const holder = new THREE.Group();
+      holder.userData.pdGraft = true;
       holder.add(model.object);
       // arms / back: under the socket (sibling of the pivot); legs: under the legs node
       (slot === 'legs' ? this.legs : this.sockets[slot].socket).add(holder);

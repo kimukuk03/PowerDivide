@@ -5,6 +5,7 @@ import { Palette, type MatKey } from './models/bodyKit';
 
 /** Phase 6.1: palette keys that carry a plate's paint (recoloured with the donor's look). */
 const PAINT_KEYS = new Set<string>(['armor', 'armor2', 'rust', 'paint', 'trim']);
+const tierOf = (l: RobotLook | null | undefined) => l?.tier ?? 'lower';
 
 /**
  * Visual armour loss / restore for one robot (Agent B owns this file).
@@ -45,12 +46,43 @@ interface Plate {
   obj: THREE.Object3D;
   tag: ArmorTag;
   base: THREE.Vector3;
+  baseRot: THREE.Euler;
+  /** Persistent state (survives rescans / model rebuilds of the same slot). */
+  st: PlateState;
+  /** Visually hidden right now (legacy stage mode / forced stage / gone). */
   gone: boolean;
   /** Loss sequence number (restore = last lost first). */
   seq: number;
   /** Weld-back timer (s), -1 = idle. */
   weld: number;
 }
+
+/** Phase 6.1: real armour state of one plate slot. Key = `<owner>:<tag.id>` (owner = body / armL / legs ...). */
+interface PlateState {
+  key: string;
+  owner: string;
+  present: boolean;
+  hp: number;
+  hpMax: number;
+  /** Donor look the plate was welded from (null = own / part's own colours). */
+  donor: RobotLook | null;
+  /** Which donor paint is applied to the current object ('' = none). */
+  painted: string;
+  loose: boolean;
+}
+
+/** Result of one armour hit (ArmorDamage.absorb). */
+export interface ArmorHit {
+  /** Damage that reaches the frame (pierce + overflow when no plates are left). */
+  toFrame: number;
+  /** Damage soaked by plates. */
+  absorbed: number;
+  /** Plates broken off by this hit. */
+  broke: number;
+}
+
+/** Result of one weld step (ArmorDamage.weld). */
+export type WeldResult = { kind: 'plate' | 'topup'; zone: ArmorZone; at: THREE.Vector3 } | null;
 
 interface Debris {
   obj: THREE.Object3D;
@@ -168,54 +200,27 @@ export class ArmorDamage {
 
   /** Phase 6.1: called after plate materials were swapped (the rig re-collects its emissives). */
   onMaterials: (() => void) | null = null;
+  /** Phase 6.1: owner key of a plate object (rig: 'body' / slot id). */
+  keyOf: ((o: THREE.Object3D) => string) | null = null;
+  /** Phase 6.1: the robot's own look (plate HP tier of its own plates). */
+  ownLook: RobotLook | null = null;
   private palettes = new Map<string, Palette>();
   private coverage: number | null = null;
+  /** Phase 6.1: true = plates have real HP (absorb / weld); false = legacy hp01 -> stage look (review, prefab wrecks). */
+  private plateMode = false;
+  private states = new Map<string, PlateState>();
+  private pending = new Map<string, { gone: Set<string>; look: RobotLook | null }>();
 
   constructor(private root: THREE.Object3D) {}
 
-  /**
-   * Phase 6.1 colour inheritance: repaints plates with a donor robot's look (null = own colours).
-   * `which` = 'all', a zone list, or a predicate on the plate tag.
-   */
-  paint(which: 'all' | ArmorZone[] | ((tag: ArmorTag) => boolean), look: RobotLook | null) {
-    const match = (tag: ArmorTag) => which === 'all' ? true : Array.isArray(which) ? which.includes(tag.zone) : which(tag);
-    let pal: Palette | null = null;
-    if (look) {
-      const k = lookKey(look);
-      pal = this.palettes.get(k) ?? null;
-      if (!pal) this.palettes.set(k, (pal = new Palette(look)));
-    }
-    for (const p of this.plates.values()) {
-      if (!match(p.tag)) continue;
-      p.obj.traverse((o) => {
-        const mesh = o as THREE.Mesh;
-        const mk = mesh.userData?.mk as string | undefined;
-        if (!mesh.isMesh || !mk || !PAINT_KEYS.has(mk)) return;
-        if (!mesh.userData.origMat) mesh.userData.origMat = mesh.material;
-        mesh.material = pal ? pal.get(mk as MatKey) : mesh.userData.origMat;
-      });
-    }
-    this.onMaterials?.();
-  }
-
-  /**
-   * Phase 6.1 (review / debug / NPC spawn look): keep only `frac` (0..1) of the plates, the rest are
-   * hidden without debris (order: inner zones last). null = back to normal.
-   */
-  setCoverage(frac: number | null) {
-    this.coverage = frac === null ? null : Math.max(0, Math.min(1, frac));
-    const list = [...this.plates.values()].sort((a, b) => DAMAGE.zoneStage[a.tag.zone] - DAMAGE.zoneStage[b.tag.zone] || (a.tag.order ?? 0) - (b.tag.order ?? 0) || (a.tag.id < b.tag.id ? -1 : 1));
-    const drop = this.coverage === null ? 0 : Math.round(list.length * (1 - this.coverage));
-    list.forEach((p, i) => {
-      const off = i < drop;
-      p.gone = off;
-      p.obj.visible = !off;
-      p.obj.scale.copy(p.base);
-    });
-  }
-
   get stage(): number {
-    return this.forced ?? stageFor(this.hp);
+    if (this.forced !== null) return this.forced;
+    if (!this.plateMode) return stageFor(this.hp);
+    const [s3, s4] = DAMAGE.frameStage;
+    if (this.hp <= s4) return 4;
+    if (this.hp <= s3) return 3;
+    const c = this.coverage01();
+    return c < 0.15 ? 2 : c < 0.6 ? 1 : 0;
   }
 
   /** 0..1 multiplier for the core emissive: 1 = steady; flickers at stage 3 and badly at stage 4. */
@@ -223,6 +228,267 @@ export class ArmorDamage {
     return this.flicker;
   }
 
+  // ================================================================ Phase 6.1 real armour
+  /** Switch this robot to real plate HP (player / NPCs). Plates keep their states from now on. */
+  enablePlates() {
+    if (this.plateMode) return;
+    this.plateMode = true;
+    this.rescan();
+  }
+
+  get usesPlates() { return this.plateMode; }
+
+  private plateMax(tag: ArmorTag, donor: RobotLook | null): number {
+    const s = this.root.scale.x;
+    return DAMAGE.plateHp[tag.zone] * (DAMAGE.tierHpMul[tierOf(donor ?? this.ownLook)] ?? 1) * s * s;
+  }
+
+  /** Current armour points (sum of present plates' HP). */
+  armor(): number {
+    let a = 0;
+    for (const p of this.plates.values()) if (p.st.present) a += p.st.hp;
+    return a;
+  }
+
+  /** Max armour points of the plates currently attached. */
+  armorMax(): number {
+    let a = 0;
+    for (const p of this.plates.values()) if (p.st.present) a += p.st.hpMax;
+    return a;
+  }
+
+  /** Fraction of plate SLOTS that hold a plate (bulk / coverage). */
+  coverage01(): number {
+    let n = 0, k = 0;
+    for (const p of this.plates.values()) { n++; if (p.st.present) k++; }
+    return n ? k / n : 0;
+  }
+
+  plateCount(): { present: number; total: number } {
+    let n = 0, k = 0;
+    for (const p of this.plates.values()) { n++; if (p.st.present) k++; }
+    return { present: k, total: n };
+  }
+
+  /** Armour mass (BALANCE.mass units). */
+  weight(): number {
+    return this.armorMax() * DAMAGE.weightPerHp;
+  }
+
+  /** Ids of missing plates of one owner (part skins carry them when a part changes hands). */
+  goneIds(owner: string): string[] {
+    const out: string[] = [];
+    for (const p of this.plates.values()) if (p.st.owner === owner && !p.st.present) out.push(p.tag.id);
+    return out;
+  }
+
+  /** A part in `owner` is about to be replaced: forget its plate states; new plates follow `skin`. */
+  resetOwner(owner: string, gone: string[] | null | undefined, look: RobotLook | null) {
+    for (const [k, st] of this.states) if (st.owner === owner) this.states.delete(k);
+    this.pending.set(owner, { gone: new Set(gone ?? []), look });
+  }
+
+  /**
+   * One hit. Soaks `amount x (1 - pierce)` in the plate(s) facing the hit (breaking them at 0 HP,
+   * up to DAMAGE.maxBreakPerHit), the rest goes to the frame. No plates -> everything to the frame.
+   * @param hitDirLocal attacker -> robot, in `upper` space (null = no direction)
+   */
+  absorb(amount: number, hitDirLocal: THREE.Vector3 | null, pierce: number, fx: RigFxSink | null, world: THREE.Object3D | null): ArmorHit {
+    const res: ArmorHit = { toFrame: 0, absorbed: 0, broke: 0 };
+    if (!this.plateMode || amount <= 0) { res.toFrame = amount; return res; }
+    if (hitDirLocal && hitDirLocal.lengthSq() > 1e-6) {
+      this.hitDir.copy(hitDirLocal).setY(0);
+      if (this.hitDir.lengthSq() > 1e-6) { this.hitDir.normalize(); this.hitAge = 0; }
+    }
+    const pr = clamp01(pierce);
+    let left = amount * (1 - pr);
+    res.toFrame = amount * pr;
+    const cand = [...this.plates.values()].filter((p) => p.st.present);
+    if (!cand.length) { res.toFrame += left; return res; }
+    const useHit = this.hitAge < 0.05;
+    const score = new Map(cand.map((p) => [p, (useHit ? this.hitScore(p) : 0) - DAMAGE.zoneStage[p.tag.zone] * 0.35 + Math.random() * 0.6]));
+    cand.sort((a, b) => score.get(b)! - score.get(a)!);
+    const effects = !!fx && !!world && fx.detail >= DAMAGE.minDetail;
+    for (const p of cand) {
+      if (left <= 0) break;
+      const d = Math.min(left, p.st.hp);
+      p.st.hp -= d;
+      left -= d;
+      res.absorbed += d;
+      if (p.st.hp <= 0.01) {
+        p.st.hp = 0;
+        p.st.present = false;
+        p.st.loose = false;
+        res.broke++;
+        this.detach(p, effects && res.broke <= MAX_DEBRIS_PER_BURST ? fx : null, world);
+        if (res.broke >= DAMAGE.maxBreakPerHit) break;
+      } else {
+        this.updateLoose(p);
+        break; // the plate held: the rest of the hit is spent
+      }
+    }
+    // overflow: only if nothing is left to soak it
+    if (left > 0) {
+      if (cand.some((p) => p.st.present)) res.absorbed += 0; // stripped max plates: remainder is lost in the impact
+      else res.toFrame += left;
+    }
+    return res;
+  }
+
+  /**
+   * One weld step with material from a donor (wreck): attaches the most important missing plate
+   * (inner zones first) painted in the donor's colours, else tops up the most damaged plate.
+   * Returns what was done (null = armour already complete).
+   */
+  weld(donor: RobotLook | null, fx: RigFxSink | null): WeldResult {
+    if (!this.plateMode) return null;
+    let best: Plate | null = null;
+    for (const p of this.plates.values()) {
+      if (p.st.present || !isShownParent(p.obj, this.root)) continue;
+      if (!best || DAMAGE.zoneStage[p.tag.zone] > DAMAGE.zoneStage[best.tag.zone]
+        || (DAMAGE.zoneStage[p.tag.zone] === DAMAGE.zoneStage[best.tag.zone] && (p.tag.order ?? 0) > (best.tag.order ?? 0))) best = p;
+    }
+    const at = new THREE.Vector3();
+    if (best) {
+      const st = best.st;
+      st.present = true;
+      st.donor = donor;
+      st.hpMax = this.plateMax(best.tag, donor);
+      st.hp = st.hpMax;
+      st.loose = false;
+      this.applyPaint(best);
+      this.restore(best, fx);
+      best.obj.getWorldPosition(at);
+      this.onMaterials?.();
+      return { kind: 'plate', zone: best.tag.zone, at };
+    }
+    let worst: Plate | null = null;
+    for (const p of this.plates.values()) {
+      if (!p.st.present || p.st.hp >= p.st.hpMax - 0.01) continue;
+      if (!worst || p.st.hp / p.st.hpMax < worst.st.hp / worst.st.hpMax) worst = p;
+    }
+    if (!worst) return null;
+    worst.st.hp = Math.min(worst.st.hpMax, worst.st.hp + worst.st.hpMax * 0.6);
+    this.updateLoose(worst);
+    worst.obj.getWorldPosition(at);
+    if (fx) fx.sparks(at, 3, 0xffe0a0, 2);
+    return { kind: 'topup', zone: worst.tag.zone, at };
+  }
+
+  /** True if a weld would do something (missing plate on a shown part, or a damaged one). */
+  canWeld(): boolean {
+    for (const p of this.plates.values()) {
+      if (!p.st.present && isShownParent(p.obj, this.root)) return true;
+      if (p.st.present && p.st.hp < p.st.hpMax - 0.01) return true;
+    }
+    return false;
+  }
+
+  /** Wreck salvage: hides one present plate (outer first, no debris). Returns its world position or null. */
+  takePlate(out: THREE.Vector3): boolean {
+    let pick: Plate | null = null;
+    for (const p of this.plates.values()) {
+      if (!p.st.present || !isShown(p.obj, this.root)) continue;
+      if (!pick || DAMAGE.zoneStage[p.tag.zone] < DAMAGE.zoneStage[pick.tag.zone]) pick = p;
+    }
+    if (!pick) return false;
+    pick.obj.getWorldPosition(out);
+    pick.st.present = false;
+    pick.gone = true;
+    pick.obj.visible = false;
+    return true;
+  }
+
+  private updateLoose(p: Plate) {
+    const loose = p.st.present && p.st.hp < p.st.hpMax * DAMAGE.looseAt;
+    if (loose === p.st.loose) return;
+    p.st.loose = loose;
+    this.applyLoose(p);
+  }
+
+  /** Damaged plates hang crooked (deterministic tilt per plate id). */
+  private applyLoose(p: Plate) {
+    p.obj.rotation.copy(p.baseRot);
+    if (p.st.loose && p.st.present) {
+      const h = hashStr(p.st.key);
+      p.obj.rotation.x += ((h % 7) / 7 - 0.5) * 0.35;
+      p.obj.rotation.z += (((h >> 3) % 5) / 5 - 0.5) * 0.35 + 0.08;
+    }
+  }
+
+  private applyPaint(p: Plate) {
+    const look = p.st.donor;
+    const key = look ? lookKey(look) : '';
+    if (p.st.painted === key) return;
+    p.st.painted = key;
+    p.obj.userData.paintKey = key;
+    this.paintObj(p.obj, look);
+  }
+
+  private paintObj(obj: THREE.Object3D, look: RobotLook | null) {
+    let pal: Palette | null = null;
+    if (look) {
+      const k = lookKey(look);
+      pal = this.palettes.get(k) ?? null;
+      if (!pal) this.palettes.set(k, (pal = new Palette(look)));
+    }
+    obj.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      const mk = mesh.userData?.mk as string | undefined;
+      if (!mesh.isMesh || !mk || !PAINT_KEYS.has(mk)) return;
+      if (!mesh.userData.origMat) mesh.userData.origMat = mesh.material;
+      mesh.material = pal ? pal.get(mk as MatKey) : mesh.userData.origMat;
+    });
+  }
+
+  /**
+   * Phase 6.1 colour inheritance: repaints plates with a donor robot's look (null = own colours).
+   * `which` = 'all', a zone list, or a predicate on the plate tag. (Review / debug helper; welding
+   * from a wreck paints automatically.)
+   */
+  paint(which: 'all' | ArmorZone[] | ((tag: ArmorTag) => boolean), look: RobotLook | null) {
+    const match = (tag: ArmorTag) => which === 'all' ? true : Array.isArray(which) ? which.includes(tag.zone) : which(tag);
+    for (const p of this.plates.values()) {
+      if (!match(p.tag)) continue;
+      p.st.donor = look;
+      if (this.plateMode && p.st.present) {
+        p.st.hpMax = this.plateMax(p.tag, look);
+        p.st.hp = Math.min(p.st.hp, p.st.hpMax);
+      }
+      this.applyPaint(p);
+    }
+    this.onMaterials?.();
+  }
+
+  /**
+   * Keep only `frac` (0..1) of the plates (order: outer zones go first), the rest are removed
+   * without debris. Plate mode: real state (NPC spawn coverage, debug). Legacy: review look. null = all.
+   */
+  setCoverage(frac: number | null) {
+    this.coverage = frac === null ? null : clamp01(frac);
+    const list = [...this.plates.values()].sort((a, b) => DAMAGE.zoneStage[a.tag.zone] - DAMAGE.zoneStage[b.tag.zone]
+      || hashStr(a.st.key) % 97 - hashStr(b.st.key) % 97);
+    const drop = this.coverage === null ? 0 : Math.round(list.length * (1 - this.coverage));
+    list.forEach((p, i) => {
+      const off = i < drop;
+      if (this.plateMode) {
+        p.st.present = !off;
+        p.st.hp = off ? 0 : p.st.hpMax;
+        p.st.loose = false;
+        this.applyLoose(p);
+      }
+      p.gone = off;
+      p.obj.visible = !off && this.forcedShows(p);
+      p.obj.scale.copy(p.base);
+    });
+  }
+
+  /** In plate mode a forced debug stage additionally hides zones (visual only). */
+  private forcedShows(p: Plate): boolean {
+    return this.forced === null || this.forced < DAMAGE.zoneStage[p.tag.zone];
+  }
+
+  // ================================================================ scan / legacy stage look
   rescan() {
     const old = this.plates;
     this.plates = new Map();
@@ -234,14 +500,42 @@ export class ArmorDamage {
       if (o.userData.pdCore) this.coreNode = o;
       const tag = armorTagOf(o);
       if (!tag) return;
-      const p = old.get(o) ?? { obj: o, tag, base: o.scale.clone(), gone: false, seq: 0, weld: -1 };
+      let p = old.get(o);
+      if (!p) {
+        const owner = this.keyOf?.(o) ?? 'body';
+        if (!owner) return; // graft preview etc.: not part of the armour
+        const key = `${owner}:${tag.id}`;
+        let st = this.states.get(key);
+        if (!st) {
+          const pend = this.pending.get(owner);
+          const donor = null;
+          const hpMax = this.plateMax(tag, pend?.look ?? null);
+          st = { key, owner, present: !pend?.gone.has(tag.id), hp: hpMax, hpMax, donor, painted: '', loose: false };
+          if (!st.present) st.hp = 0;
+          this.states.set(key, st);
+        }
+        p = { obj: o, tag, base: o.scale.clone(), baseRot: o.rotation.clone(), st, gone: false, seq: 0, weld: -1 };
+      }
       if (p.weld >= 0) {
         p.weld = -1;
         o.scale.copy(p.base);
       }
       this.plates.set(o, p);
     });
-    this.reconcile(null, null, true);
+    this.pending.clear();
+    // drop states of plates that no longer exist (part removed)
+    const live = new Set([...this.plates.values()].map((p) => p.st.key));
+    for (const k of this.states.keys()) if (!live.has(k)) this.states.delete(k);
+    if (this.plateMode) {
+      for (const p of this.plates.values()) {
+        p.st.painted = p.obj.userData.paintKey ?? '';
+        this.applyPaint(p);
+        p.obj.userData.paintKey = p.st.painted;
+        p.gone = !p.st.present;
+        p.obj.visible = p.st.present && this.forcedShows(p);
+        this.applyLoose(p);
+      }
+    } else this.reconcile(null, null, true);
   }
 
   setHealth(hp01: number, hitDirLocal?: THREE.Vector3 | null) {
@@ -254,11 +548,15 @@ export class ArmorDamage {
     }
     if (Math.abs(hp01 - this.hp) < 1e-4) return;
     this.hp = hp01;
-    this.markDirty();
+    if (!this.plateMode) this.markDirty();
   }
 
   forceStage(stage: number | null) {
     this.forced = stage === null ? null : Math.max(0, Math.min(4, Math.round(stage)));
+    if (this.plateMode) {
+      for (const p of this.plates.values()) p.obj.visible = p.st.present && this.forcedShows(p);
+      return;
+    }
     this.markDirty();
   }
 
@@ -273,7 +571,7 @@ export class ArmorDamage {
     Debris.tick();
     this.hitAge += dt;
     this.soundT -= dt;
-    if (this.dirty) this.reconcile(fx, world, false);
+    if (this.dirty && !this.plateMode) this.reconcile(fx, world, false);
     if (this.welding > 0) this.updateWelds(dt);
     this.updateFlicker(dt);
     if (fx && fx.detail >= DAMAGE.minDetail) this.stageEffects(dt, fx);
@@ -282,14 +580,16 @@ export class ArmorDamage {
   dispose() {
     Debris.removeOwner(this);
     this.plates.clear();
+    this.states.clear();
     this.upperNode = this.coreNode = null;
   }
 
-  // ---------------------------------------------------------------- plate state
+  // ---------------------------------------------------------------- legacy plate state (hp01 -> stage)
   /** How many plates of a zone (n plates) should be gone right now. */
   private targetGone(zone: ArmorZone, n: number): number {
     const zs = DAMAGE.zoneStage[zone];
     if (this.forced !== null) return this.forced >= zs ? n : 0;
+    if (this.coverage !== null) return -1;
     const hp = this.hp;
     const lo = DAMAGE.stageAt[zs - 1];
     if (lo === undefined) return 0;
@@ -313,6 +613,7 @@ export class ArmorDamage {
     const useHit = this.hitAge < 1.0;
     for (const [zone, list] of zones) {
       const want = this.targetGone(zone, list.length);
+      if (want < 0) continue; // coverage override decides
       let gone = 0;
       for (const p of list) if (p.gone) gone++;
       if (gone < want) {
@@ -522,4 +823,15 @@ function colourOf(obj: THREE.Object3D): number {
     if (c === 0x808080 && m && (m as THREE.MeshStandardMaterial).color) c = m.color.getHex();
   });
   return c;
+}
+
+function clamp01(x: number) {
+  return x < 0 ? 0 : x > 1 ? 1 : x;
+}
+
+/** Small deterministic string hash (plate tilt / ordering). */
+function hashStr(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  return Math.abs(h);
 }

@@ -28,13 +28,33 @@ export interface Combatant {
    * @param dir direction the hit travels (attacker -> victim), horizontal.
    * @param source who dealt it (null/undefined = environment or unknown).
    */
-  takeDamage(amount: number, dir: THREE.Vector3, knockback: number, source?: Combatant | null): void;
+  takeDamage(amount: number, dir: THREE.Vector3, knockback: number, source?: Combatant | null, hit?: HitInfo): void;
+  /** Phase 6.1: current velocity (predictive aim). */
+  readonly vel: THREE.Vector3;
+  /** Phase 6.1: mass (BALANCE.mass units) - harpoon pulls, tracked shoves, knockback. */
+  mass(): number;
+  /** Phase 6.1: armour points left / max of attached plates. */
+  armor01(): number;
   /** Durability / hp fraction 0..1. */
   hp01(): number;
   /** Battery fraction 0..1. */
   battery01(): number;
   /** Rough fighting strength (current hp x sustained DPS) for AI comparisons only. */
   combatPower(): number;
+}
+
+/**
+ * Phase 6.1: extra information about a hit (all optional).
+ * - pierce: fraction that skips armour and hits the frame (hammer).
+ * - shock: ground shockwave (hovering robots are not hit).
+ * - kind: impact flavour for effects.
+ */
+export interface HitInfo {
+  pierce?: number;
+  shock?: boolean;
+  kind?: 'melee' | 'slam' | 'bullet' | 'blast' | 'beam' | 'ram';
+  /** World point of impact (effects), default = victim's chest facing the attacker. */
+  point?: THREE.Vector3;
 }
 
 let nextUid = 1;

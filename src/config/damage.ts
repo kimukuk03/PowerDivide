@@ -12,6 +12,30 @@ import type { ArmorZone } from '../robot/contract';
  *   (0 % = existing death -> wreck)
  */
 export const DAMAGE = {
+  // ---------------------------------------------------------------- Phase 6.1 real armour (per-plate HP)
+  /**
+   * Base HP of one armour plate per zone (x tier multiplier x robot scale^2). Hits are soaked by the
+   * plate facing the attacker; a plate at 0 HP breaks off (debris) and the next hit lands on what is
+   * behind it. Only when no plates are left does damage reach the frame (except `pierce` weapons).
+   */
+  plateHp: {
+    shoulder: 9, chestOuter: 8, chest: 12, back: 10, pelvis: 8, headOuter: 6, head: 5,
+    upperArm: 6, forearm: 6, thigh: 7, shin: 7, foot: 4, chassisOuter: 9, chassis: 11,
+  } satisfies Record<ArmorZone, number>,
+  /** Plate HP multiplier by the plate's ORIGIN tier (a plate welded from an upper-tier wreck is tougher). */
+  tierHpMul: { lower: 1, mid: 1.4, upper: 2.0 } as Record<string, number>,
+  /** Mass units per plate HP point (armour weight, see BALANCE.mass). */
+  weightPerHp: 0.1,
+  /** A plate below this HP fraction hangs loose (tilted) - visual damage before it falls. */
+  looseAt: 0.5,
+  /** Max plates one hit can break (huge hits strip several, but not the whole robot at once). */
+  maxBreakPerHit: 3,
+  /**
+   * Frame damage look while plates are real HP (stage for sparks / smoke / core flicker):
+   * frame hp01 <= frameStage[0] -> stage 3, <= frameStage[1] -> stage 4.
+   */
+  frameStage: [0.5, 0.25] as const,
+
   /** stage n is reached when hp01 <= stageAt[n - 1]. Tune freely. */
   stageAt: [0.75, 0.5, 0.25, 0.1] as const,
   /** Stage at which each armour zone is fully gone. Plates of a zone may fall over a range of hp (order). */
