@@ -143,7 +143,7 @@ export function buildRuntime(world: THREE.Group, anims: PropAnim[]): EnvRuntime 
       const near = Math.hypot(focus.x - f.x, focus.z - f.z) < 75;
       const flick = 0.75 + (0.15 * Math.sin(t * 2.1) + 0.1 * Math.sin(t * 7.3 + 1.7)) * (0.25 + 0.75 * run);
       const k = 0.5 + 0.5 * run; // stopped: a calm, lower glow
-      light.intensity = near ? 34 * flick * k : 0;
+      light.intensity = near ? 20 * flick * k : 0; // (Phase 9 main: 34 washed the white stone pink in close shots)
       light.color.copy(calm).lerp(hot, run);
       mouthMat.color.copy(mouthCalm).lerp(mouthHot, run);
       mouthMat.opacity = (0.45 + 0.3 * flick) * (0.55 + 0.45 * run);

@@ -60,8 +60,8 @@ export const ATMOSPHERE: Record<string, AtmospherePreset> = {
   sanctum: {
     skyColor: 0xe4e8ee, fogColor: 0xd8dde4, fogNear: 38, fogFar: 105,
     hemiSkyColor: 0xeef2ff, hemiGroundColor: 0x8a7464, hemiIntensity: 1.2,
-    sunColor: 0xe8f0ff, sunIntensity: 1.9,
-    fillColor: 0xffa868, fillIntensity: 0.7,
+    sunColor: 0xe8f0ff, sunIntensity: 1.65,
+    fillColor: 0xffc898, fillIntensity: 0.5,
   },
   /**
    * Phase 9 opening cutscene (first person in the slum, before the purge): the same slum, a touch
