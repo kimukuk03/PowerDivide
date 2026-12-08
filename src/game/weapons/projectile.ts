@@ -53,5 +53,6 @@ function fire(ctx: WeaponCtx) {
   if (!mg || Math.random() < 0.5) g.effects.casing(from.clone().addScaledVector(dir, -0.35), dir, ctx.slot === 'armL' ? 1 : -1);
   kickTool(ctx.owner.rig.model(ctx.slot));
   g.audio.play(mg ? 'mgShot' : 'rivetShot', mg ? 0.02 : 0.03);
-  if (w.shake) g.camera.addShake(w.shake);
+  // Phase 8: rapid fire never shakes the camera per shot (readability); single heavy shots still do
+  if (w.shake && !mg) g.camera.addShake(w.shake);
 }

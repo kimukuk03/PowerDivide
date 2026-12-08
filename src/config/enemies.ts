@@ -52,6 +52,11 @@ export interface EnemyDef {
   battery: { max: number; start: [number, number] };
   /** Never flees (heavies). */
   fearless?: boolean;
+  /**
+   * Phase 8 (royal guard): fast side-step repositioning while holding range. `speed` = impulse (m/s),
+   * `cooldown` s between dashes; more likely right after being hit.
+   */
+  dash?: { speed: number; cooldown: number };
   /** Phase 8: body height (m) for hit tests / labels when it differs from 2.3 x scale (bosses). */
   height?: number;
   drops: {
@@ -357,6 +362,7 @@ export const ENEMIES: Record<string, EnemyDef> = {
     leashRadius: 24,
     preferredRange: [7, 12],
     fearless: true,
+    dash: { speed: 11, cooldown: 2.6 },
     bodyColor: 0xe8ebf0,
     eyeColor: 0x80d8ff,
     parts: { armL: 'guard_bolt', armR: 'guard_lance', core: 'core_military' },

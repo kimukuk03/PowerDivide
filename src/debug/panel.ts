@@ -227,7 +227,8 @@ export function installDebugPanel(game: Game): void {
 
   // ---------------------------------------------------------------- spawn
   const spawnSec = section(panel, t('debug.sec.spawn'), 'dbg-spawn');
-  const enemySel = select('dbg-spawn-select', t('debug.sec.spawn'), Object.keys(ENEMIES).map((id): [string, string] => [id, `${enemyName(id)} (${id})`]));
+  // (Phase 8: bosses come from the boss director only; see the boss section)
+  const enemySel = select('dbg-spawn-select', t('debug.sec.spawn'), Object.keys(ENEMIES).filter((id) => id !== 'purge_captain' && id !== 'sovereign').map((id): [string, string] => [id, `${enemyName(id)} (${id})`]));
   const spawn = (n: number) => {
     const p = game.player;
     const dir = aimDir();
@@ -264,6 +265,17 @@ export function installDebugPanel(game: Game): void {
   const camSel = select('dbg-camera', t('debug.world.camera'), CAMERA_PRESETS.map((p, i): [string, string] => [String(i), p.name]));
   camSel.addEventListener('change', () => { game.camera.setPreset(Number(camSel.value)); refresh(); });
   row(worldSec, h('label', { for: 'dbg-camera' }, t('debug.world.camera')), camSel);
+
+  // ---------------------------------------------------------------- Phase 8 bosses (campaign only)
+  const bossSec = section(panel, t('debug.sec.boss'), 'dbg-boss');
+  const B = game.bosses;
+  row(bossSec,
+    button('dbg-boss-purge', t('debug.boss.gotoPurge'), () => { B.debugGoto('purge'); refresh(); }),
+    button('dbg-boss-sov', t('debug.boss.gotoSov'), () => { B.debugGoto('sovereign'); refresh(); }));
+  row(bossSec,
+    button('dbg-boss-purge-armor', t('debug.boss.purgeArmor'), () => { B.debugArmor('purge', 0); refresh(); }),
+    button('dbg-boss-purge-kill', t('debug.boss.killPurge'), () => { B.debugKill('purge'); refresh(); }),
+    button('dbg-boss-sov-kill', t('debug.boss.killSov'), () => { B.debugKill('sovereign'); refresh(); }));
 
   // ---------------------------------------------------------------- ecosystem
   const ecoSec = section(panel, t('debug.sec.eco'), 'dbg-eco');

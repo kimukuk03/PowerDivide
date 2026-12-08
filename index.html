@@ -17,9 +17,9 @@
     <div id="vitals" class="panel">
       <div class="row"><span class="label" data-i18n="hud.battery"></span><span id="bat-text" class="val"></span></div>
       <div class="bar"><div id="bat-fill" class="fill battery"></div></div>
-      <div class="sub"><span data-i18n="hud.upkeep"></span> <b id="upkeep"></b> · <span data-i18n="hud.drain"></span> <b id="drain"></b></div>
-      <div class="sub"><span data-i18n="hud.runtime"></span> <b id="runtime"></b> <span class="dim" data-i18n="hud.runtimeNote"></span></div>
-      <div class="sub dim" id="core-line"></div>
+      <div class="sub detail"><span data-i18n="hud.upkeep"></span> <b id="upkeep"></b> · <span data-i18n="hud.drain"></span> <b id="drain"></b></div>
+      <div class="sub detail"><span data-i18n="hud.runtime"></span> <b id="runtime"></b> <span class="dim" data-i18n="hud.runtimeNote"></span></div>
+      <div class="sub dim detail" id="core-line"></div>
       <div class="row gap"><span class="label" data-i18n="hud.armor"></span><span id="armor-text" class="val"></span></div>
       <div class="bar"><div id="armor-fill" class="fill armor"></div></div>
       <div class="row gap"><span class="label" data-i18n="hud.frame"></span><span id="dur-text" class="val"></span></div>
@@ -30,10 +30,10 @@
     <div id="low-power" class="hidden" data-i18n="hud.lowPower"></div>
 
     <div id="loadout" class="panel">
-      <div id="armL-row" class="slot"><span class="key" data-i18n="key.lmb"></span><div class="slot-body"><div><span class="slot-label" data-i18n="slot.armL"></span> <span id="armL-name"></span></div><div id="armL-stats" class="dim small"></div><div class="cd"><div id="armL-cd"></div></div></div></div>
-      <div id="armR-row" class="slot"><span class="key" data-i18n="key.rmb"></span><div class="slot-body"><div><span class="slot-label" data-i18n="slot.armR"></span> <span id="armR-name"></span></div><div id="armR-stats" class="dim small"></div><div class="cd"><div id="armR-cd"></div></div></div></div>
-      <div id="legs-row" class="slot"><span class="key" data-i18n="key.shift"></span><div class="slot-body"><div><span class="slot-label" data-i18n="slot.legs"></span> <span id="legs-name"></span></div><div id="legs-stats" class="dim small"></div><div class="cd"><div id="legs-cd"></div></div></div></div>
-      <div id="extra-row" class="slot"><span id="extra-key" class="key" data-i18n="key.extra"></span><div class="slot-body"><div><span class="slot-label" data-i18n="slot.extra"></span> <span id="extra-name"></span></div><div id="extra-stats" class="dim small"></div><div class="cd"><div id="extra-cd"></div></div></div></div>
+      <div id="armL-row" class="slot"><span class="key" data-i18n="key.lmb"></span><div class="slot-body"><div><span class="slot-label" data-i18n="slot.armL"></span> <span id="armL-name"></span></div><div id="armL-stats" class="dim small detail"></div><div class="cd"><div id="armL-cd"></div></div></div></div>
+      <div id="armR-row" class="slot"><span class="key" data-i18n="key.rmb"></span><div class="slot-body"><div><span class="slot-label" data-i18n="slot.armR"></span> <span id="armR-name"></span></div><div id="armR-stats" class="dim small detail"></div><div class="cd"><div id="armR-cd"></div></div></div></div>
+      <div id="legs-row" class="slot"><span class="key" data-i18n="key.shift"></span><div class="slot-body"><div><span class="slot-label" data-i18n="slot.legs"></span> <span id="legs-name"></span></div><div id="legs-stats" class="dim small detail"></div><div class="cd"><div id="legs-cd"></div></div></div></div>
+      <div id="extra-row" class="slot"><span id="extra-key" class="key" data-i18n="key.extra"></span><div class="slot-body"><div><span class="slot-label" data-i18n="slot.extra"></span> <span id="extra-name"></span></div><div id="extra-stats" class="dim small detail"></div><div class="cd"><div id="extra-cd"></div></div></div></div>
     </div>
 
     <div id="progress" class="hidden">
@@ -48,7 +48,15 @@
     <div id="banner" class="hidden"></div>
     <div id="charge" class="hidden" data-i18n="hud.charging"></div>
 
-    <div id="controls" class="panel small">
+    <!-- Phase 8: boss bar (name, frame HP, armour, state / dangerous move) -->
+    <div id="boss-bar" class="hidden">
+      <div class="bb-head"><span id="bb-name"></span><span id="bb-state"></span><span id="bb-move"></span></div>
+      <div class="bar boss"><div id="bb-hp" class="fill bosshp"></div></div>
+      <div class="bar thin"><div id="bb-armor" class="fill armor"></div></div>
+    </div>
+    <div id="hud-hint" class="small dim" data-i18n="hud.detailHint"></div>
+
+    <div id="controls" class="panel small detail">
       <div class="ctl-title" data-i18n="ctl.title"></div>
       <div class="ctl-grid">
         <span data-i18n="key.wasd"></span><span data-i18n="ctl.moveShort"></span>
@@ -65,7 +73,7 @@
         <span class="dim" data-i18n="key.v"></span><span class="dim" data-i18n="ctl.camera"></span>
       </div>
     </div>
-    <div id="fps" class="dim small"></div>
+    <div id="fps" class="dim small detail"></div>
     <!-- filled from src/version.ts (versionLine) by ui/hud.ts -->
     <div id="version-tag" class="small"></div>
     <div id="vignette"></div>
@@ -113,7 +121,10 @@
     <div class="card">
       <h1 id="go-reason" data-i18n="go.title"></h1>
       <p id="go-stats"></p>
-      <button id="restart-btn" data-i18n="go.restart"></button>
+      <div class="title-buttons">
+        <button id="checkpoint-btn" class="hidden" data-i18n="go.checkpoint"></button>
+        <button id="restart-btn" data-i18n="go.restart"></button>
+      </div>
     </div>
   </div>
 

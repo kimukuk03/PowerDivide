@@ -313,7 +313,20 @@ export class ArmorPickups {
     }
   }
 
-  /** Run restart / dispose. */
+  /** Phase 8: id of the newest ground plate (boss checkpoint stamp). */
+  get lastId() { return this.seq; }
+
+  /** Phase 8 boss checkpoint: removes ground plates newer than `id` within `radius` of (x, z). */
+  removeNewer(id: number, x: number, z: number, radius: number) {
+    const r2 = radius * radius;
+    for (const g of [...this.all]) {
+      if (g.id <= id || (g.pos.x - x) ** 2 + (g.pos.z - z) ** 2 > r2) continue;
+      this.unlink(g);
+      g.obj.removeFromParent();
+    }
+  }
+
+    /** Run restart / dispose. */
   clear() {
     for (const g of this.all) g.obj.removeFromParent();
     for (const f of this.flights) f.plate.obj.removeFromParent();

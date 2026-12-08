@@ -7,6 +7,7 @@ import { formatTime } from '../core/utils';
 import { applyStaticText, enemyName, partDesc, partName, slotLabel, t } from '../i18n';
 import { versionLine } from '../version';
 import type { Progression } from '../game/progression';
+import type { Enemy } from '../game/enemy';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -28,6 +29,28 @@ export class Hud {
       const el = document.getElementById(id);
       if (el) el.textContent = v;
     }
+    // Phase 8: compact play HUD by default; F1 shows the detail lines (upkeep, stats) + the controls list
+    window.addEventListener('keydown', (ev) => {
+      if (ev.code !== 'F1') return;
+      ev.preventDefault();
+      $('hud').classList.toggle('detail-on');
+    });
+  }
+
+  /** Phase 8: boss bar (null = hidden). Pose / glow / ground telegraphs carry the danger; the bar only names the move. */
+  bossBar(e: Enemy | null) {
+    this.show('boss-bar', !!e);
+    if (!e || !e.brain) return;
+    const sov = e.def.id === 'sovereign';
+    $('boss-bar').classList.toggle('sov', sov);
+    this.set('bb-name', enemyName(e.def.id));
+    const st = e.brain.stateKey();
+    this.set('bb-state', st ? t(`boss.state.${st}`) : '');
+    const mv = e.brain.dangerKey();
+    this.set('bb-move', mv ? t(`boss.move.${mv}`) : '');
+    $('bb-move').classList.toggle('on', !!mv);
+    $('bb-hp').style.width = `${clamp01(e.hp01()) * 100}%`;
+    $('bb-armor').style.width = `${clamp01(e.armor01()) * 100}%`;
   }
 
   private set(id: string, text: string, html = false) {

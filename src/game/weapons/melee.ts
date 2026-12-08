@@ -3,36 +3,55 @@ import { armAngle } from '../../robot/rig';
 import { angleDiff, yawOf } from '../../core/utils';
 import type { WeaponBehavior, WeaponCtx } from './types';
 
-/** Windup -> cone hit in the aim direction. Shared by Scrap Arm, Crusher Arm, Bare Socket. */
+/**
+ * Phase 8: seconds from the start of the swing (end of the windup) until the tool really reaches
+ * the target (rig armAngle: jab extends in 0.06 s, slam comes down in 0.08 s). Damage lands at that
+ * moment, not when the swing starts and never after the tool has passed.
+ */
+export const CONTACT: Record<string, number> = { jab: 0.045, slam: 0.07 };
+
+/** Windup -> swing -> cone hit at contact in the aim direction. Shared by every melee arm. */
 export const melee: WeaponBehavior = {
   update(ctx: WeaponCtx) {
     const { arm, w, dt } = ctx;
     arm.cooldown -= dt;
     arm.sinceStrike += dt;
+    const pending = arm.state.contact as number | undefined;
+    if (pending !== undefined && arm.sinceStrike >= pending) {
+      delete arm.state.contact;
+      strike(ctx);
+    }
     if (arm.windup >= 0) {
       arm.windup -= dt;
-      if (arm.windup < 0) strike(ctx);
+      if (arm.windup < 0) swing(ctx);
     } else if (ctx.trigger && arm.cooldown <= 0) {
       arm.cooldown = w.cooldown;
       arm.windupTotal = w.windup;
       ctx.owner.spend(w.energy);
       if (w.windup > 0) arm.windup = w.windup;
-      else strike(ctx);
+      else swing(ctx);
     }
     const frac = arm.windup >= 0 && arm.windupTotal > 0 ? 1 - arm.windup / arm.windupTotal : null;
     return armAngle(w.style, frac, arm.sinceStrike);
   },
   stop(ctx) {
     ctx.arm.windup = -1;
+    delete ctx.arm.state.contact;
   },
 };
 
-function strike(ctx: WeaponCtx) {
-  const { game: g, owner, w, arm } = ctx;
+/** The swing starts (arm comes through); the hit itself waits for contact. */
+function swing(ctx: WeaponCtx) {
+  const { owner, w, arm } = ctx;
   arm.windup = -1;
   arm.sinceStrike = 0;
-  const dir = new THREE.Vector3(Math.sin(owner.aimYaw), 0, Math.cos(owner.aimYaw));
   if (w.lunge) owner.lunge?.(w.lunge);
+  arm.state.contact = CONTACT[w.style] ?? 0.04;
+}
+
+function strike(ctx: WeaponCtx) {
+  const { game: g, owner, w } = ctx;
+  const dir = new THREE.Vector3(Math.sin(owner.aimYaw), 0, Math.cos(owner.aimYaw));
   let hits = 0;
   const arc = THREE.MathUtils.degToRad(w.arcDeg) / 2;
   const slam = w.style === 'slam';

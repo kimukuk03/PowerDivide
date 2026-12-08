@@ -18,6 +18,8 @@ export class PartPickup {
   private vy = 0;
   private t = Math.random() * 10;
   highlighted = false;
+  /** Phase 8: game time it was dropped (boss checkpoint cleanup). */
+  born = 0;
   /** Phase 4: who is installing / grabbing this pickup (one owner at a time; player or NPC). */
   reservedBy: Combatant | null = null;
   /** Horizontal velocity while flying (emergency ejection). */
@@ -90,6 +92,8 @@ export class Resource {
   readonly group = new THREE.Group();
   vel = new THREE.Vector3();
   t = Math.random() * 10;
+  /** Phase 8: game time it appeared (boss checkpoint cleanup). */
+  born = 0;
   constructor(readonly kind: 'battery' | 'steel', readonly amount: number, readonly pos: THREE.Vector3, readonly big: boolean) {
     if (kind === 'battery') {
       const s = big ? 1.4 : 1;
@@ -133,6 +137,7 @@ export class Pickups {
     resolveCircle(p.group.position, 0.6, this.game.obstacles);
     p.pos.set(p.group.position.x, 0, p.group.position.z);
     this.game.world.add(p.group);
+    p.born = this.game.stats.time;
     this.parts.push(p);
     return p;
   }
@@ -176,6 +181,7 @@ export class Pickups {
       r.vel.set(Math.cos(a) * 2.5, 5, Math.sin(a) * 2.5);
       r.group.position.y = 0.8;
     }
+    r.born = this.game.stats.time;
     this.game.world.add(r.group);
     this.resources.push(r);
     return r;
@@ -208,6 +214,23 @@ export class Pickups {
     r.group.removeFromParent();
     disposeObject(r.group);
     return r.amount;
+  }
+
+  /**
+   * Phase 8 boss checkpoint: removes parts / resources that appeared after `since` within `radius`
+   * of (x, z) (parts: anywhere), so a restored player can't keep both the item and its copy.
+   */
+  removeSince(since: number, x: number, z: number, radius: number) {
+    const r2 = radius * radius;
+    for (const p of [...this.parts]) if (p.born > since) this.removePart(p);
+    for (const r of [...this.resources]) {
+      if (r.born <= since) continue;
+      const dx = r.group.position.x - x, dz = r.group.position.z - z;
+      if (dx * dx + dz * dz > r2) continue;
+      this.resources.splice(this.resources.indexOf(r), 1);
+      r.group.removeFromParent();
+      disposeObject(r.group);
+    }
   }
 
   /** Number of ground resources of a kind (ecosystem supply cap). */

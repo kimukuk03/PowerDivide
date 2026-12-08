@@ -63,6 +63,12 @@ export const KO_DEBUG: Record<string, string> = {
   'debug.spawn.three': '3기',
 
   // world
+  'debug.sec.boss': '보스 (캠페인)',
+  'debug.boss.gotoPurge': '중간 보스 입구로',
+  'debug.boss.gotoSov': '최종 보스 입구로 (근위대 제거·관문 개방)',
+  'debug.boss.purgeArmor': '중간 보스 장갑 0%',
+  'debug.boss.killPurge': '중간 보스 즉시 처치',
+  'debug.boss.killSov': '최종 보스 즉시 처치',
   'debug.sec.world': '지역 · 카메라',
   'debug.world.teleport': '지역 이동 (중심)',
   'debug.world.camera': '카메라 시점',

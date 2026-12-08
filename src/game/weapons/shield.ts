@@ -9,6 +9,7 @@ const RAISE_TIME = 0.12;
 /** Never block 100%, whatever the config says. */
 const MAX_REDUCTION = 0.95;
 const SLOTS: ArmSlot[] = ['armL', 'armR'];
+const _pl = new THREE.Vector3();
 
 /**
  * Bulwark Shield: hold its arm's button to raise a frontal shield.
@@ -53,7 +54,15 @@ export function applyShield(game: Game, owner: WeaponOwner, loadout: Loadout, ar
     const w = effectiveWeapon(loadout, slot, held);
     if (w.kind !== 'shield' || !w.shield) continue;
     const half = THREE.MathUtils.degToRad(w.shield.arcDeg) / 2;
-    if (Math.abs(angleDiff(owner.aimYaw, attackerYaw)) > half) continue;
+    // Phase 8: the arc is centred where the plate really is (a left-arm shield covers the left-front)
+    let centre = owner.aimYaw;
+    const pl = owner.rig.heldModel(slot)?.fx?.plate ?? owner.rig.model(slot)?.fx?.plate;
+    if (pl) {
+      pl.getWorldPosition(_pl);
+      const px = _pl.x - owner.pos.x, pz = _pl.z - owner.pos.z;
+      if (px * px + pz * pz > 0.09) centre = owner.aimYaw + angleDiff(owner.aimYaw, yawOf(px, pz)) * 0.5;
+    }
+    if (Math.abs(angleDiff(centre, attackerYaw)) > half) continue;
     const red = THREE.MathUtils.clamp(w.shield.reduction, 0, MAX_REDUCTION);
     if (red > best) { best = red; bestSlot = slot; }
   }

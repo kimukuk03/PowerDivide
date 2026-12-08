@@ -27,6 +27,7 @@ import {
   WEAPON_BEHAVIORS, applyShield, effectiveWeapon, heatTick, newArmRuntime, shieldMoveMul,
   type ArmRuntime, type ArmSlot, type HeldItems, type Loadout, type WeaponCtx, type WeaponOwner,
 } from './weapons';
+const _smoke = new THREE.Vector3();
 
 export type { ArmSlot, Loadout } from './weapons';
 export { effectiveWeapon } from './weapons';
@@ -229,6 +230,11 @@ export class Player implements WeaponOwner, Combatant, BackOwner {
     this.game.effects.smoke(m, 6, 0.22, 0xa8a49a, 1.2, 0.6);
     this.game.audio.play('overheat', 0.3);
     this.game.hud.toast(t('toast.overheat', { slot: slotLabel(slot) }), 'warn');
+  }
+
+  recoil(dir: THREE.Vector3, speed: number) {
+    if (this.action) return;
+    this.knock.addScaledVector(dir, -speed * this.legs.knockbackMul);
   }
 
   stun(t: number) { this.stunT = Math.max(this.stunT, t * 0.5); }
@@ -488,6 +494,11 @@ export class Player implements WeaponOwner, Combatant, BackOwner {
     const behavior = WEAPON_BEHAVIORS[ctx.w.kind];
     heatTick(ctx.arm, ctx.w, dt, this.coolMul());
     this.rig.setHeat(slot, ctx.w.heat ? { heat: ctx.arm.heat, overheated: ctx.arm.lock > 0 } : null);
+    // Phase 8: an overheated barrel keeps smoking until it can fire again
+    if (ctx.arm.lock > 0 && Math.random() < dt * 7) {
+      this.rig.muzzleWorld(slot, _smoke);
+      this.game.effects.smoke(_smoke, 1, 0.12, 0x9a948a, 0.9, 0.45);
+    }
     if (busy) {
       // Phase 6: the arm being worked on is posed by the graft / grab animation (rig.action).
       behavior.stop?.(ctx);
@@ -1317,9 +1328,75 @@ export class Player implements WeaponOwner, Combatant, BackOwner {
     this.rig.upper.position.y -= k * 0.5;
   }
 
+  // ------------------------------------------------------------------ Phase 8 boss checkpoint
+  /**
+   * Snapshot of everything the player carries at a boss entry: parts (with their real plates and
+   * donor looks), body plates, held items, battery and frame durability. Restoring it gives back
+   * exactly this state (the director removes what was dropped after the snapshot: no duplication).
+   */
+  snapshot(): PlayerSnapshot {
+    const skins: Partial<Record<SlotId, PartSkin>> = {};
+    for (const s of ALL_SLOTS) if (this.loadout[s]) skins[s] = this.rig.partSkin(s);
+    return {
+      loadout: { ...this.loadout }, skins, held: { ...this.held },
+      body: { gone: this.rig.armor.goneIds('body'), plates: this.rig.armor.ownerPlates('body') },
+      battery: this.battery, durability: this.durability,
+    };
+  }
+
+  /** Puts the player back to a snapshot at (x, z), alive (see snapshot()). */
+  restoreSnapshot(snap: PlayerSnapshot, x: number, z: number) {
+    if (this.action) this.cancelAction(true);
+    for (const s of ['armL', 'armR'] as ArmSlot[]) this.stopArm(s);
+    this.stopChain();
+    this.menu = null;
+    this.repairing = null;
+    this.alive = true;
+    this.deathReason = '';
+    this.deadT = 0;
+    this.iFrames = 1.5;
+    this.stunT = 0;
+    this.knock.set(0, 0, 0);
+    this.overdrive = false;
+    this.odHeat = 0;
+    this.odLock = false;
+    this.posePulse = null;
+    this.rig.limp = false;
+    this.rig.clearAction();
+    this.rig.upper.rotation.x = 0;
+    for (const s of ALL_SLOTS) {
+      this.loadout[s] = snap.loadout[s];
+      this.rig.setPart(s, snap.loadout[s], snap.skins[s] ?? null);
+    }
+    for (const s of ['armL', 'armR'] as ArmSlot[]) {
+      this.held[s] = snap.held[s];
+      this.rig.setHeld(s, snap.held[s]);
+      this.arms[s] = newArmRuntime(0.3);
+    }
+    this.rig.armor.resetOwner('body', snap.body.gone, null, snap.body.plates);
+    this.rig.armor.rescan();
+    this.back.setPart(this.loadout.extra);
+    this.battery = Math.min(snap.battery, this.batteryMax);
+    this.durability = snap.durability;
+    this.pos.set(x, 0, z);
+    this.loco = createLocoState(this.pos, this.loco.heading);
+    this.rig.root.position.copy(this.pos);
+    this.rig.root.visible = true;
+  }
+
   dispose() {
     for (const s of ['armL', 'armR'] as ArmSlot[]) this.stopArm(s);
     this.back.dispose();
     this.rig.dispose();
   }
+}
+
+/** Phase 8: what a boss checkpoint restores (Player.snapshot). */
+export interface PlayerSnapshot {
+  loadout: Loadout;
+  skins: Partial<Record<SlotId, PartSkin>>;
+  held: HeldItems;
+  body: { gone: string[]; plates: Record<string, import('../robot/contract').PlateCarry> };
+  battery: number;
+  durability: number;
 }

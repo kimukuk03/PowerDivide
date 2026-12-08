@@ -32,8 +32,11 @@ export const ENCOUNTERS = {
 
 /** Purge Captain moves (seconds unless noted). */
 export const PURGE = {
-  /** Armour phases by remaining armour plate fraction: > armoured = phase 1, > 0 = phase 2 (exposed), 0 = berserk. */
-  phaseArmor: { exposed: 0.55 },
+  /**
+   * Armour phases by the remaining armour fraction (real plates): > exposed = phase 1 (armoured),
+   * > berserk = phase 2 (plates gone, internals exposed), else phase 3 (bare frame, berserk).
+   */
+  phaseArmor: { exposed: 0.55, berserk: 0.15 },
   /** Berserk (bare frame): speed / attack rate multipliers. */
   berserk: { speedMul: 1.25, rateMul: 1.3 },
   slam: { wind: 0.95, hold: 0.15, strike: 0.22, recover: 1.0, damage: 42, knockback: 14, shockRadius: 6.5, shockMul: 0.45, pierce: 0.4, reach: 4.6 },

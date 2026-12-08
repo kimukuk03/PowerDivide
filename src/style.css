@@ -213,3 +213,22 @@ button.secondary { background: rgba(255,255,255,0.12); color: var(--text); }
 .wk-card img { width: 72px; height: 72px; display: block; margin: 0 auto 2px; }
 .wk-card .wk-name { font-weight: bold; }
 .wk-card .cmp { font-size: 11px; }
+
+/* ---- Phase 8: compact play HUD (F1 toggles the detail lines / controls list) + boss bar ---- */
+#hud:not(.detail-on) .detail { display: none !important; }
+#hud-hint { position: absolute; right: 12px; bottom: 24px; white-space: nowrap; }
+#hud.detail-on #hud-hint { display: none; }
+#boss-bar { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); width: min(620px, 60vw); padding: 6px 10px 8px;
+  background: rgba(14, 14, 16, 0.72); border: 1px solid rgba(255, 140, 80, 0.35); border-radius: 6px; pointer-events: none; }
+#boss-bar .bb-head { display: flex; gap: 10px; align-items: baseline; font-size: 14px; margin-bottom: 4px; }
+#bb-name { font-weight: 700; letter-spacing: 0.08em; color: #ffd9b0; }
+#bb-state { font-size: 11px; color: #c8c0b8; }
+#bb-move { margin-left: auto; font-size: 12px; font-weight: 700; color: #ff6a4a; }
+#bb-move.on { animation: bbPulse 0.5s ease-in-out infinite alternate; }
+@keyframes bbPulse { from { opacity: 0.55; } to { opacity: 1; } }
+.bar.boss { height: 12px; }
+.fill.bosshp { background: linear-gradient(90deg, #c8301c, #ff7a3a); }
+#boss-bar.sov { border-color: rgba(255, 220, 150, 0.45); }
+#boss-bar.sov #bb-name { color: #fff0d0; }
+#boss-bar.sov .fill.bosshp { background: linear-gradient(90deg, #d8a040, #ffe6a8); }
+#objective.under-boss { top: 74px; }
