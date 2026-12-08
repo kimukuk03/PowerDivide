@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { PropDef } from '../../config/level';
-import { shade, type LocalBox, type PropAnim, type PropBuildFn } from './builder';
+import { shade, type BeltCargo, type LocalBox, type PropAnim, type PropBuildFn } from './builder';
+import { SLUM_ANIMS } from './slumProps';
 import { column } from './cityProps';
 
 /**
@@ -32,24 +33,64 @@ import { column } from './cityProps';
  *  slagTrough   glowing slag channel in a silver basin (pair it with a 'low' obstacle box)
  *  disassembly  + two animated cutting arms reaching down to the belt running under it (local X)
  *  coreRig      + glowing cores lifted out of the remains belt (local +X, distance d) into the rig
+ * Phase 9 (white refinery art + readable process + refinery stop):
+ *  pillar / naveWall / balcony / furnace  grander (taller shafts, clerestory, dark stone bases, dark
+ *               deck + bronze fascia, dark heat collar over the mouth): white robots stay readable
+ *  beltFrames / beltHulls / beltLimbs  refining belts per stage (opened frames with the core inside,
+ *               empty hulls into the furnace, cut-off limbs)
+ *  archSpan     high rib arch (local X, springing at h; above the gameplay camera)
+ *  apse         shrine wall + sun window + spires behind the furnace (collides: wall, spire bases)
+ *  controlStation  furnace control station (ending console); screen / lamps are beacons
+ *  supplyLine   dormant floor supply channel along local X; lights up when setRefinery(false)
  */
 
 const WHITE = 0xeef1f5;
 const SILVER = 0xb8c0ca;
 const GOLD = 0xc8a040;
 const HOT = 0xff6a20;
+/** Phase 9 contrast palette: dark warm stone / bronze under the white (white robots stay readable). */
+const STONE = 0x4e4842;
+const BRONZE = 0x7a6248;
+const DECK = 0x5a4e46;
 
 export const SANCTUM_BUILDERS: Record<string, PropBuildFn> = {
   pillar(b, p) {
-    const h = p.h ?? 12, r = (p.w ?? 1.8) * 0.3;
-    column(b, 0, 0, h, p.color ?? WHITE, r);
-    b.box(r * 3.4, 0.6, r * 3.4, 0, h + 0.3, 0, WHITE);
+    // Phase 9: grander - dark stepped plinth, the shaft rises ~8 m above the collider height (h), gold
+    // bands, a deep capital with an impost block and a lantern finial (the sanctum reads as a nave)
+    const h = p.h ?? 12, r = (p.w ?? 1.8) * 0.3, top = h + 8, col = p.color ?? WHITE;
+    b.cyl(r * 1.55, 0.45, 0, 0.22, 0, STONE, false, 8);
+    b.cyl(r * 1.38, 0.5, 0, 0.7, 0, shade(STONE, 1.25), false, 8);
+    b.cyl(r * 1.42, 0.07, 0, 0.98, 0, GOLD, false, 8);
+    column(b, 0, 0, top, col, r);
+    for (const y of [3.2, h * 0.62, h + 2]) b.cyl(r * 1.06, 0.14, 0, y, 0, GOLD, false, 12);
+    b.cyl(r * 1.25, 0.9, 0, top + 0.1, 0, col, false, 12, r * 1.6);
+    b.box(r * 3.6, 0.7, r * 3.6, 0, top + 0.9, 0, WHITE);
+    b.box(r * 3.75, 0.12, r * 3.75, 0, top + 1.28, 0, GOLD);
+    b.cyl(r * 0.5, 1.4, 0, top + 2.0, 0, WHITE, false, 8, r * 0.12);
+    b.glowBox(0.3, 0.3, 0.3, 0, top + 2.9, 0, 0xffe6b0);
     b.glowBox(0.12, h * 0.5, 0.12, 0, h * 0.45, r * 1.05, 0xfff4e0);
   },
 
   naveWall(b, p) {
     const len = p.w ?? 40, h = p.h ?? 9, d = p.d ?? 1.4, col = p.color ?? WHITE;
     b.box(len, h, d, 0, h / 2, 0, col);
+    // Phase 9: dark stone wainscot (robots in front of the wall stay readable) + a clerestory that
+    // lifts the nave ~8 m above the collider: tall glowing windows between gold-capped buttresses
+    for (const s of [-1, 1]) {
+      b.box(len, 1.6, 0.06, 0, 1.1, s * (d / 2 + 0.03), STONE);
+      b.box(len, 0.08, 0.08, 0, 1.92, s * (d / 2 + 0.05), GOLD);
+    }
+    const ch = 8;
+    b.box(len, ch, d * 0.7, 0, h + 0.5 + ch / 2, 0, shade(col, 0.97));
+    b.box(len + 0.4, 0.5, d + 0.4, 0, h + 0.75 + ch, 0, WHITE);
+    b.box(len + 0.3, 0.1, d + 0.3, 0, h + 0.45 + ch, 0, GOLD);
+    for (let x = -len / 2 + 2.5; x < len / 2; x += 5) {
+      for (const s of [-1, 1]) {
+        b.box(1.0, ch + 0.4, 0.5, x, h + 0.5 + ch / 2, s * (d * 0.35 + 0.25), WHITE);
+        b.box(1.1, 0.3, 0.6, x, h + 0.7 + ch, s * (d * 0.35 + 0.25), GOLD);
+        b.box(1.1, ch * 0.62, 0.04, x + 2.5 < len / 2 ? x + 2.5 : x - 2.5, h + 0.5 + ch * 0.45, s * (d * 0.35 + 0.02), 0xfff2dc, 0, true);
+      }
+    }
     b.box(len + 0.2, 0.6, d + 0.5, 0, 0.3, 0, SILVER);
     b.box(len + 0.4, 0.5, d + 0.6, 0, h + 0.25, 0, shade(col, 0.92));
     for (const s of [-1, 1]) {
@@ -73,8 +114,13 @@ export const SANCTUM_BUILDERS: Record<string, PropBuildFn> = {
     const w = p.w ?? 28, h = p.h ?? 5, d = p.d ?? 4;
     // deck with arches underneath
     b.box(w, 0.6, d, 0, h, 0, WHITE);
+    // Phase 9: dark stone deck top + bronze front fascia: the white-silver sovereign stands out against
+    // it and against the furnace glow behind her (the deck height itself is unchanged)
+    b.box(w - 0.3, 0.01, d - 0.3, 0, h + 0.305, 0, DECK);
+    b.box(w, 0.42, 0.06, 0, h - 0.02, d / 2 + 0.03, BRONZE);
+    b.box(w, 0.06, 0.08, 0, h + 0.2, d / 2 + 0.06, GOLD);
     b.box(w + 0.4, 0.2, d + 0.4, 0, h - 0.4, 0, SILVER);
-    for (let x = -w / 2 + 3.5; x < w / 2 - 1; x += 7) b.box(5.6, 0.7, d * 0.9, x, h - 0.8, 0, shade(WHITE, 0.94));
+    for (let x = -w / 2 + 3.5; x < w / 2 - 1; x += 7) b.box(5.6, 0.7, d * 0.9, x, h - 0.8, 0, shade(BRONZE, 1.2));
     // front balustrade (+Z: looks down on the arena) with a gold rail; back rail toward the furnace
     // Phase 8: the front rail is open at x -3..3 (the final boss steps off the deck there)
     for (const s of [-1, 1]) {
@@ -144,6 +190,17 @@ export const SANCTUM_BUILDERS: Record<string, PropBuildFn> = {
     }
     // crown light
     b.glowBox(0.6, 0.6, 0.6, 0, 1 + h * 1.02 + 0.6, 0, 0xffe0a0);
+    // Phase 9: dark heat collar above the mouth with glowing vents (contrast behind the balcony) and
+    // the stepped hearth floor in front of it
+    const cy0 = 1 + mh + 0.55, cy1 = 1 + h * 0.62 - 0.2;
+    b.cyl(r * 1.035, cy1 - cy0, 0, (cy0 + cy1) / 2, 0, 0x3a3430, false, 36, r * 0.955);
+    for (let k = 0; k < 9; k++) {
+      const a = Math.PI / 2 + ((k - 4) / 9) * Math.PI * 0.9;
+      b.box(0.35, (cy1 - cy0) * 0.6, 0.06, Math.cos(a) * r * 1.03, (cy0 + cy1) / 2, Math.sin(a) * r * 1.03, HOT, Math.PI / 2 - a, true);
+    }
+    b.cyl(r * 1.04, 0.12, 0, cy0, 0, GOLD, false, 36);
+    b.cyl(r * 1.04, 0.12, 0, cy1, 0, GOLD, false, 36);
+    b.cyl(r * 1.45, 0.06, 0, 0.03, 0, STONE, false, 40);
   },
 
   disassembly(b, p) {
@@ -157,12 +214,16 @@ export const SANCTUM_BUILDERS: Record<string, PropBuildFn> = {
     for (let i = 0; i < n; i++) {
       const x = -w / 2 + (w * (i + 0.5)) / n;
       const col = [0x6a5040, 0x5c5e5a, 0x4a5c58, 0x7a6a50][i % 4];
-      b.box(0.05, 1.4, 0.05, x, h - 0.85, 0, 0x2a2a2a);
-      b.box(0.9, 1.1, 0.6, x, h - 2.1, 0, col);          // torso
-      b.box(0.5, 0.45, 0.45, x, h - 1.35, 0.05, shade(col, 0.8)); // head
-      if (i % 2) b.rbox(0.25, 1.1, 0.25, x + 0.55, h - 2.5, 0, 0, 0, 0.3, shade(col, 0.9)); // one arm left
-      b.box(0.3, 0.12, 0.12, x, h - 1.3, 0.3, i % 3 ? 0x2a0a06 : 0xff3020, 0, i % 3 === 0); // dead / last eye
-      b.box(0.4, 0.8, 0.3, x - 0.2, h - 3.0, 0, shade(col, 0.7));
+      b.box(0.05, 1.2, 0.05, x, h - 0.75, 0, 0x2a2a2a);
+      b.box(0.5, 0.45, 0.45, x, h - 1.55, 0.05, shade(col, 0.8));  // head (bowed)
+      b.box(0.3, 0.07, 0.04, x, h - 1.55, 0.29, i % 3 ? 0x2a0a06 : 0xff3020, 0, i % 3 === 0); // dead / last eye
+      b.box(0.8, 0.9, 0.5, x, h - 2.3, 0, col);           // torso
+      for (const y of [-2.1, -2.35, -2.6]) b.box(0.84, 0.06, 0.54, x, h + y, 0, shade(col, 1.3)); // ribs
+      b.box(0.5, 0.3, 0.42, x, h - 2.95, 0, shade(col, 0.85)); // pelvis
+      // limbs being cut off: one arm left on the even ones, legs dangling
+      if (i % 2 === 0) b.rbox(0.18, 1.0, 0.18, x + 0.55, h - 2.5, 0, 0, 0, 0.25, shade(col, 0.9));
+      else b.box(0.12, 0.12, 0.08, x + 0.45, h - 2.0, 0, 0xffe8c0, 0, true); // glowing cut
+      for (const s of [-1, 1]) b.box(0.2, 1.1, 0.2, x + s * 0.17, h - 3.65, 0, shade(col, 0.75));
     }
     // cutting claws + sparks
     for (const sx of [-1, 1]) {
@@ -305,7 +366,7 @@ export const SANCTUM_BUILDERS: Record<string, PropBuildFn> = {
       b.box(w + 0.5, 0.35, 0.2, 0, h + 0.45, z + s * 0.08, SILVER);
       for (const sx of [-1, 1]) b.box(0.25, h + 0.3, 0.2, sx * (w / 2 + 0.12), (h + 0.3) / 2 + 0.3, z + s * 0.08, SILVER);
       b.glowBox(w * 0.8, 0.08, 0.06, 0, h + 0.2, z + s * 0.13, HOT);
-      for (const sx of [-1, 1]) b.glowBox(0.18, 0.18, 0.08, sx * (w / 2 + 0.12), h + 0.8, z + s * 0.12, 0xff3020);
+      // (the warning lamps above are beacons: SANCTUM_ANIMS.hatch)
     }
   },
 
@@ -355,8 +416,120 @@ export const SANCTUM_BUILDERS: Record<string, PropBuildFn> = {
     b.box(w * 0.35, 0.04, d * 0.8, 0, h + 0.14, 0, 0xffc060, 0, true);
     for (const s of [-1, 1]) b.box(w + 0.22, 0.16, 0.16, 0, h * 0.5, s * (d / 2 + 0.06), GOLD);
   },
+
+  // ------------------------------------------------------------------ Phase 9
+  /** Refining belts after the disassembly rigs (cargo per stage: opened frames / empty hulls / cut limbs). */
+  beltFrames: (b, p) => refineBelt(b, p),
+  beltHulls: (b, p) => refineBelt(b, p),
+  beltLimbs: (b, p) => refineBelt(b, p),
+
+  archSpan(b, p) {
+    // a high white rib arch from local x -w/2 to +w/2, springing at h (well above the gameplay camera:
+    // it frames the nave in cutscenes and wide shots), gold soffit line + keystone
+    const w = p.w ?? 12, h = p.h ?? 21, rise = w * 0.42, n = 14, t = 0.9, dep = 0.8;
+    const pt = (k: number) => {
+      const a = Math.PI * k; // semi-ellipse
+      return { x: -Math.cos(a) * w / 2, y: h + Math.sin(a) * rise };
+    };
+    for (let i = 0; i < n; i++) {
+      const a = pt(i / n), c = pt((i + 1) / n);
+      const len = Math.hypot(c.x - a.x, c.y - a.y) + 0.08, ang = Math.atan2(c.y - a.y, c.x - a.x);
+      b.rbox(len, t, dep, (a.x + c.x) / 2, (a.y + c.y) / 2, 0, 0, 0, ang, WHITE);
+      b.rbox(len, 0.08, dep + 0.06, (a.x + c.x) / 2 + Math.sin(ang) * t * 0.5, (a.y + c.y) / 2 - Math.cos(ang) * t * 0.5, 0, 0, 0, ang, GOLD);
+    }
+    b.box(0.8, 1.3, dep + 0.2, 0, h + rise + 0.3, 0, GOLD);
+    b.glowBox(0.3, 0.3, dep + 0.24, 0, h + rise - 0.2, 0, 0xffe6b0);
+    for (const sx of [-1, 1]) b.box(1.4, 0.8, dep + 0.3, sx * w / 2, h - 0.2, 0, WHITE);
+  },
+
+  apse(b, p) {
+    // the shrine wall behind the furnace (against the north wall): a tall white reredos with ribbed
+    // buttresses, a gold sun window high above the furnace crown and two gold-tipped spires.
+    // Flat panel along local X (front faces +Z); colliders: wall + spire bases.
+    const w = p.w ?? 36, h = p.h ?? 26, d = p.d ?? 1.2;
+    b.box(w, 1.2, d + 0.6, 0, 0.6, 0, STONE);
+    b.box(w, h, d, 0, h / 2, 0, WHITE);
+    b.box(w * 0.55, 6, d + 0.4, 0, h + 3, 0, shade(WHITE, 0.97));
+    b.box(w * 0.25, 5, d + 0.3, 0, h + 8.5, 0, WHITE);
+    b.box(w * 0.57, 0.3, d + 0.6, 0, h + 0.1, 0, GOLD);
+    for (let k = 0; k <= 6; k++) {
+      const x = -w / 2 + 2 + ((w - 4) * k) / 6;
+      b.box(1.3, h + 1, 0.8, x, (h + 1) / 2, d / 2 + 0.3, shade(WHITE, 0.95));
+      b.box(1.4, 0.3, 0.9, x, h + 1.1, d / 2 + 0.3, GOLD);
+      b.box(0.14, h * 0.55, 0.04, x, h * 0.55, d / 2 + 0.72, 0xfff2dc, 0, true);
+    }
+    // sun window: rings + rays around a warm disc, high above the furnace crown
+    const cy = h + 1.5, fz = d / 2 + 0.05;
+    b.shape(new THREE.CircleGeometry(4.2, 32), 0, cy, fz, 0, 0, 0, 0xffd890, true);
+    b.shape(new THREE.RingGeometry(4.2, 4.9, 40), 0, cy, fz + 0.03, 0, 0, 0, GOLD);
+    b.shape(new THREE.RingGeometry(2.0, 2.3, 32), 0, cy, fz + 0.04, 0, 0, 0, GOLD);
+    for (let k = 0; k < 16; k++) {
+      const a = (k / 16) * Math.PI * 2, r1 = 6.2 + (k % 2 ? 0 : 0.7);
+      b.rbox(0.22, 4.2, 0.08, Math.cos(a) * 3.2, cy + Math.sin(a) * 3.2, fz + 0.05, 0, 0, a - Math.PI / 2, GOLD);
+      b.rbox(0.3, k % 2 ? 2.2 : 3.6, 0.08, Math.cos(a) * r1, cy + Math.sin(a) * r1, fz, 0, 0, a - Math.PI / 2, GOLD);
+    }
+    // the regime's spires flanking the furnace
+    for (const sx of [-1, 1]) {
+      const x = sx * (w / 2 - 7), z = d / 2 + 1.2;
+      b.box(2.2, 1.0, 2.2, x, 0.5, z, STONE);
+      b.box(1.6, h * 0.8, 1.6, x, h * 0.4 + 1, z, WHITE);
+      for (const y of [h * 0.3, h * 0.6, h * 0.8 + 1]) b.box(1.75, 0.2, 1.75, x, y, z, GOLD);
+      b.cyl(1.1, 7, x, h * 0.8 + 4.5, z, WHITE, false, 8, 0.1);
+      b.glowBox(0.35, 0.35, 0.35, x, h * 0.8 + 8.2, z, 0xffe0a0);
+      b.box(0.12, h * 0.6, 0.04, x, h * 0.4, z + 0.82, 0xfff2dc, 0, true);
+    }
+  },
+
+  controlStation(b, p) {
+    // Phase 9: the furnace control station (the ending console). Dais, angled white desk with gold
+    // trim, screens on a white frame (the big centre screen + status lamps are beacons: red
+    // "extraction" while the refinery runs, cyan "open supply" after setRefinery(false)) and a gold
+    // supply-map relief (furnace -> line -> lower city) above them. The operator stands at local +Z.
+    const w = p.w ?? 5, d = p.d ?? 1.6, h = p.h ?? 1.1;
+    b.box(w + 2.4, 0.16, d + 3.2, 0, 0.08, 0.7, STONE);
+    b.box(w + 2.6, 0.04, 0.12, 0, 0.17, d / 2 + 2.3, GOLD);
+    b.box(w, h * 0.8, d * 0.8, 0, h * 0.4, 0, WHITE);
+    b.rbox(w + 0.2, 0.12, d, 0, h, 0.05, -0.22, 0, 0, SILVER);
+    b.rbox(w * 0.85, 0.03, d * 0.6, 0, h + 0.07, 0.1, -0.22, 0, 0, 0x16202a);
+    for (let i = 0; i < 9; i++) b.rbox(0.2, 0.03, 0.12, -w * 0.38 + i * w * 0.095, h + 0.1, 0.25 + (i % 2) * 0.18, -0.22, 0, 0, i % 3 ? 0x40e0ff : 0xffc060, true);
+    b.box(w + 0.3, 0.08, 0.08, 0, h + 0.12, d / 2 + 0.02, GOLD);
+    // screen frame
+    const fz = -d / 2 - 0.45;
+    b.box(w * 1.3, 4.2, 0.35, 0, 2.1, fz, WHITE);
+    b.box(w * 1.34, 0.25, 0.45, 0, 4.3, fz, GOLD);
+    b.box(w * 1.3, 0.3, 0.5, 0, 0.15, fz, SILVER);
+    for (const sx of [-1, 1]) {
+      b.box(0.35, 4.8, 0.5, sx * w * 0.67, 2.4, fz, WHITE);
+      b.box(0.4, 0.2, 0.55, sx * w * 0.67, 4.85, fz, GOLD);
+      b.box(w * 0.28, 1.5, 0.05, sx * w * 0.42, 2.2, fz + 0.2, 0x10161c);
+      for (let k = 0; k < 4; k++) b.box(w * 0.22, 0.05, 0.03, sx * w * 0.42, 1.7 + k * 0.3, fz + 0.23, 0x60c8e8, 0, true);
+    }
+    // supply-map relief above the screens: the furnace (top) feeding a line down to the lower city
+    b.box(1.0, 0.04, 0.05, 0, 3.95, fz + 0.2, GOLD);
+    b.box(0.06, 0.6, 0.05, 0, 3.6, fz + 0.2, GOLD);
+    b.box(1.8, 0.04, 0.05, 0, 3.3, fz + 0.2, GOLD);
+    b.box(0.3, 0.3, 0.05, 0, 4.0, fz + 0.2, GOLD);
+  },
+
+  supplyLine(b, p) {
+    // dormant energy supply channel in the floor along local X (lights up when the supply opens)
+    const len = p.w ?? 20;
+    b.flat(len, 0.62, 0, 0, 0x7a6a54, 0, 0.05);
+    for (const s of [-1, 1]) b.flat(len, 0.08, 0, s * 0.3, GOLD, 0, 0.052);
+    for (let x = -len / 2 + 2; x < len / 2; x += 4) b.flat(0.12, 0.62, x, 0, SILVER, 0, 0.053);
+  },
 };
 
+
+/** Refining belt (same look as props.ts beltRemains: gold rails, silver legs, dark top). */
+function refineBelt(b: Parameters<PropBuildFn>[0], p: PropDef) {
+  const len = p.w ?? 8, wd = p.d ?? 1.4, h = p.h ?? 0.9, top = 0x2a2c30, rail = GOLD, leg = SILVER;
+  b.box(len, 0.12, wd, 0, h, 0, top);
+  for (let x = -len / 2 + 0.25; x < len / 2; x += 0.5) b.box(0.05, 0.02, wd * 0.96, x, h + 0.07, 0, shade(top, 1.6));
+  for (const sz of [-1, 1]) b.box(len, 0.3, 0.12, 0, h - 0.05, sz * (wd / 2 + 0.03), rail);
+  for (let x = -len / 2 + 0.6; x < len / 2; x += 2) b.box(0.15, h - 0.1, wd * 0.9, x, (h - 0.1) / 2, 0, leg);
+  for (const sx of [-1, 1]) b.hcyl(0.18, wd, sx * (len / 2 - 0.1), h - 0.05, 0, shade(leg, 0.8), Math.PI / 2);
+}
 
 function ringGeo(r0: number, r1: number) { return new THREE.RingGeometry(r0, r1, 48); }
 
@@ -382,6 +555,10 @@ export const SANCTUM_COLLIDERS: Record<string, (p: PropDef) => LocalBox[]> = {
     const w = p.w ?? 4.4, d = p.d ?? 3;
     return [-1, 1].map((sx) => ({ x: sx * (w / 2 - 0.3), z: 0, w: 0.6, d, h: p.h ?? 5 }));
   },
+  apse(p) {
+    const w = p.w ?? 36, h = p.h ?? 26, d = p.d ?? 1.2;
+    return [{ x: 0, z: 0, w, d: d + 0.6, h }, ...[-1, 1].map((sx) => ({ x: sx * (w / 2 - 7), z: d / 2 + 1.2, w: 2.2, d: 2.2, h }))];
+  },
 };
 
 /** Local prop point -> world (same yaw convention as the props: x' = x cos + z sin, z' = -x sin + z cos). */
@@ -390,8 +567,50 @@ function world(p: PropDef, lx: number, lz: number) {
   return { x: p.x + lx * c + lz * s, z: p.z - lx * s + lz * c };
 }
 
-/** Phase 8: animated pieces requested by sanctum kinds (played by env/runtime.ts). */
+/** Phase 9: cargo belt along local X (same convention as props.ts conveyors). */
+function beltAnim(p: PropDef, cargo: BeltCargo): PropAnim[] {
+  const len = p.w ?? 8, a = world(p, -len / 2 + 0.4, 0), b = world(p, len / 2 - 0.4, 0);
+  return [{ type: 'belt', ax: a.x, az: a.z, bx: b.x, bz: b.z, y: (p.h ?? 0.9) + 0.06, cargo, speed: 0.8 }];
+}
+
+/** Regime indicator colours: red / amber while the refinery runs, cyan once the supply is open. */
+const LAMP_RED = 0xff3020, LAMP_AMBER = 0xffa020, LAMP_OPEN = 0x6cf6ff;
+
+/** Phase 8: animated pieces requested by sanctum kinds (played by env/runtime.ts). Phase 9: + slum kinds. */
 export const SANCTUM_ANIMS: Record<string, (p: PropDef) => PropAnim[]> = {
+  ...SLUM_ANIMS,
+  beltFrames: (p) => beltAnim(p, 'frame'),
+  beltHulls: (p) => beltAnim(p, 'hull'),
+  beltLimbs: (p) => beltAnim(p, 'limbs'),
+  supplyLine(p) {
+    const len = p.w ?? 20, a = world(p, -len / 2, 0), b = world(p, len / 2, 0);
+    return [{ type: 'supply', ax: a.x, az: a.z, bx: b.x, bz: b.z, y: 0.06 }];
+  },
+  hatch(p) {
+    // blinking red warning lamps on both faces (the bodies keep coming) -> steady cyan when stopped
+    const w = p.w ?? 2.6, h = p.h ?? 2.0, d = p.d ?? 1.6, out: PropAnim[] = [];
+    for (const s of [-1, 1]) for (const sx of [-1, 1]) {
+      const q = world(p, sx * (w / 2 + 0.12), s * (d / 2 + 0.16));
+      out.push({ type: 'beacon', x: q.x, y: h + 0.8, z: q.z, color: LAMP_RED, open: LAMP_OPEN, blink: true, w: 0.2, h: 0.2, d: 0.2 });
+    }
+    return out;
+  },
+  controlStation(p) {
+    const w = p.w ?? 5, d = p.d ?? 1.6, r = p.rot ?? 0, fz = -d / 2 - 0.45 + 0.2;
+    const c = world(p, 0, fz), out: PropAnim[] = [
+      // the big centre screen: red "extraction" -> cyan "open supply"
+      { type: 'beacon', x: c.x, y: 2.25, z: c.z, color: 0xc02818, open: 0x40d8ff, w: w * 0.5, h: 1.9, d: 0.05, yaw: r },
+    ];
+    for (const sx of [-1, 1]) {
+      const q = world(p, sx * w * 0.67, fz + 0.1);
+      out.push({ type: 'beacon', x: q.x, y: 5.1, z: q.z, color: LAMP_RED, open: LAMP_OPEN, blink: true, w: 0.35, h: 0.35, d: 0.35 });
+    }
+    for (let k = 0; k < 5; k++) {
+      const q = world(p, (k - 2) * 0.55, d / 2 - 0.25);
+      out.push({ type: 'beacon', x: q.x, y: (p.h ?? 1.1) + 0.02, z: q.z, color: k === 2 ? LAMP_RED : LAMP_AMBER, open: LAMP_OPEN, w: 0.3, h: 0.05, d: 0.16, yaw: r });
+    }
+    return out;
+  },
   hookRail(p) {
     const len = p.w ?? 20, h = p.h ?? 4.2;
     const a = world(p, -len / 2 + 0.3, 0), b = world(p, len / 2 - 0.3, 0);
@@ -411,6 +630,9 @@ export const SANCTUM_ANIMS: Record<string, (p: PropDef) => PropAnim[]> = {
       const pv = world(p, k * w, side * (d / 2 - 0.2));
       out.push({ type: 'arm', x: pv.x, y: 2.7, z: pv.z, yaw: r + side * Math.PI / 2, len: d / 2 - 0.35, phase: (p.z * 0.17 + i * 0.5) % 1 });
     });
+    // amber warning lamp on the gantry top (blinks while the arms cut)
+    const top = world(p, 0, 0);
+    out.push({ type: 'beacon', x: top.x, y: (p.h ?? 6) + 0.6, z: top.z, color: LAMP_AMBER, open: LAMP_OPEN, blink: true, w: 0.35, h: 0.35, d: 0.35 });
     return out;
   },
   coreRig(p) {
@@ -424,5 +646,15 @@ export const SANCTUM_ANIMS: Record<string, (p: PropDef) => PropAnim[]> = {
   },
   platePress(p) {
     return [{ type: 'press', x: p.x, z: p.z, rot: (p.rot ?? 0), h: p.h ?? 5, w: (p.w ?? 4.4) - 0.4 }];
+  },
+  furnace(p) {
+    // status lamps along the hearth step in front of the mouth
+    const r = (p.w ?? 15) / 2, out: PropAnim[] = [];
+    for (let k = 0; k < 7; k++) {
+      const a = Math.PI / 2 + ((k - 3) / 7) * Math.PI * 0.75;
+      const q = world(p, Math.cos(a) * r * 1.2, Math.sin(a) * r * 1.2);
+      out.push({ type: 'beacon', x: q.x, y: 0.62, z: q.z, color: k === 3 ? LAMP_RED : LAMP_AMBER, open: LAMP_OPEN, w: 0.5, h: 0.12, d: 0.5 });
+    }
+    return out;
   },
 };

@@ -97,7 +97,7 @@ export function buildProps(world: THREE.Group, terrain: Terrain, props: PropDef[
 const ROUND_KINDS = new Set(['tank', 'generator', 'smelter', 'fountain', 'coreRig', 'charger']);
 
 /** Prop kinds tall enough to hide a robot from the quarter-view camera (faded by game/occlusion.ts). */
-const OCCLUDER_KINDS = new Set([
+const OCCLUDER_KINDS = new Set(['scrapMountain', 
   'factory', 'warehouse', 'block', 'tank', 'crates', 'generator', 'statue', 'gate', 'vista',
   // Phase 7
   'shacks', 'walkway', 'stall', 'machineArm', 'watchtower', 'truck', 'press', 'crane', 'smelter',

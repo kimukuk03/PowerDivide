@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { PropDef } from '../../config/level';
-import { shade, type LocalBox, type PropBuildFn } from './builder';
+import { shade, type LocalBox, type PropAnim, type PropBuildFn } from './builder';
 
 /**
  * Phase 7: slum + checkpoint set dressing (makeshift housing, market, workshops, purge traces).
@@ -541,6 +541,65 @@ export const SLUM_BUILDERS: Record<string, PropBuildFn> = {
       b.box(0.08, 0.08, d + 0.06, s * (w / 2), h + 0.02, 0, CURB);
       for (const t of [-1, 1]) b.box(0.07, h, 0.07, s * (w / 2), h / 2, t * (d / 2), shade(CURB, 0.75));
     }
+  },
+
+  // ------------------------------------------------------------------ Phase 9 (cutscene locations)
+  scrapMountain(b, p) {
+    // high scrap pile against the fence: tapering layers of crushed bales, girders, a car shell,
+    // tyres and dumped robot bodies, with a flat steel slab on top (h) where a flung robot can land
+    // and look down on the start yard (collide: w x d x h)
+    const w = p.w ?? 8, d = p.d ?? 3.5, h = p.h ?? 5;
+    const layers = 6;
+    for (let l = 0; l < layers; l++) {
+      const k = 1 - l / layers, lh = h / layers;
+      const lw = w * (0.45 + 0.55 * k), ld = d * (0.55 + 0.45 * k);
+      const cx = (b.rnd() - 0.5) * 0.4, cz = (b.rnd() - 0.5) * 0.3;
+      b.rbox(lw, lh * 1.05, ld, cx, lh * (l + 0.5), cz, (b.rnd() - 0.5) * 0.08, (b.rnd() - 0.5) * 0.3, (b.rnd() - 0.5) * 0.08, PATCH[l % PATCH.length]);
+      // sheets / plates slumped against the layer edges: breaks the stacked-box silhouette into a heap
+      for (const sx of [-1, 1]) b.rbox(0.9 + b.rnd() * 0.8, 0.08, ld * 0.8, cx + sx * (lw / 2 + 0.15), lh * (l + 0.4), cz, 0, 0, sx * (0.9 + b.rnd() * 0.4), PATCH[(l + 3) % PATCH.length]);
+      // bale bands
+      b.rbox(lw + 0.04, 0.06, ld + 0.04, cx, lh * (l + 0.85), cz, 0, 0, 0, 0x2a2826);
+    }
+    // rubble skirt around the base (low, inside / just outside the footprint)
+    for (let i = 0; i < 14; i++) {
+      const a = (i / 14) * Math.PI * 2, x = Math.cos(a) * w * 0.5, z = Math.sin(a) * d * 0.5;
+      b.rbox(0.6 + b.rnd() * 0.8, 0.3 + b.rnd() * 0.4, 0.5 + b.rnd() * 0.5, x * 0.95, 0.25, z * 0.95, (b.rnd() - 0.5) * 0.6, b.rnd() * 3, (b.rnd() - 0.5) * 0.6, PATCH[i % PATCH.length]);
+    }
+    // a crushed car shell half buried on the west flank, tyres, girders sticking out
+    b.rbox(2.6, 1.0, 1.5, -w * 0.32, 1.6, 0.4, 0.2, 0.3, -0.35, 0x5a6a72);
+    b.rbox(1.4, 0.6, 1.3, -w * 0.32 + 0.2, 2.2, 0.4, 0.2, 0.3, -0.35, 0x3a4a52);
+    for (let i = 0; i < 5; i++) b.shape(cylGeo(0.38, 0.24, 12), (b.rnd() - 0.5) * w * 0.7, 0.5 + b.rnd() * h * 0.6, d * 0.42, Math.PI / 2 + (b.rnd() - 0.5) * 0.8, b.rnd() * 3, 0, 0x1c1c1e);
+    b.rbox(0.25, 0.25, 4.5, w * 0.36, h * 0.62, 0.2, 0.5, 0.4, 0, 0x6a4a30);
+    b.rbox(0.22, 0.22, 3.6, -w * 0.12, h * 0.8, -0.3, -0.6, -0.5, 0.2, 0x5a4a38);
+    // dumped lower-class robot bodies on the flanks (what the collection truck did not take)
+    for (const [x, y, yaw] of [[w * 0.22, h * 0.45, 0.4], [-w * 0.05, h * 0.25, -0.8], [w * 0.4, h * 0.18, 2.1]]) {
+      b.rbox(0.7, 0.35, 0.5, x, y, d * 0.46, 0.4, yaw, 0, 0x6a5040);
+      b.rbox(0.32, 0.3, 0.3, x + Math.cos(yaw) * 0.55, y + 0.1, d * 0.46 - Math.sin(yaw) * 0.55, 0.4, yaw, 0, 0x5c5e5a);
+      b.rbox(0.6, 0.12, 0.12, x - Math.cos(yaw) * 0.5, y - 0.1, d * 0.5, 0.2, yaw + 0.6, 0.3, 0x4a4e52);
+    }
+    // flat landing slab on top (y = h) + a bent railing post
+    b.rbox(2.6, 0.18, 2.0, 0.3, h - 0.05, 0.1, 0.03, 0.15, -0.02, 0x4a4e52);
+    b.rbox(2.65, 0.05, 2.05, 0.3, h + 0.04, 0.1, 0.03, 0.15, -0.02, 0x6e7276);
+    b.rbox(0.1, 1.4, 0.1, 1.5, h + 0.5, -0.7, 0.3, 0, 0.4, 0x3a3634);
+  },
+
+  supplyLamp(b, p) {
+    // a dead slum street lamp (no power reaches the lower city): the bulb is a beacon that lights up
+    // when the refinery stops and the supply opens (SLUM_ANIMS)
+    const h = p.h ?? 4.2;
+    b.box(0.5, 0.25, 0.5, 0, 0.12, 0, 0x3a3634);
+    b.rbox(0.14, h, 0.14, 0, h / 2, 0, 0, 0, 0.03, 0x4a4640);
+    b.box(1.0, 0.12, 0.14, 0.4, h, 0, 0x4a4640);
+    b.box(0.5, 0.16, 0.36, 0.8, h - 0.1, 0, 0x2a2826);
+    b.rbox(0.04, 1.4, 0.04, 0.1, h - 0.9, 0.08, 0.5, 0, 0, 0x1c1c1c); // dangling cable
+  },
+};
+
+/** Phase 9: animated pieces of slum kinds (beacons that react to setRefinery). */
+export const SLUM_ANIMS: Record<string, (p: PropDef) => PropAnim[]> = {
+  supplyLamp(p) {
+    const h = p.h ?? 4.2, r = p.rot ?? 0;
+    return [{ type: 'beacon', x: p.x + 0.8 * Math.cos(r), y: h - 0.22, z: p.z - 0.8 * Math.sin(r), color: 0x24201c, open: 0xffe0a0, w: 0.46, h: 0.1, d: 0.32, yaw: r, pool: 3.2 }];
   },
 };
 
