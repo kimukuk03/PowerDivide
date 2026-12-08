@@ -230,6 +230,8 @@ export class SovereignBrain implements BossBrain {
     else e.bossMove(-tz * this.strafe, tx * this.strafe, 0.4);
   }
 
+  private lastRanged: MoveName = 'none';
+
   private choose(dist: number, p2: boolean) {
     const t = this.target!;
     const sees = this.e.bossSees(t);
@@ -245,8 +247,11 @@ export class SovereignBrain implements BossBrain {
     // the charged beam is her signature: random, but never more than 5 ranged moves without it
     this.sinceCharge++;
     if (this.last !== 'charge' && dist > 7 && (r < (p2 ? 0.28 : 0.18) || this.sinceCharge > 5)) { this.sinceCharge = 0; this.start('charge'); return; }
-    let m = opts[(Math.random() * opts.length) | 0];
+    // Phase 9: ranged picks rotate (the same beam twice in a row is rare), so palm / volley / sweep all come up
+    const fresh = opts.filter((o) => o !== this.lastRanged);
+    let m = fresh[(Math.random() * fresh.length) | 0];
     if (m === this.last && Math.random() < 0.6) m = opts[(Math.random() * opts.length) | 0];
+    this.lastRanged = m;
     this.start(m);
   }
 

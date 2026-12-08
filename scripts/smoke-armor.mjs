@@ -47,7 +47,10 @@ const PAGE = String.raw`(async () => {
   // ---- 3 prompt near a plate
   p.rig.armor.setCoverage(0.15); S(2);
   // (a plate that fits an empty slot: the replace flow is covered by its own prompt)
-  const gp = g.plates.list().find((q) => p.rig.armor.attachPlan(q.zone, q.tagId, q.module)?.mode === 'empty') ?? g.plates.list()[0];
+  const fits = () => g.plates.list().find((q) => p.rig.armor.attachPlan(q.zone, q.tagId, q.module)?.mode === 'empty');
+  // (which slots the 15 % start body has empty is random: if none of the fallen plates fits, start bare)
+  if (!fits()) { p.rig.armor.setCoverage(0); S(2); }
+  const gp = fits() ?? g.plates.list()[0];
   g.debugTeleport(gp.pos.x - 0.8, gp.pos.z); S(1); aimAt(gp.pos); S(2);
   const tg = p.interactTarget();
   const promptEl = document.getElementById('prompt');
