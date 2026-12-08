@@ -76,6 +76,7 @@ const HEADS: HeadKind[] = ['worker', 'raider', 'scavenger', 'warden', 'sentinel'
 const HEAD_LABEL: Record<HeadKind, string> = {
   worker: '범용 (플레이어)', raider: '레이더', scavenger: '스캐빈저', warden: '워든 (상층 경비)',
   sentinel: '센티널 (단안)', lantern: '랜턴 (정찰)', heavy: '중장',
+  hood: '두건 (빈민가 주민)', welder: '용접 마스크 (정비공)', brute: '불량배', crest: '장식 볏 (상류 시민)',
 };
 const MODE_LABEL: Record<Mode, string> = {
   single: '단일 모델', heads: '역할 머리 비교', legs: '하체 비교', weapons: '무기 조합 비교',

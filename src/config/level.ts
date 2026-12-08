@@ -35,8 +35,42 @@ export interface ZoneDef {
   small?: boolean;
 }
 
+/**
+ * Phase 7: social role of an NPC (config/roles.ts holds the relations / behaviour tuning).
+ *  resident   slum civilian majority: never starts fights, flees / hides from combat
+ *  mechanic   slum worker: works at a spot (cut / weld / carry), salvages ground plates for itself
+ *  thug       gangs in the danger alleys: threatens weak robots, warns then attacks the player
+ *  raider     opportunist (packHunter / scavenger archetypes): preys on weakened robots, loots fights
+ *  scavenger  avoids fights, picks over wrecks (archetype 'scavenger')
+ *  vigilante  protects residents: attacks thugs / raiders that hurt them; never the player unless attacked
+ *  laborer    industrial worker: non-combat, defends itself only
+ *  guard      facility / checkpoint guard: attacks intruders (the player) in its post area
+ *  soldier    upper-city military / purge squad: hostile to lower robots (the player)
+ *  citizen    upper-city civilian: non-combat
+ *  rival      legacy Phase 3-6 behaviour (territorial, hostile to the player and other factions)
+ */
+export type NpcRole = 'resident' | 'mechanic' | 'thug' | 'raider' | 'scavenger' | 'vigilante' | 'laborer' | 'guard' | 'soldier' | 'citizen' | 'rival';
+
+/**
+ * Phase 7: what a non-combat NPC does while nothing threatens it (needs `spot` or `route` where noted).
+ *  wander   around home              gather  picks through scrap around `spot` (work stance)
+ *  work     works at `spot` (bench)  weld    welds at `spot` (sparks)
+ *  carry    carries a load along `route` (2+ points, back and forth)
+ *  chat     stands at `spot` facing `spot.yaw` (put 2-3 chatters around one point facing each other)
+ *  fitPlate holds a plate to its body at `spot`  patrol walks `route` in a loop   post  stands guard at `spot`
+ */
+export type NpcActivity = 'wander' | 'gather' | 'work' | 'weld' | 'carry' | 'chat' | 'fitPlate' | 'patrol' | 'post';
+
 /** NPC spawn. `faction` defaults to the type id; same faction = allies. */
 export interface EnemySpawnDef {
+  /** Phase 7: social role (default: derived from type / archetype, see config/roles.ts roleOf). */
+  role?: NpcRole;
+  /** Phase 7: idle activity (default by role). */
+  activity?: NpcActivity;
+  /** Phase 7: activity anchor (bench, scrap pile, chat circle, guard post). yaw = facing (rad, 0 = +Z). */
+  spot?: { x: number; z: number; yaw?: number };
+  /** Phase 7: carry / patrol path (metres). */
+  route?: { x: number; z: number }[];
   type: string; x: number; z: number;
   faction?: string;
   /** Start battery fraction (default: type's random range). */

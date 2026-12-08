@@ -23,7 +23,8 @@ export const HEAD_SCALE = 1.3;
 
 type HeadFn = (head: THREE.Group, pal: Palette, key: string) => void;
 
-const HEADS: Record<HeadKind, HeadFn> = { worker, raider, scavenger, warden, sentinel, lantern, heavy };
+// Phase 7 stubs (art agent replaces hood / welder / brute / crest with real heads)
+const HEADS: Record<HeadKind, HeadFn> = { worker, raider, scavenger, warden, sentinel, lantern, heavy, hood: worker, welder: lantern, brute: raider, crest: warden };
 
 export function buildHead(kind: HeadKind, pal: Palette): THREE.Group {
   const outer = new THREE.Group();

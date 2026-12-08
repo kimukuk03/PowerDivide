@@ -408,5 +408,11 @@ export const KO_ENEMIES: Record<string, string> = {
   lancer: '창병',
   hopper: '호퍼',
   juggernaut: '저거노트',
+  resident: '빈민가 주민',
+  mechanic: '정비공',
+  thug: '불량배',
+  vigilante: '자경단',
+  laborer: '산업 노동자',
+  citizen: '상류 시민',
   player: '내 기체',
 };

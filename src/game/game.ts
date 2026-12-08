@@ -21,7 +21,7 @@ import { Ecosystem } from './ecosystem';
 import { ENEMIES } from '../config/enemies';
 import { Effects } from './effects';
 import { Enemy } from './enemy';
-import { buildLevel } from './level';
+import { buildLevel, type LevelRuntime } from './level';
 import { Occlusion } from './occlusion';
 import { Tutorial } from './tutorial';
 import { ArmorPickups } from './armorPickups';
@@ -32,6 +32,7 @@ import { Terrain } from './terrain';
 import { Audio } from '../core/audio';
 import { DEBUG_AVAILABLE, DebugState } from '../debug/flags';
 import { LIGHTING } from '../config/lighting';
+import { Atmosphere } from './atmosphere';
 
 type State = 'title' | 'playing' | 'gameover' | 'cleared';
 
@@ -78,6 +79,9 @@ export class Game {
   readonly progression: Progression;
   nav!: Nav;
   private sun: THREE.DirectionalLight;
+  readonly atmosphere: Atmosphere;
+  /** Phase 7: animated environment of the current run (game/level.ts). */
+  levelRuntime: LevelRuntime | null = null;
   private fill: THREE.DirectionalLight;
   private fillDir = new THREE.Vector3();
   private reticle: THREE.Group;
@@ -102,7 +106,8 @@ export class Game {
     this.scene.fog = new THREE.Fog(0x15171a, 35, 70);
     // Phase 6: brighter hemisphere + camera-side fill so joints / armour read at quarter-view scale
     const L = LIGHTING.phase6;
-    this.scene.add(new THREE.HemisphereLight(L.hemiSky, L.hemiGround, L.hemiIntensity));
+    const hemi = new THREE.HemisphereLight(L.hemiSky, L.hemiGround, L.hemiIntensity);
+    this.scene.add(hemi);
     this.fill = new THREE.DirectionalLight(L.fillColor, L.fillIntensity);
     this.fillDir.set(...L.fillDir).normalize();
     this.scene.add(this.fill, this.fill.target);
@@ -113,6 +118,8 @@ export class Game {
     sc.left = -22; sc.right = 22; sc.top = 22; sc.bottom = -22; sc.near = 1; sc.far = 80;
     this.sun.shadow.bias = -0.0005;
     this.scene.add(this.sun, this.sun.target);
+    // Phase 7: region sky / fog / light presets (config/atmosphere.ts)
+    this.atmosphere = new Atmosphere(this.scene, hemi, this.sun, this.fill);
 
     this.camera = new CameraRig(container.clientWidth / container.clientHeight);
     this.input = new Input(this.renderer.domElement);
@@ -160,7 +167,7 @@ export class Game {
     this.terrain = new Terrain(this);
     this.level = this.mode === 'test' ? TEST_LEVEL : CAMPAIGN_LEVEL;
     const L = this.level;
-    buildLevel(this.world, this.terrain, L);
+    this.levelRuntime = buildLevel(this.world, this.terrain, L);
     this.occlusion = new Occlusion(this.world);
     this.nav = new Nav(this.terrain, L.bounds);
     this.stats = { kills: 0, time: 0 };
@@ -169,6 +176,7 @@ export class Game {
     this.noises = [];
     this.enemies = L.enemies.map((e) => new Enemy(this, e.type, e.x, e.z, {
       faction: e.faction, battery01: e.battery01, loadout: e.loadout, archetype: e.archetype, pack: e.pack, hp01: e.hp01, armor: e.armor,
+      role: e.role, activity: e.activity, spot: e.spot, route: e.route,
     }));
     for (const e of this.enemies) if (e.packKey) this.packs.register(e, e.packKey);
     this.refreshRobots();
@@ -184,6 +192,7 @@ export class Game {
     for (const b of L.batteries) this.pickups.addResource('battery', b.amount, new THREE.Vector3(b.x, 0, b.z), false, true);
     for (const s of L.scrap) this.pickups.addResource('steel', s.amount, new THREE.Vector3(s.x, 0, s.z), false, true);
     this.camera.snapTo(this.player.pos);
+    this.atmosphere.reset(L);
     this.hud.reset();
     this.tutorial = this.mode === 'campaign' ? new Tutorial(this) : null;
     this.deadT = 0;
@@ -311,6 +320,8 @@ export class Game {
     this.occlusion?.update(this.camera.camera, this.player.pos, dt);
     // re-raycast with this frame's final camera so the reticle/aim never lags a frame
     this.updateAim();
+    this.atmosphere.update(dt, this.player.pos);
+    this.levelRuntime?.update(dt, this.player.pos);
     this.sun.position.set(this.player.pos.x + 12, 25, this.player.pos.z + 8);
     this.sun.target.position.set(this.player.pos.x, 0, this.player.pos.z);
     this.fill.target.position.set(this.player.pos.x, 0, this.player.pos.z);

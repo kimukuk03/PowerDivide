@@ -20,6 +20,7 @@ import type { Loadout } from './weapons/types';
 import type { Wreck } from './wreck';
 import type { PartPickup, Resource } from './pickups';
 import type { NpcArchetype } from './combat';
+import type { NpcActivity, NpcRole } from '../config/level';
 import { deriveCombat, legsScore, npcUpkeep, weaponScore, type NpcCombat } from './npc/loadout';
 import type { Pack } from './npc/pack';
 import { forageable } from './npc/forage';
@@ -40,6 +41,11 @@ export interface EnemySpawnOpts {
   hp01?: number;
   /** Phase 6.1: starting armour plate coverage 0..1 (default: random by tier). */
   armor?: number;
+  /** Phase 7: social role / idle activity (config/level.ts NpcRole, NpcActivity). */
+  role?: NpcRole;
+  activity?: NpcActivity;
+  spot?: { x: number; z: number; yaw?: number };
+  route?: { x: number; z: number }[];
 }
 
 /** Attack execution sub-state (runs inside fight / hunt, and with the free arm while grafting). */

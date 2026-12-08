@@ -177,9 +177,36 @@ export const isSoftwareRenderer = (r) => !r || r === 'none' || /swiftshader|llvm
  * Launches a headless browser. GPU first; returns { cdp, renderer, gpu, stop }.
  * software: 'fallback' (default) | 'never' | 'force'.
  */
+/**
+ * Phase 7: machine-wide browser lock (os.tmpdir()/pd-browser.lock holding the owner PID). Heavy
+ * browser tests from parallel agents / worktrees therefore always run one after another. A lock
+ * whose PID is no longer alive is taken over. Released at cleanup.
+ */
+const LOCK = path.join(os.tmpdir(), 'pd-browser.lock');
+function pidAlive(pid) { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } }
+async function acquireBrowserLock(log) {
+  const t0 = Date.now();
+  let said = false;
+  for (;;) {
+    try {
+      fs.writeFileSync(LOCK, String(process.pid), { flag: 'wx' });
+      onCleanup(() => { try { if (fs.readFileSync(LOCK, 'utf8') === String(process.pid)) fs.unlinkSync(LOCK); } catch { /* gone */ } });
+      return;
+    } catch {
+      let owner = 0;
+      try { owner = +fs.readFileSync(LOCK, 'utf8'); } catch { continue; }
+      if (!owner || owner === process.pid || !pidAlive(owner)) { try { fs.unlinkSync(LOCK); } catch { /* raced */ } continue; }
+      if (!said) { log(`waiting for another test browser (pid ${owner}) to finish — browser tests run one at a time`); said = true; }
+      if (Date.now() - t0 > 30 * 60 * 1000) throw new Error('browser lock: waited 30 min');
+      await sleep(2000);
+    }
+  }
+}
+
 export async function launch({ width = 1600, height = 900, software = process.env.PD_SOFTWARE_GL === '1' ? 'force' : 'fallback', log = console.log } = {}) {
   const exe = BROWSERS.find((p) => fs.existsSync(p));
   if (!exe) throw new Error('Chrome / Edge not found');
+  await acquireBrowserLock(log);
   if (software !== 'force') {
     const b = await startBrowser(exe, { width, height, software: false, log });
     const renderer = await b.cdp.evaluate(RENDERER_JS).catch(() => 'none');

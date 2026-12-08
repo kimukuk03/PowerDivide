@@ -11,7 +11,16 @@ import { t } from '../i18n';
  * Everything here is created fresh per run (the world group is disposed on restart),
  * so materials/geometries are not cached at module level.
  */
-export function buildLevel(world: THREE.Group, terrain: Terrain, L: LevelDef) {
+/**
+ * Phase 7: per-run animated environment (conveyors, furnace glow, cranes...). `update` is called by
+ * the game every rendered frame (dt = real frame time, also while paused); everything it moves is
+ * visual only. Disposed with the world group.
+ */
+export interface LevelRuntime {
+  update(dt: number, focus: THREE.Vector3): void;
+}
+
+export function buildLevel(world: THREE.Group, terrain: Terrain, L: LevelDef): LevelRuntime | null {
   const B = L.bounds;
   const W = B.maxX - B.minX, D = B.maxZ - B.minZ;
   const cx = (B.minX + B.maxX) / 2, cz = (B.minZ + B.maxZ) / 2;
@@ -109,6 +118,7 @@ export function buildLevel(world: THREE.Group, terrain: Terrain, L: LevelDef) {
     junk.box(s * 1.6, s * 0.4, s, x, s * 0.2, z, rnd() * Math.PI, 0x4a4640);
   }
   world.add(junk.build({ roughness: 0.9 }, false));
+  return null;
 }
 
 // ---------------------------------------------------------------- road
