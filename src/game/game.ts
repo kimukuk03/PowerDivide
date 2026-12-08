@@ -382,6 +382,7 @@ export class Game {
     const boss = this.state === 'playing' ? this.bosses.hudBoss : null;
     this.hud.bossBar(boss);
     document.getElementById('objective')?.classList.toggle('under-boss', !!boss);
+    document.getElementById('tutorial')?.classList.toggle('under-boss', !!boss);
     if (this.state === 'playing') {
       this.labels.update(this.enemies.map((e) => e.statusInfo()), this.camera.camera, this.player.pos, this.container.clientWidth, this.container.clientHeight);
     }
