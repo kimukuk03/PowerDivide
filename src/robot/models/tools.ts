@@ -252,8 +252,9 @@ function autocannon(ctx: ToolCtx): ToolModel {
   g.add(m(cyl(0.12, 0.13, 0.06, 12), k.dark, 0, -0.3, 0));
   // recoiling barrel assembly
   const barrel = new THREE.Group();
+  const heatMat = heatMaterial();
   barrel.add(m(cyl(0.085, 0.085, 0.16, 12), k.body2, 0, -0.38, 0));        // jacket
-  barrel.add(m(cyl(0.055, 0.055, 0.14, 10), k.dark, 0, -0.52, 0));         // bare barrel
+  barrel.add(m(cyl(0.055, 0.055, 0.14, 10), heatMat, 0, -0.52, 0));         // bare barrel (heats up)
   barrel.add(m(bbox(0.2, 0.08, 0.13, 0.012), k.dark, 0, -0.6, 0));          // muzzle brake
   barrel.add(m(box(0.21, 0.03, 0.05), k.inner, 0, -0.6, 0, 0, 0, 0, false)); // brake ports
   barrel.add(m(box(0.1, 0.03, 0.135), k.paint, 0, -0.43, 0, 0, 0, 0, false));
@@ -265,7 +266,7 @@ function autocannon(ctx: ToolCtx): ToolModel {
   else g.add(m(box(0.34, 0.025, 0.38), k.trim, 0, -0.27, 0, 0, 0, 0, false));
   const muzzle = node(g, 0, -0.64, 0);
   return {
-    object: g, muzzle, tip: muzzle, glow: [k.paint], fx: { core: barrel },
+    object: g, muzzle, tip: muzzle, glow: [k.paint], fx: { core: barrel }, heatMats: [heatMat],
     update(u) {
       barrel.position.y = 0.13 * recoil(sinceKick(g, u), 0.22);
     },
@@ -419,6 +420,47 @@ function shield(ctx: ToolCtx): ToolModel {
 }
 
 // ------------------------------------------------------------------ registry
+// ------------------------------------------------------------------ machine gun (mg_arm, Phase 6.1)
+/** Dark gunmetal barrel material the rig heats (emissive) - one per tool instance. */
+function heatMaterial() {
+  return stdMat(0x34363a, { roughness: 0.5, metalness: 0.7, emissive: 0x000000 });
+}
+
+/**
+ * Belt-fed machine gun: compact receiver on the wrist, ammo box on the outer side with a hanging
+ * belt, perforated cooling jacket around a long barrel (heats up red), conical flash hider.
+ * fx.barrel = vibrating barrel group (rapid recoil), heatMats = barrel + jacket holes.
+ */
+function machineGun(ctx: ToolCtx): ToolModel {
+  const g = new THREE.Group();
+  const k = mats(ctx);
+  const s = ctx.side;
+  const heat = heatMaterial();
+  collar(g, k, 0.09);
+  g.add(m(bbox(0.22, 0.3, 0.26, 0.025), k.body, 0, -0.18, 0));               // receiver
+  g.add(m(box(0.23, 0.04, 0.27), k.paint, 0, -0.06, 0, 0, 0, 0, false));
+  g.add(m(bbox(0.16, 0.16, 0.2, 0.015), k.body2, s * 0.2, -0.16, -0.02));      // ammo box
+  g.add(m(box(0.03, 0.12, 0.16), k.paint, s * 0.285, -0.16, -0.02, 0, 0, 0, false));
+  for (let i = 0; i < 5; i++) g.add(m(box(0.03, 0.04, 0.025), k.trim, s * (0.12 - i * 0.02), -0.255 - i * 0.012, 0.11 - i * 0.004, 0.3, 0, 0, false)); // belt links
+  g.add(m(box(0.05, 0.1, 0.06), k.dark, 0, -0.18, -0.16));                    // rear grip / buffer
+  const barrel = new THREE.Group();
+  barrel.add(m(cyl(0.07, 0.07, 0.34, 12), k.dark, 0, -0.5, 0));                // jacket
+  for (let i = 0; i < 4; i++) barrel.add(m(cyl(0.072, 0.072, 0.025, 12), heat, 0, -0.38 - i * 0.075, 0, 0, 0, 0, false)); // hot vent rings
+  barrel.add(m(cyl(0.032, 0.032, 0.16, 8), heat, 0, -0.74, 0));               // bare barrel tip
+  barrel.add(m(cyl(0.05, 0.034, 0.08, 8), k.inner, 0, -0.84, 0));             // flash hider
+  g.add(barrel);
+  if (k.up) g.add(m(box(0.03, 0.22, 0.03), k.trim, 0, -0.18, 0.135, 0, 0, 0, false));
+  const muzzle = node(g, 0, -0.88, 0);
+  return {
+    object: g, muzzle, tip: muzzle, glow: [k.paint], fx: { barrel }, heatMats: [heat],
+    update(u) {
+      const r = recoil(sinceKick(g, u), 0.06);
+      barrel.position.y = 0.03 * r;
+      barrel.position.x = (Math.random() - 0.5) * 0.012 * r;
+    },
+  };
+}
+
 const ARM: ArmFrameSpec = { upperLen: 0.46, foreLen: 0.44, forearm: 'full' };
 
 export const TOOL_SPECS: Record<string, ToolSpec> = {
@@ -434,6 +476,8 @@ export const TOOL_SPECS: Record<string, ToolSpec> = {
   // wrist -0.64 (breech sleeves the bare forearm), muzzle -0.64 -> -1.28
   blaster_arm: { frame: { upperLen: 0.4, foreLen: 0.24, forearm: 'none', heavy: true }, build: autocannon },
   shield_arm: { frame: ARM, build: shield },
+  // wrist -0.84, muzzle -0.88 -> -1.72
+  mg_arm: { frame: { upperLen: 0.46, foreLen: 0.38, forearm: 'light' }, build: machineGun },
 };
 
 // ------------------------------------------------------------------ held scrap plate

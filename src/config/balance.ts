@@ -44,8 +44,8 @@ export const BALANCE = {
   camera: {
     fov: 40,
     /** Downward angle in degrees (45-55 recommended). */
-    pitchDeg: 52,
-    distance: 20,
+    pitchDeg: 45,
+    distance: 19,
     minDistance: 13,
     maxDistance: 28,
     zoomStep: 1.6,

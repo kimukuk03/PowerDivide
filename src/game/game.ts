@@ -156,7 +156,7 @@ export class Game {
     this.progression.reset(L);
     this.noises = [];
     this.enemies = L.enemies.map((e) => new Enemy(this, e.type, e.x, e.z, {
-      faction: e.faction, battery01: e.battery01, loadout: e.loadout, archetype: e.archetype, pack: e.pack, hp01: e.hp01,
+      faction: e.faction, battery01: e.battery01, loadout: e.loadout, archetype: e.archetype, pack: e.pack, hp01: e.hp01, armor: e.armor,
     }));
     for (const e of this.enemies) if (e.packKey) this.packs.register(e, e.packKey);
     this.refreshRobots();

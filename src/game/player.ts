@@ -89,7 +89,7 @@ export class Player implements WeaponOwner, Combatant {
   battery: number = BALANCE.battery.start;
   durability: number = BALANCE.durability.start;
   steel: number = BALANCE.steel.start;
-  loadout: Loadout = { armL: 'basic_arm', armR: 'basic_arm', extra: null, legs: 'legs_biped' };
+  loadout: Loadout = { armL: 'basic_arm', armR: 'basic_arm', extra: null, legs: 'legs_biped', core: 'core_junk' };
   /** Phase 4: items held in each hand (scrap plate). The arm part stays installed underneath. */
   held: HeldItems = { armL: null, armR: null };
   arms: Record<ArmSlot, ArmRuntime> = { armL: newArmRuntime(), armR: newArmRuntime() };
@@ -139,6 +139,8 @@ export class Player implements WeaponOwner, Combatant {
   get airborne() { return this.loco.airborne; }
 
   hp01() { return Math.max(0, this.durability / BALANCE.durability.max); }
+  /** Phase 6.1: overdrive core heat 0..1. */
+  coreHeat01() { return 0; }
   battery01() { return Math.max(0, this.battery / BALANCE.battery.max); }
   /** Rough strength for NPC decisions: durability x sustained DPS of both arms. */
   combatPower() {
@@ -226,7 +228,7 @@ export class Player implements WeaponOwner, Combatant {
     const legs = this.legs;
     const loco = stepLocomotion(legs, this.loco, this.pos, {
       move: mv,
-      ability: input.wasPressed('ShiftLeft') || input.wasPressed('ShiftRight'),
+      overdrive: false,
       locked: !!this.action,
       speedMul: shieldMoveMul(this.loadout, this.arms, this.held),
       aimYaw: this.aimYaw,
@@ -236,17 +238,15 @@ export class Player implements WeaponOwner, Combatant {
       effects: this.game.effects,
       spend: (n) => this.drain(n),
       moveDrainMul: BALANCE.battery.playerMoveMul,
-      onRam: (dir) => this.ramContact(dir),
     }, dt);
     this.lastLoco = loco;
     if (loco.iFrames > 0) this.iFrames = Math.max(this.iFrames, loco.iFrames);
-    if (loco.abilityStarted) this.game.audio.play(legs.ability.kind === 'ram' ? 'crush' : legs.ability.kind === 'dash' ? 'shot' : 'boost');
 
     // knockback (separate from chassis velocity)
     if (this.knock.lengthSq() > 1e-4) {
       this.pos.addScaledVector(this.knock, dt);
       this.knock.multiplyScalar(Math.exp(-9 * dt));
-      if (this.loco.airborne <= 0) resolveCircle(this.pos, this.radius, this.game.obstacles, groundBlocks(legs));
+      resolveCircle(this.pos, this.radius, this.game.obstacles, groundBlocks(legs));
     }
 
     // Phase 6: legs heading policy (backpedal / strafe twist limit) lives in the rig (anim/bodyPose.ts).
@@ -281,12 +281,10 @@ export class Player implements WeaponOwner, Combatant {
     if (!this.stepDebugClip(dt)) {
       this.rig.update(dt, {
         speed: loco.speed, speed01: clamp(loco.speed01, 0, 1.5), moveYaw: legYaw, aimYaw: this.aimYaw,
-        airborne: Math.max(this.loco.airborne, this.ride), ability: loco.abilityActive, instantLegs: loco.instantHeading,
+        airborne: legs.kind === 'thruster' ? this.loco.airborne + this.ride : Math.max(this.loco.airborne, this.ride), ability: loco.abilityActive, instantLegs: loco.instantHeading,
       });
     }
     this.rig.setCoreLevel(this.battery / BALANCE.battery.max);
-    // blink during dash i-frames
-    this.rig.root.visible = !(legs.ability.kind === 'dash' && loco.abilityActive && Math.floor(this.loco.abilityT * 40) % 2 === 0);
 
     // --- death ---
     if (this.battery <= 0) this.die('power');
@@ -294,7 +292,7 @@ export class Player implements WeaponOwner, Combatant {
   }
 
   /** Tracked ram: shove and lightly damage robots in front. */
-  private ramContact(dir: THREE.Vector3) {
+  ramContact(dir: THREE.Vector3) {
     for (const e of this.game.enemies) {
       if (!e.alive) continue;
       const dx = e.pos.x - this.pos.x, dz = e.pos.z - this.pos.z;
@@ -406,7 +404,6 @@ export class Player implements WeaponOwner, Combatant {
 
     if (input.wasPressed('KeyE')) {
       if (this.menu) { this.menu = null; return; }
-      if (this.loco.airborne > 0) return;
       const target = this.interactTarget();
       if (target?.kind === 'part' && target.pickup.def.held) {
         const p = target.pickup;
@@ -597,7 +594,7 @@ export class Player implements WeaponOwner, Combatant {
       return Math.hypot(this._src.x - this.pos.x, this._src.z - this.pos.z) <= R;
     };
     let w: Wreck | null = null;
-    if (this.loco.airborne <= 0) w = g.wrecks.nearest(this.pos, R + 1.5, (x) => x.battery >= 0.5 && inRange(x));
+    w = g.wrecks.nearest(this.pos, R + 1.5, (x) => x.battery >= 0.5 && inRange(x));
     if (w) {
       const room = BALANCE.battery.max - this.battery;
       if (room >= 0.5) {

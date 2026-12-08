@@ -30,9 +30,12 @@ const RUST = new THREE.Color(0x8c5230);
 /** Lazily created material set for ONE robot body or ONE arm part. */
 export class Palette {
   readonly up: boolean;
+  /** Phase 6.1: industrial tier (between salvaged lower and clean upper). */
+  readonly mid: boolean;
   private mats = new Map<MatKey, THREE.MeshStandardMaterial>();
   constructor(readonly look: RobotLook) {
     this.up = look.tier === 'upper';
+    this.mid = look.tier === 'mid';
   }
 
   get(k: MatKey): THREE.MeshStandardMaterial {
@@ -236,6 +239,8 @@ export const geoCacheSize = () => CACHE.size;
 function instantiate(set: GeoSet, pal: Palette, parent: THREE.Object3D) {
   for (const [mk, geo] of set) {
     const mesh = new THREE.Mesh(geo, pal.get(mk as MatKey));
+    // Phase 6.1 contract: armour recolouring (donor paint) swaps materials by this key.
+    mesh.userData.mk = mk;
     // emissive accents / tiny trims do not need to cast shadows
     const small = mk === 'eye' || mk === 'glow' || mk === 'lamp' || mk === 'paint';
     mesh.castShadow = !small;

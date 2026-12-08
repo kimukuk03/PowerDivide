@@ -35,6 +35,8 @@ export interface EnemySpawnOpts {
   pack?: string;
   /** Starting hp fraction (test scenes: a pre-wounded heavy). */
   hp01?: number;
+  /** Phase 6.1: starting armour plate coverage 0..1 (default: random by tier). */
+  armor?: number;
 }
 
 /** Attack execution sub-state (runs inside fight / hunt, and with the free arm while grafting). */
@@ -184,7 +186,6 @@ export class Enemy implements Combatant {
   private navAge = 0;
   private navCd = 0;
   private navStuck = 0;
-  private boostT = 2 + Math.random() * 3;
   private lastPos = new THREE.Vector3();
   private ride = 0;
   private wantMove = new THREE.Vector3();
@@ -224,7 +225,7 @@ export class Enemy implements Combatant {
     this.faction = opts.faction ?? type;
     this.loadout = {
       armL: def.parts.armL ?? null, armR: def.parts.armR ?? null,
-      extra: def.parts.extra ?? null, legs: def.parts.legs ?? null, ...opts.loadout,
+      extra: def.parts.extra ?? null, legs: def.parts.legs ?? null, core: def.parts.core ?? 'core_common', ...opts.loadout,
     };
     this.batteryMax = def.battery.max;
     this.battery = this.batteryMax * clamp(opts.battery01 ?? rand(def.battery.start[0], def.battery.start[1]), 0, 1);
@@ -236,7 +237,7 @@ export class Enemy implements Combatant {
     this.combat = deriveCombat(def, this.loadout);
     this.cooldowns = this.combat.attacks.map(() => 0.5 + Math.random());
     this.loco = createLocoState(this.pos, this.facing);
-    this.locoIn = { move: this.wantMove, ability: false, locked: false, speedMul: 1, aimYaw: 0 };
+    this.locoIn = { move: this.wantMove, overdrive: false, locked: false, speedMul: 1, aimYaw: 0 };
     this.locoEnv = {
       terrain: game.terrain, radius: def.radius, effects: game.effects,
       spend: (n) => { this.battery -= n * NPC.locoDrainMul; },
@@ -1364,7 +1365,6 @@ export class Enemy implements Combatant {
     this.teleCone.geometry = coneGeometry(this.combat.meleeArcDeg);
     if (this.combat.legs !== legsBefore) {
       this.loco.data = {};
-      this.loco.abilityT = 0;
       this.loco.airborne = 0;
     }
   }
@@ -1462,7 +1462,7 @@ export class Enemy implements Combatant {
         const mayMelee = !pack || pack.holdsStrike(this);
         for (let i = 0; i < atks.length; i++) {
           const a = atks[i];
-          if (this.cooldowns[i] > 0 || this.loco.airborne > 0 || a.slot === blocked) continue;
+          if (this.cooldowns[i] > 0 || a.slot === blocked) continue;
           if (a.kind === 'melee' && !mayMelee) continue;
           const reach = a.kind === 'melee' ? a.range * this.def.scale * 0.5 + t.radius + this.radius * 0.5 : a.range;
           if (dist <= reach && (a.kind === 'melee' || this.hasLineOfSight(t))) {
@@ -1489,11 +1489,6 @@ export class Enemy implements Combatant {
         } else {
           const stop = this.meleeRange() * 0.6 + t.radius;
           if (dist > stop) { this.wantMove.copy(toward); this.navTo(t.pos.x, t.pos.z); }
-        }
-        // thruster robots hop to reposition now and then
-        if (this.combat.legs.ability.kind === 'boost') {
-          this.boostT -= dt;
-          if (this.boostT <= 0 && this.wantMove.lengthSq() > 0) { this.useAbility = true; this.boostT = 4 + Math.random() * 3; }
         }
         break;
       }
@@ -1654,7 +1649,7 @@ export class Enemy implements Combatant {
       // hits every hostile robot inside the arc
       const halfArc = THREE.MathUtils.degToRad(a.arcDeg) / 2;
       for (const r of g.robots()) {
-        if (r === this || !isHostile(this, r) || r.airborne >= 1) continue;
+        if (r === this || !isHostile(this, r) || r.airborne >= 2) continue;
         const dx = r.pos.x - this.pos.x, dz = r.pos.z - this.pos.z;
         const d = Math.hypot(dx, dz);
         if (d > reach + r.radius) continue;
@@ -1688,7 +1683,7 @@ export class Enemy implements Combatant {
     let len = raycastBoxes(from.x, from.y, from.z, dir.x, dir.z, a.range, g.obstacles).dist;
     let hit: Combatant | null = null;
     for (const r of g.robots()) {
-      if (r === this || !isHostile(this, r) || r.airborne >= 1) continue;
+      if (r === this || !isHostile(this, r) || r.airborne >= 2) continue;
       const rx = r.pos.x - from.x, rz = r.pos.z - from.z;
       const along = rx * dir.x + rz * dir.z;
       if (along <= 0 || along >= len) continue;
@@ -1754,18 +1749,18 @@ export class Enemy implements Combatant {
       this.applyNav(dt);
     }
     this.lastPos.copy(this.pos);
-    this.locoIn.ability = this.useAbility;
+    this.locoIn.overdrive = this.useAbility;
     this.locoIn.speedMul = (this.combat.speed / legs.maxSpeed) * this.speedMul;
     this.locoIn.aimYaw = this.facing;
     const loco = stepLocomotion(legs, this.loco, this.pos, this.locoIn, this.locoEnv, dt);
     if (this.knock.lengthSq() > 1e-4) {
       this.pos.addScaledVector(this.knock, dt);
       this.knock.multiplyScalar(Math.exp(-8 * dt));
-      if (this.loco.airborne <= 0) resolveCircle(this.pos, this.radius, g.obstacles, groundBlocks(legs));
+      resolveCircle(this.pos, this.radius, g.obstacles, groundBlocks(legs));
     }
     // simple unstick: if pushing into a wall, slide sideways for a moment
     const expected = this.combat.speed * this.speedMul * dt;
-    if (this.wantMove.lengthSq() > 0 && this.pos.distanceTo(this.lastPos) < expected * 0.25 && this.loco.airborne <= 0) {
+    if (this.wantMove.lengthSq() > 0 && this.pos.distanceTo(this.lastPos) < expected * 0.25) {
       this.stuckT += dt;
       if (this.stuckT > 0.4) {
         this.knock.set(-this.wantMove.z * this.strafeDir, 0, this.wantMove.x * this.strafeDir).multiplyScalar(3);
@@ -1781,7 +1776,7 @@ export class Enemy implements Combatant {
     this.rig.setDamage(Math.max(0, this.hp) / this.def.hp, this.lastHitDir);
     this.rig.update(dt, {
       speed: loco.speed, speed01: clamp(loco.speed01, 0, 1.5), moveYaw, aimYaw: this.facing,
-      airborne: Math.max(this.loco.airborne, this.ride), ability: loco.abilityActive, instantLegs: loco.instantHeading,
+      airborne: legs.kind === 'thruster' ? this.loco.airborne + this.ride : Math.max(this.loco.airborne, this.ride), ability: loco.abilityActive, instantLegs: loco.instantHeading,
     });
   }
 

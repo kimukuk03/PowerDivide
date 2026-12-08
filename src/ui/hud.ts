@@ -3,8 +3,7 @@ import { PARTS, type SlotId } from '../config/parts';
 import { effectiveWeapon, loadoutUpkeep, partUpkeep, type InteractTarget, type Loadout, type Menu, type Player, type RemoveOption } from '../game/player';
 import type { Wreck } from '../game/wreck';
 import { formatTime } from '../core/utils';
-import { abilityReady01 } from '../game/locomotion';
-import { abilityName, applyStaticText, enemyName, partDesc, partName, slotLabel, t } from '../i18n';
+import { applyStaticText, enemyName, partDesc, partName, slotLabel, t } from '../i18n';
 import { versionLine } from '../version';
 import type { Progression } from '../game/progression';
 
@@ -176,10 +175,11 @@ export class Hud {
     const legsId = p.loadout.legs ?? 'legs_biped';
     const legs = PARTS[legsId].legs!;
     const legsTag = busySlot === 'legs' ? `  ${busyTag}`
-      : p.lastLoco?.abilityActive ? `  ${t('tag.ability', { name: abilityName(legs.ability.kind) })}` : '';
+      : p.lastLoco?.abilityActive ? `  ${t('tag.overdrive')}` : '';
     this.set('legs-name', partName(legsId) + legsTag);
     this.set('legs-stats', `${legsSummary(legsId)} · ${upkeepShort(legsId)}`);
-    $('legs-cd').style.width = `${clamp01(abilityReady01(legs, p.loco)) * 100}%`;
+    $('legs-cd').style.width = `${clamp01(1 - p.coreHeat01()) * 100}%`;
+    void legs;
     $('legs-row').classList.toggle('busy', busySlot === 'legs');
 
     // install / grab / detach progress (ejection is instant: no bar)
@@ -311,8 +311,7 @@ function legsSummary(id: string) {
   if (l.roughMul < 0.7) traits.push(t('legs.rough'));
   if (l.passes.includes('low')) traits.push(t('legs.low'));
   if (l.crushes) traits.push(t('legs.crush'));
-  if (l.ability.kind === 'boost') traits.push(t('legs.hop'));
-  traits.push(t('legs.ability', { name: abilityName(l.ability.kind), cd: l.ability.cooldown, e: l.ability.energy }));
+  if (l.kind === 'thruster') traits.push(t('legs.hop'));
   return traits.join(' · ');
 }
 
@@ -329,7 +328,7 @@ function describeMods(id: string) {
 function partSummary(id: string): string {
   const def = PARTS[id];
   if (def.legs) return legsSummary(id);
-  if (def.weapon) return weaponLine(effectiveWeapon({ armL: id, armR: null, extra: null, legs: null }, 'armL'));
+  if (def.weapon) return weaponLine(effectiveWeapon({ armL: id, armR: null, extra: null, legs: null, core: null }, 'armL'));
   return describeMods(id);
 }
 
@@ -358,7 +357,7 @@ function upkeepLineN(p: Player, u0: number, u1: number) {
 export function previewText(partId: string): string {
   const def = PARTS[partId];
   const up = partUpkeep(partId).toFixed(2);
-  if (def.legs) return t('preview.legs', { speed: def.legs.maxSpeed, ability: abilityName(def.legs.ability.kind), up });
+  if (def.legs) return t('preview.legs', { speed: def.legs.maxSpeed, ability: t(`legs.od.${def.legs.kind}`), up });
   if (def.weapon) return t('preview.arm', { kind: t(`wkind.${def.weapon.kind}`), up });
   return t('preview.extra', { mods: describeMods(partId), up });
 }

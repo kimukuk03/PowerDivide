@@ -38,7 +38,9 @@ const preset = (key: string, p: Omit<CameraPreset, 'name' | 'key'>): CameraPrese
  */
 export const CAMERA_PRESETS: CameraPreset[] = [
   preset('persp35', { type: 'persp', pitchDeg: 35, fov: 40, distance: 15 }),
-  preset('persp45', { type: 'persp', pitchDeg: 45, fov: 40, distance: 17 }),
+  // Phase 6.1: default (user review: ~45 deg read best). A little farther than the Phase 6 candidate
+  // (17 m) so large robots and bosses do not crowd the combat view.
+  preset('persp45', { type: 'persp', pitchDeg: 45, fov: 40, distance: 19 }),
   preset('persp52', { type: 'persp', pitchDeg: 52, fov: 40, distance: 20 }),
   preset('persp60', { type: 'persp', pitchDeg: 60, fov: 36, distance: 22 }),
   preset('persp65', { type: 'persp', pitchDeg: 65, fov: 34, distance: 23 }),
@@ -47,11 +49,9 @@ export const CAMERA_PRESETS: CameraPreset[] = [
 ];
 
 const ORTHO_SCALE = 0.72;
-const PRESET_KEY = 'powerdivide.cameraPreset';
-/** Phase 6: saved by preset key. Phase 2-5 saved a numeric index into this older order. */
-const PRESET_KEY_V2 = 'powerdivide.cameraPresetKey';
-const LEGACY_ORDER = ['persp52', 'persp60', 'persp65', 'persp70', 'ortho60'];
-const DEFAULT_PRESET = 'persp52';
+/** Phase 6.1: new key so a Phase 2-6 saved choice does not override the new 45 deg default once. */
+const PRESET_KEY_V3 = 'powerdivide.cameraPreset61';
+const DEFAULT_PRESET = 'persp45';
 
 export class CameraRig {
   private persp: THREE.PerspectiveCamera;
@@ -70,10 +70,8 @@ export class CameraRig {
     this.ortho = new THREE.OrthographicCamera(-10, 10, 10, -10, 0.5, 250);
     let key = DEFAULT_PRESET;
     try {
-      const v2 = localStorage.getItem(PRESET_KEY_V2);
-      const old = localStorage.getItem(PRESET_KEY);
-      if (v2) key = v2;
-      else if (old !== null) key = LEGACY_ORDER[Number(old) || 0] ?? DEFAULT_PRESET;
+      const v3 = localStorage.getItem(PRESET_KEY_V3);
+      if (v3) key = v3;
     } catch { /* storage unavailable */ }
     const i = CAMERA_PRESETS.findIndex((p) => p.key === key);
     this.setPreset(i >= 0 ? i : this.presetIndex);
@@ -93,7 +91,7 @@ export class CameraRig {
     this.persp.fov = p.fov || BALANCE.camera.fov;
     this.persp.updateProjectionMatrix();
     this.distance = this.targetDistance = p.distance;
-    try { localStorage.setItem(PRESET_KEY_V2, p.key); } catch { /* ignore */ }
+    try { localStorage.setItem(PRESET_KEY_V3, p.key); } catch { /* ignore */ }
     this.updateOrthoFrustum();
     this.apply();
   }

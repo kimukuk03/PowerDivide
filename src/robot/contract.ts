@@ -35,7 +35,8 @@ import type { AttackStyle, PartDef, SlotId } from '../config/parts';
 // ------------------------------------------------------------------ look (B builds, data in config/looks.ts)
 export type HeadKind = 'worker' | 'raider' | 'scavenger' | 'warden' | 'sentinel' | 'lantern' | 'heavy';
 export type TorsoKind = 'light' | 'std' | 'heavy';
-export type Tier = 'lower' | 'upper';
+/** Phase 6.1: lower = slum scrap, mid = industrial (work machines), upper = clean military / elite. */
+export type Tier = 'lower' | 'mid' | 'upper';
 
 /** Visual identity of a robot (no stats). */
 export interface RobotLook {
@@ -46,6 +47,22 @@ export interface RobotLook {
   eyeColor: number;
   /** Role paint stripe (raider red, scavenger yellow, ...). */
   paint?: number;
+}
+
+/**
+ * Phase 6.1 colour inheritance: a part instance remembers who it came from. The rig builds an arm /
+ * legs / back / core part with `skin.look` (the donor's colours and tier), and armour plates welded
+ * on from a wreck are repainted with the wreck's look. The player's own frame keeps its colour.
+ * `gone` = armour plate ids (tag.id) missing on that part instance (e.g. stripped in the donor's last fight).
+ */
+export interface PartSkin {
+  look: RobotLook;
+  gone?: string[];
+}
+
+/** Stable key of a look (material / thumbnail caches). */
+export function lookKey(l: RobotLook): string {
+  return `${l.tier}:${l.head}:${l.torso}:${l.bodyColor.toString(16)}:${l.eyeColor.toString(16)}:${(l.paint ?? -1).toString(16)}`;
 }
 
 export const DEFAULT_LOOK: RobotLook = { head: 'worker', torso: 'std', tier: 'lower', bodyColor: 0xc8cdd3, eyeColor: 0x60ffb0 };
@@ -210,6 +227,11 @@ export interface ToolModel {
   glow: THREE.MeshStandardMaterial[];
   fx?: Record<string, THREE.Object3D>;
   update?(u: ToolUpdate): void;
+  /**
+   * Phase 6.1: barrel materials the rig heats up (emissive dull red -> orange-white with heat).
+   * Heavy weapons (machine gun, autocannon) and the shoulder autogun provide them.
+   */
+  heatMats?: THREE.MeshStandardMaterial[];
 }
 
 /** How a weapon wants its arm frame built (C decides per weapon, B's frame builder obeys). */
@@ -220,6 +242,41 @@ export interface ArmFrameSpec {
   forearm: 'full' | 'light' | 'none' | 'stump';
   /** Bulkier upper arm (hammer, cannon). */
   heavy?: boolean;
+}
+
+// ------------------------------------------------------------------ Phase 6.1 back attachments / overdrive / heat
+/**
+ * What gameplay tells a back attachment model each frame (rig.backDrive, written by player / NPC code).
+ * Model fx node names (backParts.ts, keep them for a GLB swap):
+ *  - autogun: fx.turret (yaws about Y), fx.barrel (pitch/recoil), muzzle
+ *  - shieldArm: fx.swing (yaws about Y around the back socket), fx.boom (unfolds about X), fx.plate (blocking face)
+ *  - maint: fx.armL / fx.armR (service arm roots, rotate about X / Y), fx.tipL / fx.tipR (weld points)
+ *  - harpoon: fx.launcher (yaws about Y), muzzle (cable origin), fx.spear (hidden while the harpoon is out)
+ */
+export interface BackDrive {
+  /** Desired yaw in ROBOT (upper) space, 0 = forward; null = stow / rest pose. */
+  yaw: number | null;
+  /** 0 folded .. 1 deployed (shield / maint arms). */
+  deploy: number;
+  /** Seconds since the last shot / hit taken (recoil / flinch). */
+  since: number;
+  /** 0..1 work cycle (maint arms welding, harpoon reeling). */
+  work: number;
+  /** Harpoon out (spear hidden on the launcher). */
+  out: boolean;
+}
+
+export const newBackDrive = (): BackDrive => ({ yaw: null, deploy: 0, since: 9, work: 0, out: false });
+
+/** Back model per-frame update input (tool.update receives ToolUpdate; back models read `drive`). */
+export interface BackUpdate extends ToolUpdate {
+  drive: BackDrive;
+}
+
+/** Heat state per weapon for the rig's barrel glow (0..1, overheated = locked out). */
+export interface HeatState {
+  heat: number;
+  overheated: boolean;
 }
 
 // ------------------------------------------------------------------ helpers
