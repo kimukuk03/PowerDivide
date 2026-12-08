@@ -1,3 +1,4 @@
+import { VANTAGE_PILE } from '../../../config/campaign';
 import * as THREE from 'three';
 import { t as tr } from '../../../i18n';
 import { PARTS } from '../../../config/parts';
@@ -54,11 +55,14 @@ const P0 = { x: 0, z: 241 };
 const FRIEND = { x: 0, z: 239.45 };
 /** Captain stands to the friend's left-front, its slam lands on the friend (reach 3.9 m at scale 2). */
 const CAP = { x: -3.7, z: 238.1 };
-/** The tall scrap pile the sweep throws the player onto. */
-const PILE = { x: 4.6, z: 246.0, h: 4.0 };
+/**
+ * The tall scrap pile the sweep throws the player onto: the level's real VANTAGE_PILE (top slab
+ * y = h, top landing ~(13.3, 248.3)). `h` here is the eye height on it (slumped, sitting up).
+ */
+const PILE = { x: VANTAGE_PILE.x + 0.9, z: VANTAGE_PILE.z - 0.9, h: VANTAGE_PILE.h + 0.7 };
 const TRUCK0 = { x: 0.8, z: 236.0 };
-/** Where the torn right arm comes to rest (pile slope, down-right of the eye on the pile top). */
-const ARM_REST = new THREE.Vector3(4.4, 1.5, 244.2);
+/** Where the torn right arm comes to rest (on the pile top, a little behind-left of the eye). */
+const ARM_REST = new THREE.Vector3(VANTAGE_PILE.x - 1.6, VANTAGE_PILE.h + 0.12, VANTAGE_PILE.z - 0.3);
 
 const dirOf = (yaw: number, pitch: number, out: THREE.Vector3) =>
   out.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
@@ -107,7 +111,6 @@ export class OpeningScene implements Cinematic {
     this.set.scrapHeap(-3.5, 227.5, 2.6, 2.6, 3);
     this.set.scrapHeap(9.5, 229, 2.4, 3.2, 4);
     this.set.scrapHeap(-10.5, 240.5, 1.6, 1.6, 5);
-    this.set.scrapHeap(PILE.x, PILE.z, 2.8, PILE.h, 6);
     this.set.bench(-4.4, 236.4, 0.2);
     this.set.lamp(-4.2, 2.6, 236.2, 0xffb860, 5, 8);
     this.set.lamp(4.4, 2.5, 234.6, 0xffc070, 4, 7);
@@ -252,7 +255,10 @@ export class OpeningScene implements Cinematic {
     // plate up against the arm, then weld it on (service arm + torch sparks at the joint)
     if (t >= T.plateUp && t < T.weld[1]) r.setArmAngle('armL', -1.15 + 0.05 * Math.sin(t * 2));
     const weldOn = t >= T.weld[0] && t < T.weld[1];
-    r.action = weldOn ? { kind: 'repair', progress: seg(t, T.weld[0], T.weld[1]), lookYaw: null } : NO_ACTION;
+    // (no rig 'repair' action: its built-in torch sparks are huge half a metre from the eye)
+    r.action = NO_ACTION;
+    if (weldOn) r.setArmAngle('armR', -1.0 + 0.06 * Math.sin(t * 5));
+    else if (t >= T.weld[1] && t < T.weld[1] + 1) r.setArmAngle('armR', lerp(-1.0, -0.3, smooth(seg(t, T.weld[1], T.weld[1] + 0.8))));
     // the player holds its damaged right arm out for the friend
     const pr = this.player.rig;
     if (t >= T.s2 - 0.5 && t < T.smile + 0.4) pr.setArmAngle('armR', lerp(-0.3, -1.2, smooth(seg(t, T.s2 - 0.5, T.s2 + 0.8))));
@@ -260,7 +266,7 @@ export class OpeningScene implements Cinematic {
     if (weldOn) {
       // weld seam on the forearm (kept small: it is half a metre from the eye)
       const at = this.player.rig.socketWorld('armR', V()).lerp(handOf(pr, 'armR', V()), 0.62);
-      if (Math.random() < 0.35) g.effects.sparks(at, 1, Math.random() < 0.3 ? 0xffffff : 0xffd070, 1.6);
+      if (Math.random() < 0.5) g.effects.glint(at.clone().add(V((Math.random() - 0.5) * 0.06, (Math.random() - 0.5) * 0.04, 0)), Math.random() < 0.3 ? 0xffffff : 0xffd070, 0.03 + Math.random() * 0.03, 0.08);
       if (Math.random() < 0.08) g.effects.flash(at, 0xcfe8ff, 0.06, 0.04);
       if (this.sfxT <= 0) { this.sfxT = 0.5 + Math.random() * 0.3; this.h.sfx(Math.random() < 0.7 ? 'weld' : 'maintain', 0.8, 1); }
     }
@@ -343,7 +349,7 @@ export class OpeningScene implements Cinematic {
     h.sfx('hammerImpact', 1, 1.3);
     h.sfx('whoosh', 1, 1);
     h.shake(0.8);
-    // the torn arm (the same part model) tumbles away and lands on the pile slope
+    // the torn arm (the same part model) tumbles away and lands on the pile top
     const arm = buildPartModel(PARTS.basic_arm, { look: p.rig.look, side: -1 }).object;
     arm.traverse((o) => { o.castShadow = true; });
     arm.position.copy(sock);
@@ -351,7 +357,7 @@ export class OpeningScene implements Cinematic {
     this.torn = { obj: arm, from: sock.clone(), t0: this.t };
   }
 
-  /** Torn arm flight (0.7 s ballistic arc, spinning) to its rest spot on the pile slope. */
+  /** Torn arm flight (0.7 s ballistic arc, spinning) to its rest spot on the pile top. */
   private tornStep() {
     const T0 = this.torn;
     if (!T0) return;

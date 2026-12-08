@@ -297,11 +297,16 @@ export class EndingScene implements Cinematic {
     h.fade(tf < T.fp[0] + 0.35 ? 1 - smooth(seg(tf, T.fp[0], T.fp[0] + 0.35)) : tf > T.fadeOut[0] ? smooth(seg(tf, T.fadeOut[0], T.fadeOut[1])) : 0);
     if (tf >= T.plate[0] && tf < T.weld[1]) r.setArmAngle('armL', lerp(-0.3, -0.8, smooth(seg(tf, T.plate[0], T.plate[1]))));
     const welding = tf >= T.weld[0] && tf < T.weld[1];
-    r.action = welding ? { kind: 'repair', progress: seg(tf, T.weld[0], T.weld[1]), lookYaw: null } : NO_ACTION;
+    // no rig 'repair' action here: its built-in torch sparks are huge this close to the eye; the
+    // right hand works the seam instead (small glints below)
+    r.action = NO_ACTION;
+    if (welding) r.setArmAngle('armR', -0.95 + 0.06 * Math.sin(tf * 5));
+    else if (tf < T.weld[1] + 1) r.setArmAngle('armR', lerp(-0.95, -0.3, smooth(seg(tf, T.weld[1], T.weld[1] + 0.8))));
     r.crouch = tf < T.weld[1] ? 0.7 : lerp(r.crouch, 0.3, Math.min(1, dt * 3));
     const seam = V(FP.x + 0.15, 0.85, FP.z - 0.5);
     if (welding) {
-      if (Math.random() < 0.25) g.effects.sparks(seam, 1, Math.random() < 0.3 ? 0xffffff : 0xffd070, 1.2);
+      // right under the eye: tiny glints, not particle sparks (those read as huge blocks this close)
+      if (Math.random() < 0.5) g.effects.glint(seam.clone().add(V((Math.random() - 0.5) * 0.06, (Math.random() - 0.5) * 0.04, 0)), Math.random() < 0.3 ? 0xffffff : 0xffd070, 0.03 + Math.random() * 0.03, 0.08);
       if (this.sfxT <= 0.8 && Math.random() < dt * 3) h.sfx(Math.random() < 0.6 ? 'weld' : 'maintain', 0.6, 1.1);
     }
     if (crossed(tf, dt, T.weld[1])) { r.setHeld('armL', null); r.setArmAngle('armL', -0.3); h.sfx('maintain', 0.8, 1.2); }
