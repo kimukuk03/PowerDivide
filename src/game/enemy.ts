@@ -2393,9 +2393,12 @@ export class Enemy implements Combatant, BackOwner {
     } else this.stuckT = 0;
 
     this.rig.root.position.copy(this.pos);
+    // Phase 8: a boss standing on a raised surface (balcony) is lifted as a whole, legs planted
+    if (this.brain?.standLift) this.rig.root.position.y += this.brain.standLift;
     const moveYaw = scripted || (loco.speed < 0.3 && !loco.instantHeading) ? this.facing : loco.heading;
     const bossLift = this.brain?.liftNow ?? 0;
-    this.ride = damp(this.ride, terrainRideHeight(legs, this.pos, this.radius, g.obstacles), 12, dt);
+    // (scripted bosses never ride obstacles: the brain owns the height)
+    this.ride = scripted ? 0 : damp(this.ride, terrainRideHeight(legs, this.pos, this.radius, g.obstacles), 12, dt);
     this.rig.action = this.updateRigAction();
     this.rig.setDamage(Math.max(0, this.hp) / this.def.hp, this.lastHitDir);
     this.rig.overdrive = damp(this.rig.overdrive, this.locoIn.overdrive ? 1 : 0, 10, dt);

@@ -61,6 +61,8 @@ export class Progression {
   /** Where the objective marker points now (current region's exit, the goal in the last region). */
   target(): { x: number; z: number } | null {
     if (!this.isCampaign || this.cleared) return null;
+    // Phase 8: no guide beam while a boss fight is on (it would stand in the middle of the arena)
+    if (this.game.bosses.hudBoss) return null;
     const i = Math.max(0, this.maxRegion);
     if (i >= this.regions.length - 1 && this.level.goal) return this.level.goal;
     return this.regions[i].exit;

@@ -16,6 +16,8 @@ export interface BossBrain {
   readonly scripted?: boolean;
   /** Extra visual lift (m) of the body (balcony / hover). */
   readonly liftNow?: number;
+  /** Height of the surface the boss stands on (balcony): raises the body, legs stay planted (not a hover). */
+  readonly standLift?: number;
   update(dt: number): void;
   onHit(frame: number, amount: number, dir: THREE.Vector3, hit: HitInfo | undefined, source: Combatant | null): void;
   onDeath(): void;

@@ -73,7 +73,11 @@ export class SovereignBrain implements BossBrain {
   get invulnerable() { return this.intro !== 'done'; }
   /** Scripted position (intro): locomotion / collisions are skipped, pos is set by the brain. */
   get scripted() { return this.intro !== 'done'; }
-  get liftNow() { return this.lift; }
+  /** Flying lift (descent / hover): legs blend into the hover pose. */
+  get liftNow() { return this.standing ? 0 : this.lift; }
+  /** Standing on the balcony deck before the descent. */
+  get standLift() { return this.standing ? this.lift : 0; }
+  private get standing() { return this.intro === 'wait' || this.intro === 'shed' || this.intro === 'turn' || this.intro === 'stance'; }
 
   /** Director: the player entered the furnace hall. */
   begin() {

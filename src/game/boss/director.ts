@@ -92,6 +92,7 @@ export class BossDirector {
   sovereign: Enemy | null = null;
   purgeDead = false;
   sovereignDead = false;
+  private sovBanner = false;
   private escorts: Enemy[] = [];
   private gates: { purge: Gate; sanct: Gate } | null = null;
   private checkpoint: Checkpoint | null = null;
@@ -112,7 +113,10 @@ export class BossDirector {
     const b = s.brain as SovereignBrain;
     if (b.intro === 'wait' || b.intro === 'done') return null;
     const p = this.game.player.pos;
-    return out.set(p.x + (s.pos.x - p.x) * 0.7, 0, p.z + (s.pos.z - p.z) * 0.7 - b.liftNow * 0.6);
+    // 45° camera: something h m up projects ~h m further north on screen -> aim at her chest
+    const up = b.liftNow + b.standLift; // her body is ~height up there too: scale the offset with the lift
+    const spawnLift = ENCOUNTERS.sovereign.spawn.lift;
+    return out.set(p.x + (s.pos.x - p.x) * 0.9, 0, p.z + (s.pos.z - p.z) * 0.9 - up * (1 + (s.height * 1.3) / spawnLift));
   }
 
   get hudBoss(): Enemy | null {
@@ -127,7 +131,7 @@ export class BossDirector {
   reset() {
     this.campaign = this.game.level.id === 'campaign';
     this.purge = this.sovereign = null;
-    this.purgeDead = this.sovereignDead = false;
+    this.purgeDead = this.sovereignDead = this.sovBanner = false;
     this.escorts = [];
     this.checkpoint = null;
     this.clearT = -1;
@@ -196,11 +200,13 @@ export class BossDirector {
     // ---- final boss
     const sb = this.sovereign?.brain as SovereignBrain | undefined;
     if (sb && this.sovereign?.alive && p.alive && this.gates.sanct.open && inRect(ENCOUNTERS.sovereign.arena, p.pos.x, p.pos.z)) {
-      if (sb.intro === 'wait') {
-        sb.begin();
-        g.hud.banner(t('boss.sovereign.name'), t('boss.sovereign.sub'));
-      }
+      if (sb.intro === 'wait') sb.begin();
       if (!this.checkpoint) this.take('sovereign');
+    }
+    // her name comes up once she has turned to face the hall (the shed itself stays unobstructed)
+    if (sb && this.sovereign?.alive && !this.sovBanner && (sb.intro === 'stance' || sb.intro === 'descend' || sb.intro === 'done')) {
+      this.sovBanner = true;
+      g.hud.banner(t('boss.sovereign.name'), t('boss.sovereign.sub'));
     }
     if (this.sovereign && !this.sovereign.alive && !this.sovereignDead) {
       this.sovereignDead = true;
