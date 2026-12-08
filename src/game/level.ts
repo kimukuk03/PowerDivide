@@ -44,6 +44,8 @@ export function buildLevel(world: THREE.Group, terrain: Terrain, L: LevelDef) {
   const H = L.wallHeight;
   const addSolid = (x: number, z: number, w: number, d: number, h: number, color: number) => {
     const m = mesh(new THREE.BoxGeometry(w, h, d), stdMat(color, { roughness: 0.85 }), x, h / 2, z);
+    // Phase 6.1: anything tall enough to hide a robot fades when it stands between camera and player
+    if (h >= 1.5) m.userData.occluder = true;
     world.add(m);
     terrain.add({ x, z, w, d, h, kind: 'solid', color }, m);
   };
