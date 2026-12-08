@@ -68,8 +68,8 @@ export const SOV_LAYOUT = {
   hipHeight: 1.38,
   head: new THREE.Vector3(0, 0.9, 0),
   core: new THREE.Vector3(0, 0.5, 0.02),
-  armL: new THREE.Vector3(0.285, 0.7, -0.01),
-  armR: new THREE.Vector3(-0.285, 0.7, -0.01),
+  armL: new THREE.Vector3(0.3, 0.7, -0.01),
+  armR: new THREE.Vector3(-0.3, 0.7, -0.01),
   back: new THREE.Vector3(0, 0.45, -0.18),
 };
 const SH = { L: SOV_LAYOUT.armL, R: SOV_LAYOUT.armR };
@@ -409,9 +409,13 @@ const _w = new THREE.Vector3();
 const _w2 = new THREE.Vector3();
 const _qi = new THREE.Quaternion();
 
-/** Sovereign BodyAnimator; `coat` / `orb` are this body's own nodes. */
-export function sovereignAnimator(coat: Coat, orb: THREE.Mesh, torso: THREE.Object3D): BodyAnimator {
+/**
+ * Sovereign BodyAnimator; `coat` / `orb` are this body's own nodes, `conduits` = the torso's glow /
+ * energy materials (integrated core): they breathe slowly at rest and build up with every charge.
+ */
+export function sovereignAnimator(coat: Coat, orb: THREE.Mesh, torso: THREE.Object3D, conduits: THREE.MeshStandardMaterial[]): BodyAnimator {
   const orbMat = orb.material as THREE.MeshBasicMaterial;
+  let charge = 0;
   return {
     arm(rig, slot, pose) {
       const f = frameOf(rig);
@@ -431,8 +435,13 @@ export function sovereignAnimator(coat: Coat, orb: THREE.Mesh, torso: THREE.Obje
       rig.upper.position.y += f.lift;
       rig.head.rotation.x += f.hx;
       rig.head.rotation.y += f.hy;
-      // the generic core part (tier-5 reactor) is replaced by her own heart gem: keep it hidden
+      // the generic core part (tier-5 reactor) is replaced by her integrated core: keep it hidden
       rig.sockets.core.mount.visible = false;
+      // integrated core: conduit lines breathe at rest, build up with the charge (hand glow / gather)
+      const want = Math.max(f.orb, f.hL.glow * 0.8, f.hR.glow * 0.8, rig.overdrive);
+      charge = THREE.MathUtils.damp(charge, want, want > charge ? 6 : 2.5, dt);
+      const pulse = 0.5 + 0.5 * Math.sin(rig.time * (1.3 + 6 * charge));
+      for (let i = 0; i < conduits.length; i++) conduits[i].emissiveIntensity = (i ? 0.9 : 0.75) + 0.2 * pulse + charge * (i ? 2.4 : 1.8);
       // hover request for the legs
       const legs = rig.sockets.legs.model;
       if (legs) legs.object.userData.sovHover = { w: f.hover, t: rig.time };
