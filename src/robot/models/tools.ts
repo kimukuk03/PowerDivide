@@ -97,20 +97,21 @@ function fist(ctx: ToolCtx): ToolModel {
   const s = ctx.side;
   const up = pal.tk === 'u';
   seg(g, pal, keyOf('fist', pal, s), (b) => {
-    collar(b, 0.095);
-    if (up) b.add('part', sph(1, 12, 8), 0, -0.12, 0, 0, 0, 0, true, 0.15, 0.1, 0.14);
-    else b.add('part', bbox(0.27, 0.17, 0.25, 0.03), 0, -0.12, 0);
-    b.add('accent', bbox(0.29, 0.08, 0.09, 0.015), 0, -0.15, 0.12);
-    b.bolts('trim', [[-0.09, -0.15, 0.168], [0.09, -0.15, 0.168]], 'z', 0.018);
-    // hooked fingers (two segments each, curled forward) with knuckle pins
+    // Phase 7: smaller, more mechanical hand (was a toy-like 0.27 m block): palm, knuckle bar,
+    // three two-segment fingers on pins, opposed thumb, tendon hose
+    collar(b, 0.085);
+    if (up) b.add('part', sph(1, 12, 8), 0, -0.11, 0, 0, 0, 0, true, 0.12, 0.085, 0.115);
+    else b.add('part', bbox(0.21, 0.14, 0.2, 0.025), 0, -0.11, 0);
+    b.add('accent', bbox(0.23, 0.065, 0.075, 0.012), 0, -0.14, 0.1);
+    b.bolts('trim', [[-0.07, -0.14, 0.14], [0.07, -0.14, 0.14]], 'z', 0.015);
     for (let i = -1; i <= 1; i++) {
-      b.add('frame', bbox(0.07, 0.08, 0.08, 0.012), i * 0.09, -0.235, 0.07);
-      b.add('frame', bbox(0.065, 0.07, 0.075, 0.012), i * 0.09, -0.285, 0.115, 0.6, 0, 0);
-      b.add('rod', cylX(0.018, 0.074, 6), i * 0.09, -0.26, 0.09);
+      b.add('frame', bbox(0.055, 0.07, 0.065, 0.01), i * 0.07, -0.21, 0.06);
+      b.add('frame', bbox(0.05, 0.06, 0.06, 0.01), i * 0.07, -0.255, 0.1, 0.6, 0, 0);
+      b.add('rod', cylX(0.015, 0.06, 6), i * 0.07, -0.232, 0.078);
     }
-    b.add('frame', bbox(0.07, 0.13, 0.08, 0.012), -s * 0.16, -0.13, 0.09, 0, 0, -s * 0.35);
-    b.hose('rubber', [V(s * 0.1, 0.16, -0.06), V(s * 0.135, 0.0, -0.08), V(s * 0.12, -0.1, -0.1)], 0.016, 8);
-    tierMark(b, pal, 0.2, s * 0.03, -0.1, -0.128);
+    b.add('frame', bbox(0.055, 0.11, 0.065, 0.01), -s * 0.13, -0.12, 0.08, 0, 0, -s * 0.35);
+    b.hose('rubber', [V(s * 0.08, 0.14, -0.05), V(s * 0.11, 0.0, -0.07), V(s * 0.1, -0.09, -0.08)], 0.014, 8);
+    tierMark(b, pal, 0.16, s * 0.03, -0.09, -0.105);
   });
   const tip = node(g, 0, -0.19, 0.04);
   return { object: g, tip, glow: [pal.get('accent')] };

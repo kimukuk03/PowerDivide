@@ -16,20 +16,32 @@ import { V, bbox, box, cyl, cylZ, frameSeg, hash, plate, prism, sph, torus, type
  *   warden  : round military dome with a brim and trim ridge (tidy, symmetric)
  *   sentinel: egg shell on a turret ring with one long lens barrel
  *   lantern : cylinder cage + big lens + carry handle (scouts only)
+ * Phase 7 social heads:
+ *   hood    : slum resident - soft peaked cloth cowl draped onto the shoulders, dim round lens + filter
+ *   welder  : mechanic - flat welding shield flipped UP over the brow (slab sticking forward-up),
+ *             round goggle lenses below, leather back flap, hinge knobs
+ *   brute   : thug - wide low skull sunk forward, heavy underbite jaw, red slit, spike crest
+ *   crest   : upper-city citizen - tall smooth oval head, swept-back fan crest with gold trim,
+ *             thin glow line face (elegant, non-combat)
  * No V-fins, no two-eyes-and-mouth faces, no emblems / text.
  */
 
-export const HEAD_SCALE = 1.3;
+/**
+ * Phase 7 proportions: heads were 1.3x (toy-like big heads). Now per tier: lower 1.1, mid 1.04
+ * (heavier body, relatively smaller head), upper 0.98 (tall refined humanoid). The neck joint
+ * (SOCKET_LAYOUT.head) does not move.
+ */
+export const HEAD_SCALE = 1.1;
+const TIER_HEAD_SCALE = { l: 1.1, m: 1.04, u: 0.98 } as const;
 
 type HeadFn = (head: THREE.Group, pal: Palette, key: string) => void;
 
-// Phase 7 stubs (art agent replaces hood / welder / brute / crest with real heads)
-const HEADS: Record<HeadKind, HeadFn> = { worker, raider, scavenger, warden, sentinel, lantern, heavy, hood: worker, welder: lantern, brute: raider, crest: warden };
+const HEADS: Record<HeadKind, HeadFn> = { worker, raider, scavenger, warden, sentinel, lantern, heavy, hood, welder, brute, crest };
 
 export function buildHead(kind: HeadKind, pal: Palette): THREE.Group {
   const outer = new THREE.Group();
   const g = new THREE.Group();
-  g.scale.setScalar(HEAD_SCALE);
+  g.scale.setScalar(TIER_HEAD_SCALE[pal.tk] ?? HEAD_SCALE);
   outer.add(g);
   (HEADS[kind] ?? worker)(g, pal, `head:${kind}:${pal.tk}`);
   return outer;
@@ -366,6 +378,122 @@ function heavyLower(g: THREE.Group, pal: Palette, k: string) {
     }
     if (up) b.add('trim', box(0.4, 0.015, 0.02), 0, 0.34, 0.25, 0, 0, 0, false);
     else b.add('rust', box(0.12, 0.02, 0.12), 0.07, 0.435, 0.0, 0, 0.3, 0, false);
+  });
+}
+
+// ================================================================== Phase 7 social heads
+/** Open-front shell (sphere minus a front wedge of half-angle `open` rad), radius 1: scale per use. */
+const openShell = (open: number, theta = Math.PI * 0.62, ws = 14, hs = 8) =>
+  new THREE.SphereGeometry(1, ws, hs, Math.PI / 2 + open, Math.PI * 2 - open * 2, 0, theta);
+
+// ------------------------------------------------------------------ hood (slum resident)
+/** Soft peaked cloth cowl over a small sensor face: one dim round lens + respirator filter. */
+function hood(g: THREE.Group, pal: Palette, k: string) {
+  frameSeg(g, pal, k + ':frame', (b) => {
+    neck(b, 0.06, 0.1);
+    b.add('frame', bbox(0.22, 0.2, 0.22, 0.04), 0, 0.22, 0);
+    b.add('inner', cylZ(0.085, 0.06, 12), 0, 0.25, 0.1);
+    b.add('eye', cylZ(0.048, 0.02, 12), 0.01, 0.25, 0.135, 0, 0, 0, false);
+    // respirator filter + intake ribs (a tool, not a mouth)
+    b.add('frame', cylZ(0.045, 0.07, 10), -0.02, 0.14, 0.12, 0.25, 0, 0);
+    b.add('inner', cylZ(0.035, 0.02, 10), -0.02, 0.13, 0.16, 0.25, 0, 0, false);
+    b.hinge(0.035, 0.27, 0, 0.2, -0.02, 'frame', 'inner');
+    b.hose('rubber', [V(0.05, 0.12, 0.12), V(0.12, 0.06, 0.05), V(0.1, 0.0, -0.06)], 0.014, 6);
+  });
+  // cloth cowl: peaked shell open at the face, dark lining, drape falling onto the shoulders
+  plate(g, pal, k + ':hood', V(0, 0.3, -0.04), tag('head.hood', 1), (b) => {
+    b.add('cloth', openShell(0.62), 0, 0.24, -0.02, 0.12, 0, 0, true, 0.21, 0.27, 0.23);
+    b.add('inner', openShell(0.66), 0, 0.24, -0.02, 0.12, 0, 0, false, -0.195, 0.255, 0.215); // lining (mirrored = inward)
+    b.add('cloth', new THREE.ConeGeometry(0.1, 0.2, 8), 0, 0.5, -0.11, -0.7, 0, 0.12); // limp peak
+    b.add('cloth2', torus(0.16, 0.028, 5, 12, Math.PI * 1.25), 0, 0.27, 0.13, 0.25, 0, Math.PI * 0.375, false, 1, 1.25, 1); // folded rim
+    b.add('cloth', prism([[0.06, 0.02], [-0.22, 0.06], [-0.3, -0.16], [0.02, -0.12]], 0.46, 0.008), 0, 0.12, -0.04);
+    b.add('cloth2', box(0.1, 0.09, 0.012), 0.15, 0.32, 0.06, 0, 0.9, 0.2, false); // stitched patch
+  });
+  // scrap half-mask under the lens (metal)
+  plate(g, pal, k + ':mask', V(0, 0.13, 0.1), tag('head.mask', 0), (b) => {
+    b.add('armor', prism([[-0.04, 0], [0.1, 0.01], [0.12, 0.08], [-0.04, 0.1]], 0.26, 0.008), 0, 0.08, 0.06);
+    b.bolts('trim', [[0.1, 0.14, 0.17], [-0.1, 0.13, 0.17]], 'z', 0.013);
+  });
+}
+
+// ------------------------------------------------------------------ welder (mechanic)
+/** Welding shield flipped up over the brow, goggle lenses, leather back flap, hinge knobs. */
+function welder(g: THREE.Group, pal: Palette, k: string) {
+  frameSeg(g, pal, k + ':frame', (b) => {
+    neck(b);
+    b.add('frame', bbox(0.26, 0.21, 0.24, 0.035), 0, 0.22, 0);
+    for (const sx of [1, -1]) {
+      b.add('frame', cylZ(0.062, 0.07, 12), sx * 0.07, 0.25, 0.12);
+      b.add('eye', cylZ(0.046, 0.02, 12), sx * 0.07, 0.25, 0.158, 0, 0, 0, false);
+    }
+    b.add('rubber', torus(0.135, 0.016, 4, 14), 0, 0.25, 0.0, Math.PI / 2, 0, 0, false, 1, 1.05, 1); // goggle strap
+    b.add('inner', bbox(0.14, 0.06, 0.05, 0.01), 0, 0.15, 0.12);
+    b.hinge(0.042, 0.36, 0, 0.3, -0.01, 'frame', 'trim');
+  });
+  // the shield: flat slab raised on two side arms, dark glass window facing the sky (top-view identity)
+  plate(g, pal, k + ':shield', V(0, 0.42, 0.08), tag('head.shield', 1), (b) => {
+    b.add('armor', bbox(0.38, 0.045, 0.34, 0.012), 0, 0.45, 0.08, -0.38, 0, 0);
+    b.add('armor2', bbox(0.3, 0.03, 0.1, 0.008), 0, 0.5, 0.0, -0.38, 0, 0);
+    b.add('inner', box(0.22, 0.012, 0.09), 0, 0.483, 0.13, -0.38, 0, 0, false);
+    b.add('glow', box(0.18, 0.012, 0.05), 0, 0.486, 0.13, -0.38, 0, 0, false);
+    for (const sx of [1, -1]) b.add('armor2', box(0.025, 0.16, 0.05), sx * 0.2, 0.37, 0.05, -0.55, 0, 0);
+    b.add('paint', box(0.39, 0.012, 0.04), 0, 0.42, 0.24, -0.38, 0, 0, false);
+  });
+  plate(g, pal, k + ':flap', V(0, 0.2, -0.13), tag('head.flap', 0), (b) => {
+    b.add('cloth', bbox(0.32, 0.24, 0.03, 0.01), 0, 0.2, -0.14, 0.15, 0, 0);
+    for (const sx of [1, -1]) b.add('cloth', bbox(0.03, 0.2, 0.18, 0.008), sx * 0.16, 0.2, -0.06);
+  });
+}
+
+// ------------------------------------------------------------------ brute (thug)
+/** Wide low skull sunk forward, heavy underbite jaw with teeth, red slit, spike crest. */
+function brute(g: THREE.Group, pal: Palette, k: string) {
+  frameSeg(g, pal, k + ':frame', (b) => {
+    neck(b, 0.08, 0.08);
+    b.add('frame', bbox(0.32, 0.15, 0.26, 0.025), 0, 0.15, 0.04);
+    b.add('inner', box(0.27, 0.06, 0.05), 0, 0.17, 0.16);
+    b.add('eye', box(0.21, 0.024, 0.02), 0, 0.172, 0.19, 0, 0, 0.04, false);
+    b.hinge(0.045, 0.38, 0, 0.11, -0.02, 'frame', 'inner');
+  });
+  plate(g, pal, k + ':skull', V(0, 0.24, 0), tag('head.skull', 1), (b) => {
+    b.add('armor', prism([[-0.2, 0], [0.16, 0], [0.24, 0.04], [0.2, 0.1], [0.02, 0.16], [-0.2, 0.13]], 0.44), 0, 0.2, 0);
+    b.add('armor2', prism([[0, 0], [0.07, 0.01], [0.07, 0.04], [0, 0.06]], 0.46), 0, 0.2, 0.18); // brow bar
+    // spike crest along the midline, growing toward the back
+    for (let i = 0; i < 5; i++) b.add('trim', new THREE.ConeGeometry(0.03 + i * 0.006, 0.1 + i * 0.025, 5), 0, 0.37 + i * 0.008, 0.12 - i * 0.075, -0.45, 0, 0);
+    // scratched war-paint slashes
+    b.add('paint', box(0.06, 0.014, 0.34), 0.08, 0.355, -0.02, 0.1, 0.45, 0, false);
+    b.add('paint', box(0.06, 0.014, 0.3), -0.1, 0.345, -0.04, 0.1, 0.45, 0, false);
+    b.bolts('trim', [[0.21, 0.26, 0.05], [-0.21, 0.26, 0.05]], 'x', 0.016);
+  });
+  plate(g, pal, k + ':jaw', V(0, 0.07, 0.12), tag('head.jaw', 0), (b) => {
+    b.add('armor2', bbox(0.42, 0.1, 0.22, 0.02), 0, 0.06, 0.12, -0.08, 0, 0);
+    for (let i = 0; i < 4; i++) b.add('rod', new THREE.ConeGeometry(0.018, 0.05, 4), -0.09 + i * 0.06, 0.13, 0.21, 0, 0, 0, false);
+    for (const sx of [1, -1]) b.add('armor', bbox(0.06, 0.12, 0.2, 0.012), sx * 0.22, 0.1, 0.06);
+  });
+}
+
+// ------------------------------------------------------------------ crest (upper-city citizen)
+/** Tall smooth oval head, open-faced shell with gold rim, swept-back fan crest, thin glow line. */
+function crest(g: THREE.Group, pal: Palette, k: string) {
+  frameSeg(g, pal, k + ':frame', (b) => {
+    neck(b, 0.055, 0.15);
+    b.add('frame', sph(1, 14, 10), 0, 0.28, 0.01, 0, 0, 0, true, 0.13, 0.17, 0.15);
+    b.add('inner', sph(1, 14, 8), 0, 0.28, 0.05, 0, 0, 0, false, 0.115, 0.13, 0.12);
+    b.add('eye', box(0.17, 0.012, 0.02), 0, 0.29, 0.165, 0, 0, 0, false);
+    b.add('glow', box(0.012, 0.08, 0.012), 0, 0.2, 0.15, 0.3, 0, 0, false);
+    b.add('gold', torus(0.075, 0.012, 4, 14), 0, 0.12, 0, Math.PI / 2, 0, 0, false);
+  });
+  plate(g, pal, k + ':shell', V(0, 0.33, -0.03), tag('head.shell', 1), (b) => {
+    b.add('armor', openShell(0.75, Math.PI * 0.7, 16, 10), 0, 0.27, -0.01, 0, 0, 0, true, 0.16, 0.21, 0.19);
+    b.add('gold', torus(1, 0.012, 4, 20), 0, 0.27, -0.01, Math.PI / 2, 0, 0, false, 0.162, 0.192, 1);
+    for (const sx of [1, -1]) b.add('armor2', sph(1, 10, 8), sx * 0.15, 0.25, 0.0, 0, 0, 0, true, 0.04, 0.09, 0.08); // ear discs
+  });
+  // swept-back fan crest: tall centre blade + two splayed side blades, gold edges
+  plate(g, pal, k + ':crest', V(0, 0.48, -0.12), tag('head.crest', 0), (b) => {
+    b.add('armor2', prism([[0.06, 0], [-0.24, 0.2], [-0.38, 0.2], [-0.12, -0.02]], 0.03, 0.006), 0, 0.42, 0.02);
+    b.add('gold', prism([[0.06, 0.005], [-0.24, 0.205], [-0.3, 0.205], [-0.02, 0.0]], 0.036, 0.004), 0, 0.425, 0.02);
+    for (const sx of [1, -1]) b.add('armor', prism([[0.04, 0], [-0.2, 0.13], [-0.3, 0.12], [-0.1, -0.02]], 0.022, 0.005), sx * 0.06, 0.4, -0.01, 0, 0, -sx * 0.3);
+    b.add('paint', box(0.02, 0.012, 0.16), 0, 0.5, 0.07, -0.5, 0, 0, false);
   });
 }
 

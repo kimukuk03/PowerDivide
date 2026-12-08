@@ -191,8 +191,8 @@ function maint(ctx: ToolCtx): ToolModel {
         const sx = i === 0 ? 1 : -1;
         const wob = Math.sin(performance.now() * 0.012 + i * 2) * 0.18 * d.work;
         // folded: pointing back and down; deployed: over the shoulder to the front, working
-        arms[i].rotation.set(-2.4 * (1 - dep) + (-0.5 + wob) * dep, sx * (0.2 + 0.4 * dep), 0);
-        fores[i].rotation.x = 1.4 * (1 - dep) + (0.7 - wob) * dep;
+        arms[i].rotation.set(-2.15 * (1 - dep) + (-0.5 + wob) * dep, sx * (0.35 + 0.25 * dep), 0);
+        fores[i].rotation.x = 2.3 * (1 - dep) + (0.7 - wob) * dep;
       }
     },
   };
@@ -252,5 +252,17 @@ const BUILDERS: Record<string, (ctx: ToolCtx) => ToolModel> = {
 /** Returns null for back parts that are not Phase 6.1 attachments (legacy overclock coil). */
 export function buildBackAttachment(ctx: ToolCtx): ToolModel | null {
   const b = BUILDERS[ctx.def.visual.model];
-  return b ? b(ctx) : null;
+  if (!b) return null;
+  const m = b(ctx);
+  // Phase 7: back attachments read too small next to the torso; everything (fx nodes, muzzle)
+  // is scaled about the back socket inside one wrapper, so node names / drive logic are unchanged.
+  const inner = new THREE.Group();
+  inner.name = 'backScale';
+  inner.scale.setScalar(BACK_SCALE);
+  while (m.object.children.length) inner.add(m.object.children[0]);
+  m.object.add(inner);
+  return m;
 }
+
+/** Phase 7: visual size of the back attachments relative to the Phase 6.1 models. */
+export const BACK_SCALE = 1.22;
