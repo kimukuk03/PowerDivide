@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { DAMAGE } from '../config/damage';
-import { armorTagOf, type ArmorTag, type ArmorZone, type RigFxSink } from './contract';
+import { armorTagOf, lookKey, type ArmorTag, type ArmorZone, type RigFxSink, type RobotLook } from './contract';
+import { Palette, type MatKey } from './models/bodyKit';
+
+/** Phase 6.1: palette keys that carry a plate's paint (recoloured with the donor's look). */
+const PAINT_KEYS = new Set<string>(['armor', 'armor2', 'rust', 'paint', 'trim']);
 
 /**
  * Visual armour loss / restore for one robot (Agent B owns this file).
@@ -162,7 +166,53 @@ export class ArmorDamage {
   private flickTarget = 1;
   private flicker = 1;
 
+  /** Phase 6.1: called after plate materials were swapped (the rig re-collects its emissives). */
+  onMaterials: (() => void) | null = null;
+  private palettes = new Map<string, Palette>();
+  private coverage: number | null = null;
+
   constructor(private root: THREE.Object3D) {}
+
+  /**
+   * Phase 6.1 colour inheritance: repaints plates with a donor robot's look (null = own colours).
+   * `which` = 'all', a zone list, or a predicate on the plate tag.
+   */
+  paint(which: 'all' | ArmorZone[] | ((tag: ArmorTag) => boolean), look: RobotLook | null) {
+    const match = (tag: ArmorTag) => which === 'all' ? true : Array.isArray(which) ? which.includes(tag.zone) : which(tag);
+    let pal: Palette | null = null;
+    if (look) {
+      const k = lookKey(look);
+      pal = this.palettes.get(k) ?? null;
+      if (!pal) this.palettes.set(k, (pal = new Palette(look)));
+    }
+    for (const p of this.plates.values()) {
+      if (!match(p.tag)) continue;
+      p.obj.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        const mk = mesh.userData?.mk as string | undefined;
+        if (!mesh.isMesh || !mk || !PAINT_KEYS.has(mk)) return;
+        if (!mesh.userData.origMat) mesh.userData.origMat = mesh.material;
+        mesh.material = pal ? pal.get(mk as MatKey) : mesh.userData.origMat;
+      });
+    }
+    this.onMaterials?.();
+  }
+
+  /**
+   * Phase 6.1 (review / debug / NPC spawn look): keep only `frac` (0..1) of the plates, the rest are
+   * hidden without debris (order: inner zones last). null = back to normal.
+   */
+  setCoverage(frac: number | null) {
+    this.coverage = frac === null ? null : Math.max(0, Math.min(1, frac));
+    const list = [...this.plates.values()].sort((a, b) => DAMAGE.zoneStage[a.tag.zone] - DAMAGE.zoneStage[b.tag.zone] || (a.tag.order ?? 0) - (b.tag.order ?? 0) || (a.tag.id < b.tag.id ? -1 : 1));
+    const drop = this.coverage === null ? 0 : Math.round(list.length * (1 - this.coverage));
+    list.forEach((p, i) => {
+      const off = i < drop;
+      p.gone = off;
+      p.obj.visible = !off;
+      p.obj.scale.copy(p.base);
+    });
+  }
 
   get stage(): number {
     return this.forced ?? stageFor(this.hp);

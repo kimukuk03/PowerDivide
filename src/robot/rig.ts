@@ -222,6 +222,7 @@ export class RobotRig {
     this.root.add(this.body);
     this.root.scale.setScalar(opts.scale ?? 1);
     this.armor = new ArmorDamage(this.root);
+    this.armor.onMaterials = () => this.collectEmissives();
     this.setPart('legs', null); // default chassis; also collects emissive materials
   }
 
