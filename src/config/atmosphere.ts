@@ -64,14 +64,26 @@ export const ATMOSPHERE: Record<string, AtmospherePreset> = {
     fillColor: 0xffa868, fillIntensity: 0.7,
   },
   /**
-   * Future ending (unused): the same slum under a clear blue sky and warm sunlight. Warm and natural,
-   * unlike the upper city's cold artificial brightness.
+   * Phase 9 opening cutscene (first person in the slum, before the purge): the same slum, a touch
+   * dimmer and flatter (heavy overcast, low grey sun), haze closer. Cutscene only: the camera is at
+   * eye level there, so the fog starts nearer than the gameplay rule (robots in frame stay < 20 m).
+   */
+  opening: {
+    skyColor: 0x3a3631, fogColor: 0x4c453c, fogNear: 22, fogFar: 78,
+    hemiSkyColor: 0xc4c0b4, hemiGroundColor: 0x5e5040, hemiIntensity: 1.85,
+    sunColor: 0xd8d2c4, sunIntensity: 1.55,
+    fillColor: 0xb0b2b0, fillIntensity: 1.15,
+  },
+  /**
+   * Phase 9 ending: the same slum under a clear blue sky and warm low sunlight. Warm and natural
+   * (golden sun, warm ground bounce, the haze gone: fog far out and sky-blue), unlike the upper
+   * city's cold, white artificial brightness and the opening's grey overcast.
    */
   ending: {
-    skyColor: 0x86b8e6, fogColor: 0xb4cce0, fogNear: 40, fogFar: 115,
-    hemiSkyColor: 0xfff0d8, hemiGroundColor: 0x6a5640, hemiIntensity: 1.4,
-    sunColor: 0xffe0b0, sunIntensity: 2.35,
-    fillColor: 0xffd8a8, fillIntensity: 0.7,
+    skyColor: 0x8ec2ee, fogColor: 0xc4d8ea, fogNear: 60, fogFar: 170,
+    hemiSkyColor: 0xfff0d6, hemiGroundColor: 0x8a6a44, hemiIntensity: 2.15,
+    sunColor: 0xffd9a0, sunIntensity: 3.1,
+    fillColor: 0xffcf9a, fillIntensity: 1.05,
   },
 };
 

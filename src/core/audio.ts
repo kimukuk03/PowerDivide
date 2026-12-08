@@ -6,9 +6,19 @@ export type SfxName =
   | 'hit' | 'heavyHit' | 'shot' | 'block' | 'explosion' | 'laser' | 'boost' | 'crush' | 'install' | 'pickup'
   | 'sizzle' | 'plasmaShot' | 'plasmaBoom' | 'shieldUp' | 'eject' | 'grab' | 'alert' | 'absorb'
   | 'rivetShot' | 'cannonShot' | 'shellBlast'
-  | 'armorHit' | 'frameHit' | 'mgShot' | 'overheat' | 'odStart' | 'odEnd' | 'harpoon' | 'reel' | 'weld' | 'turret';
+  | 'armorHit' | 'frameHit' | 'mgShot' | 'overheat' | 'odStart' | 'odEnd' | 'harpoon' | 'reel' | 'weld' | 'turret'
+  // Phase 9 cutscenes (cinematic group): world sounds only, no voices / music
+  | 'scrapCut' | 'chirp' | 'hammerImpact' | 'metalCrush' | 'oldGun' | 'truckEngine' | 'coatRelease'
+  | 'energyCharge' | 'wind' | 'maintain' | 'whoosh' | 'thud' | 'powerDown' | 'ricochet';
 
-interface Voice { type: OscillatorType; f0: number; f1: number; dur: number; gain: number; noise?: boolean }
+/**
+ * One synth voice. Phase 9 (additive): `attack` = fade-in seconds (swells: wind, engines),
+ * `filter` = biquad on the voice (noise colour: lowpass rumble / bandpass hiss), `delay` = start offset.
+ */
+interface Voice {
+  type: OscillatorType; f0: number; f1: number; dur: number; gain: number; noise?: boolean;
+  attack?: number; delay?: number; filter?: { type: BiquadFilterType; f: number; q?: number };
+}
 
 const PRESETS: Record<SfxName, Voice[]> = {
   hit: [{ type: 'square', f0: 220, f1: 90, dur: 0.07, gain: 0.12 }, { type: 'square', f0: 0, f1: 0, dur: 0.05, gain: 0.08, noise: true }],
@@ -89,6 +99,70 @@ const PRESETS: Record<SfxName, Voice[]> = {
   turret: [{ type: 'square', f0: 0, f1: 0, dur: 0.03, gain: 0.04, noise: true }, { type: 'square', f0: 520, f1: 260, dur: 0.03, gain: 0.025 }],
   // a pack noticed you / is closing in: two short rising chirps
   alert: [{ type: 'square', f0: 520, f1: 760, dur: 0.07, gain: 0.05 }, { type: 'square', f0: 760, f1: 980, dur: 0.07, gain: 0.04 }],
+
+  // ---- Phase 9 cutscenes
+  // angle grinder on scrap: bright band noise + a screaming disc tone
+  scrapCut: [
+    { type: 'square', f0: 0, f1: 0, dur: 0.45, gain: 0.05, noise: true, attack: 0.03, filter: { type: 'bandpass', f: 3200, q: 1.2 } },
+    { type: 'sawtooth', f0: 1850, f1: 1700, dur: 0.45, gain: 0.012, attack: 0.03 },
+  ],
+  // friendly non-verbal chirp (two soft rising blips, like a small machine's "hm-hm")
+  chirp: [
+    { type: 'sine', f0: 880, f1: 1320, dur: 0.09, gain: 0.05 },
+    { type: 'sine', f0: 1100, f1: 1650, dur: 0.11, gain: 0.045, delay: 0.12 },
+  ],
+  // giant hammer hitting: deep sub thump + crack + long low ring
+  hammerImpact: [
+    { type: 'sine', f0: 90, f1: 28, dur: 0.7, gain: 0.32 },
+    { type: 'square', f0: 0, f1: 0, dur: 0.35, gain: 0.22, noise: true, filter: { type: 'lowpass', f: 1800 } },
+    { type: 'triangle', f0: 420, f1: 260, dur: 0.9, gain: 0.04 },
+  ],
+  // metal body crushed: crunching noise bursts + bent-metal groan
+  metalCrush: [
+    { type: 'square', f0: 0, f1: 0, dur: 0.18, gain: 0.16, noise: true, filter: { type: 'bandpass', f: 900, q: 0.8 } },
+    { type: 'square', f0: 0, f1: 0, dur: 0.22, gain: 0.12, noise: true, delay: 0.09, filter: { type: 'bandpass', f: 1600, q: 1 } },
+    { type: 'sawtooth', f0: 210, f1: 70, dur: 0.5, gain: 0.07 },
+  ],
+  // old slum gun: thin dry pop
+  oldGun: [{ type: 'square', f0: 0, f1: 0, dur: 0.06, gain: 0.08, noise: true, filter: { type: 'highpass', f: 900 } }, { type: 'square', f0: 520, f1: 200, dur: 0.05, gain: 0.03 }],
+  // bullet glancing off heavy armour
+  ricochet: [{ type: 'triangle', f0: 2600, f1: 1100, dur: 0.16, gain: 0.04 }, { type: 'square', f0: 0, f1: 0, dur: 0.03, gain: 0.04, noise: true }],
+  // collection truck: low diesel-like throb (re-trigger every ~0.5 s while it runs)
+  truckEngine: [
+    { type: 'sawtooth', f0: 48, f1: 52, dur: 0.6, gain: 0.07, attack: 0.08 },
+    { type: 'square', f0: 0, f1: 0, dur: 0.6, gain: 0.05, noise: true, attack: 0.08, filter: { type: 'lowpass', f: 260 } },
+  ],
+  // heavy cloth / coat sliding off: soft long noise swish, falling
+  coatRelease: [
+    { type: 'square', f0: 0, f1: 0, dur: 0.9, gain: 0.07, noise: true, attack: 0.25, filter: { type: 'bandpass', f: 700, q: 0.7 } },
+    { type: 'sine', f0: 240, f1: 120, dur: 0.6, gain: 0.03, delay: 0.5 },
+  ],
+  // energy emitters spinning up: rising clean tones
+  energyCharge: [
+    { type: 'sine', f0: 220, f1: 880, dur: 0.9, gain: 0.06, attack: 0.3 },
+    { type: 'triangle', f0: 440, f1: 1760, dur: 0.9, gain: 0.025, attack: 0.3 },
+  ],
+  // wind gust: long filtered noise swell
+  wind: [{ type: 'square', f0: 0, f1: 0, dur: 2.2, gain: 0.05, noise: true, attack: 0.9, filter: { type: 'lowpass', f: 520 } }],
+  // gentle maintenance: soft ratchet ticks + a small servo
+  maintain: [
+    { type: 'square', f0: 0, f1: 0, dur: 0.03, gain: 0.04, noise: true, filter: { type: 'highpass', f: 2000 } },
+    { type: 'square', f0: 0, f1: 0, dur: 0.03, gain: 0.035, noise: true, delay: 0.1, filter: { type: 'highpass', f: 2000 } },
+    { type: 'sine', f0: 600, f1: 760, dur: 0.18, gain: 0.02, delay: 0.16 },
+  ],
+  // flung through the air
+  whoosh: [{ type: 'square', f0: 0, f1: 0, dur: 0.6, gain: 0.09, noise: true, attack: 0.15, filter: { type: 'bandpass', f: 500, q: 0.6 } }],
+  // body slams into a scrap pile: dull heavy thud + rattle
+  thud: [
+    { type: 'sine', f0: 120, f1: 40, dur: 0.35, gain: 0.25 },
+    { type: 'square', f0: 0, f1: 0, dur: 0.4, gain: 0.08, noise: true, delay: 0.05, filter: { type: 'lowpass', f: 1200 } },
+  ],
+  // the refinery stops: big machinery winding down
+  powerDown: [
+    { type: 'sawtooth', f0: 160, f1: 30, dur: 2.4, gain: 0.07 },
+    { type: 'sine', f0: 620, f1: 90, dur: 2.0, gain: 0.03 },
+    { type: 'square', f0: 0, f1: 0, dur: 1.6, gain: 0.05, noise: true, filter: { type: 'lowpass', f: 400 } },
+  ],
 };
 
 export class Audio {
@@ -117,24 +191,38 @@ export class Audio {
     if (now - (this.last.get(name) ?? -1) < minGap) return;
     this.last.set(name, now);
     for (const v of PRESETS[name]) {
+      const t0 = now + (v.delay ?? 0);
       const g = ctx.createGain();
-      g.gain.setValueAtTime(v.gain * volume, now);
-      g.gain.exponentialRampToValueAtTime(0.0001, now + v.dur);
+      if (v.attack) {
+        g.gain.setValueAtTime(0.0001, t0);
+        g.gain.exponentialRampToValueAtTime(v.gain * volume, t0 + v.attack);
+      } else g.gain.setValueAtTime(v.gain * volume, t0);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + v.dur);
       g.connect(ctx.destination);
+      let out: AudioNode = g;
+      if (v.filter) {
+        const f = ctx.createBiquadFilter();
+        f.type = v.filter.type;
+        f.frequency.value = v.filter.f * (v.noise ? 1 : pitch);
+        if (v.filter.q) f.Q.value = v.filter.q;
+        f.connect(g);
+        out = f;
+      }
       if (v.noise && this.noise) {
         const src = ctx.createBufferSource();
         src.buffer = this.noise;
-        src.connect(g);
-        src.start(now);
-        src.stop(now + v.dur);
+        src.loop = v.dur > 0.45; // the noise buffer is 0.5 s
+        src.connect(out);
+        src.start(t0);
+        src.stop(t0 + v.dur);
       } else {
         const o = ctx.createOscillator();
         o.type = v.type;
-        o.frequency.setValueAtTime(Math.max(1, v.f0 * pitch), now);
-        o.frequency.exponentialRampToValueAtTime(Math.max(1, v.f1 * pitch), now + v.dur);
-        o.connect(g);
-        o.start(now);
-        o.stop(now + v.dur);
+        o.frequency.setValueAtTime(Math.max(1, v.f0 * pitch), t0);
+        o.frequency.exponentialRampToValueAtTime(Math.max(1, v.f1 * pitch), t0 + v.dur);
+        o.connect(out);
+        o.start(t0);
+        o.stop(t0 + v.dur);
       }
     }
   }
