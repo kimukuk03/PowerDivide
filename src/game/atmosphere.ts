@@ -29,8 +29,16 @@ export class Atmosphere {
     this.snap = true;
   }
 
+  /**
+   * Phase 7: force one preset (e.g. 'ending' for the future ending scene, or a review shot) instead of
+   * the region blend; null = blend by position. Changes blend smoothly like walking through a gate.
+   */
+  override: string | null = null;
+
   update(dt: number, focus: THREE.Vector3) {
-    atmosphereFor(this.level, focus, this.target);
+    const forced = this.override ? ATMOSPHERE[this.override] : null;
+    if (forced) Object.assign(this.target, forced);
+    else atmosphereFor(this.level, focus, this.target);
     const k = this.snap ? 1 : 1 - Math.exp(-2.5 * Math.max(0, dt));
     this.snap = false;
     const p = this.preset as unknown as Record<string, number>, t = this.target as unknown as Record<string, number>;

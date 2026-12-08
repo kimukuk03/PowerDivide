@@ -1,0 +1,387 @@
+import * as THREE from 'three';
+import type { PropDef } from '../../config/level';
+import { shade, type LocalBox, type PropBuildFn } from './builder';
+
+/**
+ * Phase 7: slum + checkpoint set dressing (makeshift housing, market, workshops, purge traces).
+ * Kinds (w = local X, d = local Z, h = height; doors / fronts face local +Z):
+ *  shacks      a block of 1-4 patched scrap huts filling w x d (collide: the whole block)
+ *  walkway     overhead plank bridge along local X at height h (no collision)
+ *  cables      sagging wires with a few bulbs along local X at height h (no collision; color = bulbs)
+ *  stall       market stall: counter with parts + tarp (front +Z)
+ *  partsPile   pile of arms / wheels / plates
+ *  bench       workbench with vice, plates and a welding spark
+ *  cutter      metal cutter (big saw disc)              machineArm  old industrial robot arm (h)
+ *  charger     shared battery charging post (glowing cells, cables)
+ *  collapsed   collapsed hut: leaning plates, fallen roof, scorch (purge trace)
+ *  tracks      collection-truck tyre tracks along local X (d = track gauge)
+ *  shards      scattered metal shards + scorch marks over w x d
+ *  floor       flat ground patch (color) — muddy lanes, market sheets
+ *  watchtower  checkpoint tower: legs, cabin, searchlight (w = footprint)
+ *  truck       upper-class collection truck along local X (cab at +X)
+ *  barrels     a few oil drums in w x d               fireBarrel  drum with a fire (warm glow)
+ */
+
+const HUT = [0x6a5040, 0x5c5e5a, 0x4a5c58, 0x4a5464, 0x5a4a38, 0x6a6050, 0x5a3a30];
+const PATCH = [0x8a7a5a, 0x7a4a30, 0x5a6a72, 0x6e7276, 0x8a6a40, 0x4a4e52, 0x9a8a70];
+const ROOF = [0x5a4636, 0x6a6a64, 0x4e4a44, 0x7a5a3a];
+
+/** Maps (u along the long axis, v across) to local (x, z). */
+function axes(w: number, d: number) {
+  const alongX = w >= d;
+  const L = alongX ? w : d, D = alongX ? d : w;
+  const P = (u: number, v: number): [number, number] => (alongX ? [u, v] : [v, u]);
+  return { alongX, L, D, P };
+}
+
+export const SLUM_BUILDERS: Record<string, PropBuildFn> = {
+  shacks(b, p) {
+    const w = p.w ?? 8, d = p.d ?? 6, h = p.h ?? 3.4;
+    const { alongX, L, D, P } = axes(w, d);
+    const n = Math.max(1, Math.round(L / 4.5));
+    const sl = L / n;
+    for (let i = 0; i < n; i++) {
+      const c = -L / 2 + sl * (i + 0.5);
+      const hh = h * (0.72 + b.rnd() * 0.32);
+      const col = p.color ?? HUT[Math.floor(b.rnd() * HUT.length)];
+      const [x, z] = P(c, 0);
+      const bw = alongX ? sl * 0.97 : D * 0.97, bd = alongX ? D * 0.97 : sl * 0.97;
+      b.box(bw, hh, bd, x, hh / 2, z, col);
+      // patched plates on both long faces (welded on, different colours)
+      for (const side of [-1, 1]) {
+        const np = 2 + Math.floor(b.rnd() * 3);
+        for (let k = 0; k < np; k++) {
+          const pw = 0.7 + b.rnd() * 1.3, ph = 0.6 + b.rnd() * 1.1;
+          const pu = c + (b.rnd() - 0.5) * (sl - pw) * 0.9;
+          const py = 0.4 + b.rnd() * (hh - ph - 0.3) + ph / 2;
+          const [px, pz] = P(pu, side * (D / 2 + 0.02));
+          b.box(alongX ? pw : 0.05, ph, alongX ? 0.05 : pw, px, py, pz, PATCH[Math.floor(b.rnd() * PATCH.length)], 0);
+          // weld seams
+          if (b.rnd() < 0.5) {
+            const [sx, sz] = P(pu, side * (D / 2 + 0.05));
+            b.box(alongX ? pw : 0.03, 0.04, alongX ? 0.03 : pw, sx, py + ph / 2, sz, 0x3a3634);
+          }
+        }
+      }
+      // slanted corrugated roof (overhangs a little; above the collider is fine)
+      const roofCol = ROOF[Math.floor(b.rnd() * ROOF.length)];
+      const slope = (b.rnd() < 0.5 ? -1 : 1) * (0.1 + b.rnd() * 0.12);
+      b.rbox(alongX ? sl * 1.02 : D * 1.12, 0.1, alongX ? D * 1.12 : sl * 1.02, x, hh + 0.12, z, alongX ? slope : 0, 0, alongX ? 0 : slope, roofCol);
+      for (let r = -sl / 2 + 0.4; r < sl / 2; r += 0.6) {
+        const [rx, rz] = P(c + r, 0);
+        b.rbox(alongX ? 0.06 : D * 1.1, 0.05, alongX ? D * 1.1 : 0.06, rx, hh + 0.19, rz, alongX ? slope : 0, 0, alongX ? 0 : slope, shade(roofCol, 0.75));
+      }
+      // door + window on a random long face
+      const fs = b.rnd() < 0.5 ? -1 : 1;
+      const du = c + (b.rnd() - 0.5) * (sl - 1.4) * 0.6;
+      const [dx, dz] = P(du, fs * (D / 2 + 0.03));
+      b.box(alongX ? 0.95 : 0.06, 1.9, alongX ? 0.06 : 0.95, dx, 0.95, dz, 0x1a1816);
+      const [cx2, cz2] = P(du, fs * (D / 2 + 0.25));
+      b.box(alongX ? 1.3 : 0.5, 0.08, alongX ? 0.5 : 1.3, cx2, 2.05, cz2, roofCol); // little canopy
+      if (b.rnd() < 0.75) {
+        const wu = du + (du < c ? 1.2 : -1.2);
+        const [wx, wz] = P(wu, fs * (D / 2 + 0.04));
+        b.box(alongX ? 0.7 : 0.06, 0.5, alongX ? 0.06 : 0.7, wx, 1.55, wz, 0xffb860, 0, true);
+        b.box(alongX ? 0.8 : 0.08, 0.06, alongX ? 0.08 : 0.8, wx, 1.83, wz, 0x2a2826);
+      }
+      // stovepipe / antenna / water drum on the roof
+      const roll = b.rnd();
+      const [tx, tz] = P(c + (b.rnd() - 0.5) * sl * 0.5, (b.rnd() - 0.5) * D * 0.4);
+      if (roll < 0.35) { b.cyl(0.12, 1.3, tx, hh + 0.75, tz, 0x3a3634, false, 8); b.cyl(0.18, 0.12, tx, hh + 1.42, tz, 0x2a2826, false, 8); }
+      else if (roll < 0.6) { b.box(0.05, 1.8, 0.05, tx, hh + 1.0, tz, 0x4a4d52); b.box(0.7, 0.04, 0.04, tx, hh + 1.7, tz, 0x4a4d52); }
+      else if (roll < 0.8) b.cyl(0.45, 0.9, tx, hh + 0.6, tz, 0x4a5a5a, false, 10);
+    }
+    // clutter along the base (inside the footprint)
+    const nc = Math.floor(L / 3);
+    for (let k = 0; k < nc; k++) {
+      const [x, z] = P(-L / 2 + 0.5 + b.rnd() * (L - 1), (b.rnd() < 0.5 ? -1 : 1) * (D / 2 - 0.35));
+      if (b.rnd() < 0.5) b.cyl(0.3, 0.85, x, 0.43, z, b.rnd() < 0.5 ? 0x6a4a30 : 0x3a4a48, false, 10);
+      else b.box(0.6, 0.5, 0.5, x, 0.25, z, 0x5a4a38, b.rnd());
+    }
+  },
+
+  walkway(b, p) {
+    const len = p.w ?? 6, wd = p.d ?? 1.3, h = p.h ?? 3.9;
+    const col = p.color ?? 0x5a5048;
+    b.box(len, 0.12, wd, 0, h, 0, col);
+    for (let x = -len / 2 + 0.3; x < len / 2; x += 0.55) b.box(0.42, 0.04, wd * 0.98, x, h + 0.08, 0, shade(col, 0.8 + (Math.abs(x * 7) % 3) * 0.1));
+    for (const s of [-1, 1]) {
+      b.box(len, 0.06, 0.06, 0, h + 0.85, s * (wd / 2 - 0.03), 0x6a6458);
+      for (let x = -len / 2 + 0.2; x <= len / 2; x += 1.2) b.box(0.06, 0.85, 0.06, x, h + 0.42, s * (wd / 2 - 0.03), 0x4a4640);
+    }
+    // under-girder + a hanging cable
+    b.box(len, 0.25, 0.15, 0, h - 0.18, 0, 0x3a3634);
+    b.box(len * 0.8, 0.03, 0.03, 0, h - 0.6, wd / 2 - 0.1, 0x1a1a1a);
+  },
+
+  cables(b, p) {
+    // thin dark wires (the camera is close above them); bulbs only when a colour is given
+    const len = p.w ?? 10, h = p.h ?? 4.6, bulb = p.color;
+    const wires: [number, number, number][] = [[-0.25, h, 0.7], [0.1, h + 0.25, 0.9], [0.35, h - 0.2, 0.5]];
+    wires.forEach(([oz, y0, sag], wi) => {
+      const seg = 8;
+      for (let i = 0; i < seg; i++) {
+        const t0 = i / seg, t1 = (i + 1) / seg;
+        const x0 = -len / 2 + len * t0, x1 = -len / 2 + len * t1;
+        const y0s = y0 - sag * 4 * t0 * (1 - t0), y1s = y0 - sag * 4 * t1 * (1 - t1);
+        const sl = Math.hypot(x1 - x0, y1s - y0s);
+        b.rbox(sl, 0.022, 0.022, (x0 + x1) / 2, (y0s + y1s) / 2, oz, 0, 0, Math.atan2(y1s - y0s, x1 - x0), 0x2a2826);
+      }
+      if (wi === 1 && bulb !== undefined) {
+        for (let t = 0.12; t < 0.95; t += 0.16) {
+          const y = y0 - sag * 4 * t * (1 - t) - 0.12;
+          b.box(0.1, 0.12, 0.1, -len / 2 + len * t, y, oz, bulb, 0, true);
+        }
+      }
+    });
+    // rags / signs hanging on the low wire
+    for (let t = 0.25; t < 0.8; t += 0.3 + b.rnd() * 0.2) {
+      const y = h - 0.2 - 0.5 * 4 * t * (1 - t);
+      b.box(0.5, 0.6, 0.03, -len / 2 + len * t, y - 0.35, 0.35, PATCH[Math.floor(b.rnd() * PATCH.length)]);
+    }
+  },
+
+  stall(b, p) {
+    const w = p.w ?? 3, d = p.d ?? 2.2;
+    const tarp = p.color ?? [0x8a5a3a, 0x4a6a7a, 0x7a6a3a, 0x6a3a3a, 0x5a6a4a][Math.floor(b.rnd() * 5)];
+    // counter at the front, crates at the back
+    b.box(w, 0.9, d * 0.42, 0, 0.45, d * 0.24, 0x5a4a38);
+    b.box(w + 0.05, 0.06, d * 0.46, 0, 0.92, d * 0.24, 0x6e665a);
+    for (let x = -w / 2 + 0.35; x < w / 2 - 0.2; x += 0.45 + b.rnd() * 0.25) {
+      const r = b.rnd();
+      if (r < 0.3) b.cyl(0.12 + b.rnd() * 0.08, 0.25, x, 1.07, d * 0.24, 0x5a5f63, false, 10);
+      else if (r < 0.55) b.box(0.3, 0.18, 0.22, x, 1.04, d * 0.24, PATCH[Math.floor(b.rnd() * PATCH.length)], b.rnd());
+      else if (r < 0.75) { b.box(0.16, 0.12, 0.16, x, 1.0, d * 0.24, 0x3a3c40); b.box(0.08, 0.06, 0.02, x, 1.02, d * 0.24 + 0.09, 0x40d0ff, 0, true); }
+      else b.hcyl(0.07, 0.6, x, 1.0, d * 0.24, 0x6a6458, b.rnd() * 3);
+    }
+    b.box(w * 0.4, 0.7, d * 0.35, -w * 0.25, 0.35, -d * 0.28, 0x4d4436);
+    b.box(w * 0.3, 0.5, d * 0.3, w * 0.28, 0.25, -d * 0.3, 0x5a5048, 0.2);
+    // poles + sloping tarp (high at the back)
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      const ph = sz < 0 ? 2.75 : 2.35;
+      b.box(0.08, ph, 0.08, sx * (w / 2 - 0.05), ph / 2, sz * (d / 2 - 0.05), 0x4a4640);
+    }
+    b.rbox(w + 0.3, 0.05, d + 0.4, 0, 2.6, 0, -0.18, 0, 0, tarp);
+    b.rbox(w + 0.32, 0.3, 0.04, 0, 2.28, d / 2 + 0.18, 0, 0, 0, shade(tarp, 0.8));
+    b.box(0.05, 0.05, 0.05, 0, 2.2, d / 2 + 0.1, 0xffc070, 0, true);
+  },
+
+  partsPile(b, p) {
+    const w = p.w ?? 2.4, d = p.d ?? 2, h = p.h ?? 1.1;
+    b.box(w * 0.8, h * 0.45, d * 0.8, 0, h * 0.22, 0, 0x4a4238, 0.1);
+    const n = Math.round(w * d * 2.2);
+    for (let i = 0; i < n; i++) {
+      const x = (b.rnd() - 0.5) * w * 0.85, z = (b.rnd() - 0.5) * d * 0.85;
+      const r = Math.hypot(x / w, z / d);
+      const y = h * (0.45 + (0.5 - r) * 0.8) * (0.6 + b.rnd() * 0.5);
+      const k = b.rnd();
+      const col = PATCH[Math.floor(b.rnd() * PATCH.length)];
+      if (k < 0.25) { // wheel
+        b.shape(cylGeo(0.34, 0.2, 12), x, y, z, Math.PI / 2 + (b.rnd() - 0.5) * 1.2, b.rnd() * 3, 0, 0x1c1c1e);
+      } else if (k < 0.5) { // arm: upper + forearm + claw
+        const yaw = b.rnd() * Math.PI;
+        b.rbox(0.7, 0.22, 0.22, x, y, z, 0, yaw, 0.2, col);
+        b.rbox(0.55, 0.18, 0.18, x + Math.cos(yaw) * 0.55, y - 0.08, z - Math.sin(yaw) * 0.55, 0, yaw, -0.3, shade(col, 0.85));
+      } else if (k < 0.75) b.rbox(0.8, 0.06, 0.6, x, y, z, (b.rnd() - 0.5) * 0.8, b.rnd() * 3, (b.rnd() - 0.5) * 0.8, col); // plate
+      else b.rbox(0.35, 0.3, 0.3, x, y, z, b.rnd(), b.rnd() * 3, b.rnd(), b.rnd() < 0.3 ? 0x3a3c40 : col);
+    }
+  },
+
+  bench(b, p) {
+    const w = p.w ?? 2.4, d = p.d ?? 1.1;
+    b.box(w, 0.1, d, 0, 0.95, 0, 0x4a4438);
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) b.box(0.1, 0.9, 0.1, sx * (w / 2 - 0.1), 0.45, sz * (d / 2 - 0.1), 0x3a3634);
+    b.box(w * 0.9, 0.06, d * 0.8, 0, 0.3, 0, 0x3a3634); // shelf
+    b.box(0.5, 0.3, 0.4, -w / 2 + 0.4, 0.45, 0, 0x5a4a38);
+    // vice + plate being worked
+    b.box(0.25, 0.25, 0.3, w / 2 - 0.35, 1.12, 0, 0x2a5a6a);
+    b.rbox(0.9, 0.05, 0.6, -0.1, 1.04, 0, 0.05, 0.3, 0, 0x8a8478);
+    // tool board at the back
+    b.box(w, 1.2, 0.06, 0, 1.6, -d / 2 + 0.03, 0x3e3a34);
+    for (let x = -w / 2 + 0.3; x < w / 2 - 0.2; x += 0.35) b.box(0.05, 0.3 + b.rnd() * 0.3, 0.04, x, 1.75, -d / 2 + 0.08, 0x6a6e72);
+    // welding spark + work lamp
+    b.box(0.12, 0.12, 0.12, 0.15, 1.1, 0.05, 0xfff0b0, 0, true);
+    b.box(0.3, 0.05, 0.3, 0.15, 1.02, 0.05, 0xff9030, 0, true);
+    b.box(0.05, 0.6, 0.05, -w / 2 + 0.2, 1.3, -d / 2 + 0.2, 0x4a4d52);
+    b.box(0.3, 0.08, 0.2, -w / 2 + 0.35, 1.6, -d / 2 + 0.25, 0xffe0a0, 0, true);
+  },
+
+  cutter(b, p) {
+    const w = p.w ?? 3, d = p.d ?? 1.6;
+    b.box(w, 0.9, d, 0, 0.45, 0, 0x4a4d50);
+    b.box(w * 1.05, 0.08, d * 1.05, 0, 0.92, 0, 0xc89a20);
+    for (const sx of [-1, 1]) b.box(0.3, 2.4, 0.3, sx * 0.9, 1.2 + 0.9, -d / 2 + 0.2, 0x5a5f63);
+    b.box(2.1, 0.35, 0.4, 0, 3.15, -d / 2 + 0.2, 0x5a5f63);
+    // saw disc (vertical, in the local XY plane) with a hot edge
+    b.shape(cylGeo(0.85, 0.06, 28), 0, 1.75, 0, Math.PI / 2, 0, 0, 0x8a8e92);
+    b.shape(torusGeo(0.85, 0.04, 28), 0, 1.75, 0, 0, 0, 0, 0xff5020, true);
+    b.box(0.5, 0.5, 0.5, 0, 2.7, -0.05, 0x3a3c40);
+    // plate being fed + offcuts
+    b.box(w * 0.7, 0.05, d * 0.6, -0.4, 0.98, 0.1, 0x8a8478);
+    b.box(0.1, 0.1, 0.1, 0, 1.0, 0.05, 0xfff0b0, 0, true);
+    b.box(0.6, 0.3, 0.5, w / 2 - 0.4, 1.1, 0.3, 0xd0a020);
+  },
+
+  machineArm(b, p) {
+    const h = p.h ?? 5, col = p.color ?? 0xa08a30;
+    b.cyl(1.0, 0.5, 0, 0.25, 0, 0x3a3c40, false, 16);
+    b.cyl(0.7, 0.8, 0, 0.9, 0, col, false, 16);
+    for (let k = 0; k < 6; k++) b.box(0.25, 0.08, 0.05, Math.cos(k) * 0.72, 0.9, Math.sin(k) * 0.72, 0x1c1c1c, -k);
+    const a1 = 0.45, l1 = h * 0.55, a2 = -0.9, l2 = h * 0.45;
+    const sx = 0, sy = 1.3;
+    const ex = sx + Math.sin(a1) * l1, ey = sy + Math.cos(a1) * l1;
+    b.rbox(0.55, l1, 0.5, (sx + ex) / 2, (sy + ey) / 2, 0, 0, 0, -a1, col);
+    b.hcyl(0.35, 0.7, ex, ey, 0, 0x3a3c40, Math.PI / 2);
+    const fx = ex + Math.sin(a1 + a2 + 1.4) * l2, fy = ey - Math.cos(a1 + a2 + 1.4) * l2 * 0.3 - l2 * 0.5;
+    const fl = Math.hypot(fx - ex, fy - ey);
+    b.rbox(0.4, fl, 0.4, (ex + fx) / 2, (ey + fy) / 2, 0, 0, 0, Math.atan2(fx - ex, fy - ey) * -1, shade(col, 0.9));
+    // claw
+    b.box(0.5, 0.3, 0.5, fx, fy - 0.15, 0, 0x3a3c40);
+    for (const s of [-1, 1]) b.rbox(0.1, 0.6, 0.15, fx + s * 0.22, fy - 0.55, 0, 0, 0, s * 0.3, 0x5a5f63);
+    // hazard bands + hoses
+    b.box(0.58, 0.15, 0.53, sx + Math.sin(a1) * l1 * 0.2, sy + Math.cos(a1) * l1 * 0.2, 0, 0x1c1c1c);
+    b.hcyl(0.06, l1 * 0.9, (sx + ex) / 2 + 0.3, (sy + ey) / 2, 0.3, 0x2a2a2a, 0);
+    b.box(0.12, 0.12, 0.12, fx, fy - 0.35, 0.3, 0xffa030, 0, true);
+  },
+
+  charger(b) {
+    b.box(1.6, 0.2, 1.6, 0, 0.1, 0, 0x3a3c40);
+    b.box(0.5, 2.6, 0.5, 0, 1.3, 0, 0x4a5058);
+    b.box(1.2, 0.1, 1.2, 0, 2.7, 0, 0x5a4636);
+    for (let k = 0; k < 4; k++) {
+      const a = (k * Math.PI) / 2;
+      const x = Math.sin(a) * 0.3, z = Math.cos(a) * 0.3;
+      for (let j = 0; j < 3; j++) b.box(Math.abs(x) > 0.1 ? 0.06 : 0.3, 0.22, Math.abs(z) > 0.1 ? 0.06 : 0.3, x, 0.8 + j * 0.32, z, j < 2 - (k % 2) ? 0x60ff90 : 0x1a3a22, 0, j < 2 - (k % 2));
+      // cable to a floor socket
+      const fx = Math.sin(a) * 1.6, fz = Math.cos(a) * 1.6;
+      b.rbox(0.05, 0.05, 1.4, (x + fx) / 2, 0.12, (z + fz) / 2, 0, a, 0, 0x1c1c1c);
+      b.box(0.3, 0.15, 0.3, fx, 0.08, fz, 0x3a3c40, a);
+      b.box(0.12, 0.05, 0.12, fx, 0.17, fz, 0x60ff90, 0, true);
+    }
+    b.box(0.6, 0.4, 0.05, 0, 2.2, 0.27, 0xd0a020);
+    b.box(0.2, 0.2, 0.06, 0, 2.2, 0.3, 0x60ff90, 0, true);
+  },
+
+  collapsed(b, p) {
+    const w = p.w ?? 5, d = p.d ?? 4, h = p.h ?? 1.6;
+    b.disc(Math.max(w, d) * 0.62, 0, 0, 0x151311, 0.042, 20);
+    const col = p.color ?? HUT[Math.floor(b.rnd() * HUT.length)];
+    // fallen roof sheet + leaning wall plates + broken posts
+    b.rbox(w * 0.9, 0.1, d * 0.7, 0, h * 0.45, 0, 0.35, (b.rnd() - 0.5) * 0.4, 0.12, ROOF[Math.floor(b.rnd() * ROOF.length)]);
+    for (let i = 0; i < 4; i++) {
+      const x = (b.rnd() - 0.5) * w * 0.7, z = (b.rnd() - 0.5) * d * 0.7;
+      b.rbox(1.2 + b.rnd() * 1.4, 0.08, 0.9 + b.rnd(), x, 0.4 + b.rnd() * h * 0.5, z, (b.rnd() - 0.5) * 1.6, b.rnd() * 3, (b.rnd() - 0.5) * 1.2, i % 2 ? col : PATCH[Math.floor(b.rnd() * PATCH.length)]);
+    }
+    for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1]]) {
+      const ph = 0.6 + b.rnd() * h;
+      b.rbox(0.12, ph, 0.12, sx * w * 0.42, ph / 2, sz * d * 0.42, (b.rnd() - 0.5) * 0.5, 0, (b.rnd() - 0.5) * 0.5, 0x3a3634);
+    }
+    // a door frame still standing + embers
+    b.box(0.12, 2.0, 0.12, -w * 0.2, 1.0, d * 0.45, 0x3a3634);
+    b.box(1.0, 0.12, 0.12, -w * 0.2 + 0.45, 2.0, d * 0.45, 0x3a3634);
+    for (let i = 0; i < 3; i++) b.box(0.15, 0.06, 0.15, (b.rnd() - 0.5) * w * 0.6, 0.08, (b.rnd() - 0.5) * d * 0.6, 0xff6020, 0, true);
+  },
+
+  tracks(b, p) {
+    const len = p.w ?? 20, gauge = p.d ?? 2.4;
+    for (const s of [-1, 1]) {
+      b.flat(len, 0.55, 0, s * gauge / 2, 0x161412, 0, 0.047);
+      for (let x = -len / 2 + 0.3; x < len / 2; x += 0.7) b.flat(0.22, 0.5, x, s * gauge / 2, 0x0e0d0c, 0, 0.049);
+    }
+  },
+
+  shards(b, p) {
+    const w = p.w ?? 6, d = p.d ?? 6;
+    const n = Math.round(w * d * 0.55);
+    for (let i = 0; i < n; i++) {
+      const x = (b.rnd() - 0.5) * w, z = (b.rnd() - 0.5) * d;
+      const s = 0.12 + b.rnd() * 0.35;
+      const col = b.rnd() < 0.15 ? 0xc8ccd0 : PATCH[Math.floor(b.rnd() * PATCH.length)];
+      b.rbox(s * 1.6, 0.03, s, x, 0.06, z, (b.rnd() - 0.5) * 0.3, b.rnd() * 3, (b.rnd() - 0.5) * 0.3, col);
+    }
+    for (let i = 0; i < Math.max(1, Math.round(w * d / 30)); i++) b.disc(0.8 + b.rnd() * 1.4, (b.rnd() - 0.5) * w * 0.8, (b.rnd() - 0.5) * d * 0.8, 0x141210, 0.043, 14);
+  },
+
+  floor(b, p) {
+    const w = p.w ?? 6, d = p.d ?? 6, col = p.color ?? 0x2e2a24;
+    b.flat(w, d, 0, 0, col, 0, 0.034);
+    // sparse grime blotches
+    for (let i = 0; i < Math.round(w * d / 25); i++) b.disc(0.5 + b.rnd() * 1.2, (b.rnd() - 0.5) * w * 0.85, (b.rnd() - 0.5) * d * 0.85, shade(col, 0.75), 0.036, 10);
+  },
+
+  watchtower(b, p) {
+    const s = (p.w ?? 2.6) / 2, h = p.h ?? 6.5, col = p.color ?? 0x6a7078;
+    for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) b.box(0.25, h, 0.25, sx * s * 0.8, h / 2, sz * s * 0.8, col);
+    for (let y = 1.2; y < h - 1; y += 1.6) {
+      b.box(s * 1.7, 0.1, 0.1, 0, y, s * 0.8, col);
+      b.box(s * 1.7, 0.1, 0.1, 0, y, -s * 0.8, col);
+      b.box(0.1, 0.1, s * 1.7, s * 0.8, y, 0, col);
+      b.box(0.1, 0.1, s * 1.7, -s * 0.8, y, 0, col);
+    }
+    b.box(s * 2.3, 1.7, s * 2.3, 0, h + 0.85, 0, shade(col, 1.15));
+    b.box(s * 2.5, 0.15, s * 2.5, 0, h + 1.8, 0, shade(col, 0.7));
+    b.box(s * 2.0, 0.4, 0.05, 0, h + 1.2, s * 1.16, 0x9fd8ff, 0, true); // window band (upper-tech glass)
+    b.box(s * 2.32, 0.08, s * 2.32, 0, h + 0.2, 0, 0x40d0ff, 0, true);  // cyan trim: the regime's tech
+    // searchlight looking down the approach (+Z)
+    b.box(0.5, 0.4, 0.6, s * 0.6, h + 2.1, s * 0.6, 0x3a3c40);
+    b.box(0.36, 0.3, 0.05, s * 0.6, h + 2.08, s * 0.92, 0xf0f8ff, 0, true);
+    b.box(0.08, h + 0.9, 0.5, 0, (h + 0.9) / 2, s * 0.95, 0x3a3c40); // ladder
+  },
+
+  truck(b, p) {
+    const L = p.w ?? 8, W = p.d ?? 2.8, col = p.color ?? 0xd8dde4;
+    // chassis, wheels
+    b.box(L, 0.5, W * 0.9, 0, 0.95, 0, 0x3a3e44);
+    for (const x of [-L / 2 + 1.1, -L / 2 + 2.3, L / 2 - 1.3]) for (const s of [-1, 1]) {
+      b.shape(cylGeo(0.62, 0.45, 16), x, 0.62, s * (W / 2 - 0.2), Math.PI / 2, 0, 0, 0x1c1c1e);
+      b.shape(cylGeo(0.3, 0.47, 10), x, 0.62, s * (W / 2 - 0.2), Math.PI / 2, 0, 0, 0x8a9098);
+    }
+    // cab (+X): white shell, dark glass, cyan running light
+    b.box(2.2, 2.1, W, L / 2 - 1.1, 2.2, 0, col);
+    b.box(0.08, 0.9, W * 0.86, L / 2 - 0.0, 2.55, 0, 0x1a2a3a);
+    b.box(0.06, 0.12, W * 0.9, L / 2 + 0.02, 1.6, 0, 0x40e0ff, 0, true);
+    b.box(2.25, 0.1, W * 1.02, L / 2 - 1.1, 3.28, 0, 0x9aa2ac);
+    b.box(0.2, 0.2, 0.2, L / 2 - 1.1, 3.45, 0, 0xff4030, 0, true);
+    // collection bin full of remains
+    const bl = L - 2.6;
+    const bx = -L / 2 + bl / 2 + 0.1;
+    b.box(bl, 0.15, W, bx, 1.28, 0, shade(col, 0.8));
+    for (const s of [-1, 1]) b.box(bl, 1.5, 0.12, bx, 2.0, s * (W / 2 - 0.06), col);
+    b.box(0.12, 1.5, W, bx - bl / 2 + 0.06, 2.0, 0, col);
+    b.box(0.12, 1.5, W, bx + bl / 2 - 0.06, 2.0, 0, col);
+    b.box(bl * 0.98, 0.08, 0.14, bx, 2.3, W / 2 - 0.02, 0x40e0ff, 0, true);
+    for (let i = 0; i < 9; i++) {
+      const x = bx + (b.rnd() - 0.5) * (bl - 0.6), z = (b.rnd() - 0.5) * (W - 0.6);
+      b.rbox(0.6 + b.rnd() * 0.5, 0.3, 0.4, x, 2.6 + b.rnd() * 0.3, z, b.rnd(), b.rnd() * 3, b.rnd(), PATCH[Math.floor(b.rnd() * PATCH.length)]);
+    }
+    // a hanging robot leg over the rim (the cargo is what it is)
+    b.rbox(0.25, 1.1, 0.25, bx - 0.8, 2.3, W / 2 + 0.15, 0.3, 0, 0, 0x6a5040);
+    b.box(bl * 0.4, 0.35, 0.05, bx, 1.75, W / 2 + 0.01, 0xd0a020);
+  },
+
+  fireBarrel(b) {
+    b.cyl(0.36, 0.95, 0, 0.48, 0, 0x4a3a30, false, 12);
+    for (const y of [0.25, 0.7]) b.cyl(0.37, 0.05, 0, y, 0, 0x2a2420, false, 12);
+    b.cyl(0.3, 0.05, 0, 0.97, 0, 0xff6a20, true, 10);
+    b.cyl(0.16, 0.35, 0, 1.12, 0, 0xffb040, true, 6, 0.02);
+    for (let k = 0; k < 4; k++) b.box(0.08, 0.06, 0.08, Math.cos(k * 1.6) * 0.2, 1.0, Math.sin(k * 1.6) * 0.2, 0xffd070, 0, true);
+  },
+
+  barrels(b, p) {
+    const w = p.w ?? 2, d = p.d ?? 1.6;
+    const n = Math.max(2, Math.round(w * d * 0.9));
+    for (let i = 0; i < n; i++) {
+      const x = (b.rnd() - 0.5) * (w - 0.6), z = (b.rnd() - 0.5) * (d - 0.6);
+      const col = [0x6a4a30, 0x3a4a48, 0x7a6a3a, 0x4a3a3a][Math.floor(b.rnd() * 4)];
+      if (b.rnd() < 0.8) { b.cyl(0.3, 0.9, x, 0.45, z, col, false, 12); b.cyl(0.31, 0.05, x, 0.7, z, shade(col, 0.7), false, 12); }
+      else b.hcyl(0.3, 0.9, x, 0.3, z, col, b.rnd() * 3);
+    }
+  },
+};
+
+// wheel / disc helpers (vertical discs need a rotated cylinder)
+function cylGeo(r: number, h: number, seg: number) { return new THREE.CylinderGeometry(r, r, h, seg); }
+function torusGeo(r: number, t: number, seg: number) { return new THREE.TorusGeometry(r, t, 6, seg); }
+
+/** Custom solid boxes (local frame) for slum kinds that should not block their whole w x d. */
+export const SLUM_COLLIDERS: Record<string, (p: PropDef) => LocalBox[]> = {};
