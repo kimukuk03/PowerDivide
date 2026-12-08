@@ -1,6 +1,6 @@
 # POWER DIVIDE (가제)
 
-OpenGame Game Jam #1 출품용 3D 쿼터뷰 액션 서바이벌 게임 — **Phase 6.1: Combat, Body Customization & Mechanical Evolution** (`main` = 항상 최신 통합 개발 버전)
+OpenGame Game Jam #1 출품용 3D 쿼터뷰 액션 서바이벌 게임 — **Phase 6.2: Movement Recovery & Physical Armor Salvage** (`main` = 항상 최신 통합 개발 버전)
 
 폐기장의 약한 로봇이 되어 다른 로봇의 배터리를 흡수하고, 그들의 팔과 하체를 뜯어 자신의 몸에 이식하며 성장합니다.
 강한 파츠일수록 강하지만 배터리를 더 빨리 소모합니다. 로봇들은 배터리로 살아가며 서로 싸우고, 쓰러진 로봇은 잔해로 남습니다.
@@ -18,8 +18,16 @@ npm.cmd run dev    # → http://localhost:5173   (package.json이 바뀐 경우�
 
 시작 화면에서 **게임 시작(Enter)** = 실제 게임(폐기장 → 산업 구역 → 상층 구역 → 중앙 발전 시설), **개발 테스트 맵(T)** = 파츠 보관소가 있는 기존 테스트 맵입니다. 주소에 `?mode=test`를 붙여도 테스트 맵 버튼이 기본이 됩니다.
 
-화면 우측 하단과 시작 화면에 `Phase 6.1 · Development Build · <커밋>`이 표시됩니다(`*` = 커밋되지 않은 변경 포함, 개발 서버 시작 시점 기준).
+화면 우측 하단과 시작 화면에 `Phase 6.2 · Development Build · <커밋>`이 표시됩니다(`*` = 커밋되지 않은 변경 포함, 개발 서버 시작 시점 기준).
 외형·애니메이션 검수 페이지: 개발 서버 실행 후 http://localhost:5173/art-preview.html — 실제 게임 로봇 리그로 역할 머리, 무기 조합, 장갑 vs 골격, 손상 단계 0~4, 하층/상층 라인업, 조명 비교(기존/Phase 6/좌우), 게임 화면 크기 미리보기(35°·45°·52°·65°), 애니메이션 클립(재생·일시정지·반복·속도)을 봅니다. 프리셋은 `?preset=stages` 형식으로도 열 수 있습니다. Phase 5 초안 페이지는 `art-preview.html?view=phase5`. (아트 규격·Meshy 준비 문서: `ART_GUIDE.md`)
+
+**Phase 6.2 검수 자료**: `npm.cmd run review:62` → `review-out/phase6.2/`(장갑판 지속·회수 순서·장갑이 남은 잔해·회수 장갑 외형·바퀴 선회 프레임·이동 속도 비교 차트, `perf.json`, `README_REVIEW.md`)와 `review-out/PowerDivide_Phase6.2_Review.zip`. 이동 실측은 `npm.cmd run measure:move`(현재 코드) / `npm.cmd run measure:move -- --ref=phase6-backup`(이전 버전, 임시 worktree).
+
+**자동 테스트 (Phase 6.2)**: `npm.cmd run smoke`(핵심 경로), `npm.cmd run smoke:armor`(장갑 회수 13항목). 모든 브라우저 테스트는 헤드리스 Chrome을 **GPU 하드웨어 가속으로 먼저** 띄우고(`npm.cmd run check:gpu`로 렌더러 확인), GPU를 못 쓰면 SwiftShader(소프트웨어)로 대체하며 결과에 그 사실을 표시합니다. 테스트는 자기 전용 Vite 서버(빈 포트)와 브라우저를 띄우고 끝나면(실패·중단 포함) 자기가 띄운 프로세스와 임시 프로필만 정리합니다. 이미 켜 둔 서버를 쓰려면 `PD_URL=http://localhost:5173/`을 지정하세요(그 서버는 종료하지 않음).
+
+**개발 서버 중복 실행 오류**: `npm.cmd run dev` 시 "Found another Vite dev process … (PID n)"가 나오면, 그 PID가 정말 이 프로젝트의 남은 Vite인지 확인한 뒤(`Get-Process -Id n | Select-Object Path, StartTime`) 그 프로세스만 종료하세요(`Stop-Process -Id n`). 모든 node 프로세스를 한꺼번에 끄거나 `--bypass-lock`을 쓰지 마세요.
+
+**GPU 렌더링 확인**: 평소 Chrome에서는 `chrome://gpu`의 WebGL 항목이 "Hardware accelerated"인지 확인합니다. 게임 우측 하단의 fps는 실제 브라우저 기준입니다.
 
 **검수 이미지 일괄 생성 (Phase 6.1)**: `npm.cmd run review:art` → `review-out/phase6.1/`에 실제 게임 리그로 렌더링한 PNG 11장과 `README_REVIEW.md`, 그리고 `review-out/PowerDivide_Phase6.1_Review.zip`이 생깁니다(헤드리스 Chrome 사용, Phase 6 비교용으로 `phase6-backup` 태그를 임시 worktree로 띄움, 몇 분 소요).
 
@@ -48,8 +56,8 @@ PowerShell 실행 정책 때문에 `npm`이 막히면 `npm.cmd run dev`처럼 `n
 | Shift (누르고 있기) | **오버드라이브** — 이동·공격·작업 속도 증가, 배터리 소모 수 배, 코어 열이 차면 강제 냉각, 무적 없음 (하체별 효과는 다름) |
 | Q | 견인 작살 발사 (보조 슬롯에 작살이 있을 때) |
 | (자동) | 배터리가 남은 잔해 근처에 서면 배터리 자동 흡수 (최대치까지) |
-| E (짧게) | 바닥 파츠 → 이식 슬롯 선택 / 로봇 잔해 → 살펴보기(실제 파츠 썸네일·현재 장착 비교, 이식 또는 떼어내기, 코어 교체) / 철판 → 들 팔 선택 / 중앙 제어 장치 작동 |
-| E (길게) | 잔해 옆에서 그 잔해의 고철로 용접 수리 (골격 50% 미만이면 골격 먼저, 그다음 빠진 장갑판을 잔해 색으로) — 움직이면 중단 |
+| E (짧게) | **가장 가까운 대상 하나** — 바닥 장갑판 → 한 장 주워 몸의 빈자리에 장착(빈자리가 없으면 E 한 번 더 = 교체) / 로봇 잔해 → 살펴보기(실제 파츠 썸네일·현재 장착 비교, 이식 또는 떼어내기, 코어 교체, 잔해에 실제로 남은 장갑판 한 장씩 떼기) / 바닥 파츠 → 이식 슬롯 선택 / 철판 → 들 팔 선택 / 중앙 제어 장치 작동. 하단 안내에 지금 대상과 결과가 표시됩니다 |
+| E (길게) | 잔해 옆에서 그 잔해의 고철로 용접 수리 — 골격(50% 미만이면 먼저)과 **이미 붙어 있는** 장갑판의 내구도만 복원. 고철로 장갑판이 새로 생기지는 않습니다(판은 바닥·잔해에서 실제로 회수). 움직이면 중단 |
 | 1 ~ 5 | 메뉴 항목 선택 |
 | X | 비상 분리 메뉴 → 번호 선택 즉시 파츠가 튕겨 나감 (이식 중에도 다른 슬롯 가능) / 들고 있는 철판 버리기 |
 | L | NPC 상태 표시 전환 (근처만 → 전체 → 끄기) |

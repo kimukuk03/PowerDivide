@@ -8,12 +8,12 @@ import type { Game } from './game';
  *
  *  fight -> absorb -> inspect -> graft -> repair -> arms -> overdrive -> done
  */
-type Step = 'fight' | 'absorb' | 'inspect' | 'graft' | 'repair' | 'arms' | 'overdrive' | 'done';
-const ORDER: Step[] = ['fight', 'absorb', 'inspect', 'graft', 'repair', 'arms', 'overdrive', 'done'];
+type Step = 'fight' | 'absorb' | 'inspect' | 'graft' | 'repair' | 'plate' | 'arms' | 'overdrive' | 'done';
+const ORDER: Step[] = ['fight', 'absorb', 'inspect', 'graft', 'repair', 'plate', 'arms', 'overdrive', 'done'];
 /** Hints that move on by themselves after this many seconds (s). */
-const TIMEOUT: Partial<Record<Step, number>> = { absorb: 9, repair: 14, arms: 8, overdrive: 12 };
+const TIMEOUT: Partial<Record<Step, number>> = { absorb: 9, repair: 14, plate: 14, arms: 8, overdrive: 12 };
 /** Events that complete a step. */
-export type TutorialEvent = 'kill' | 'absorb' | 'inspect' | 'graft' | 'repair' | 'overdrive' | 'core';
+export type TutorialEvent = 'kill' | 'absorb' | 'inspect' | 'graft' | 'repair' | 'plate' | 'overdrive' | 'core';
 
 export class Tutorial {
   private i = 0;
@@ -31,7 +31,7 @@ export class Tutorial {
     const s = this.step;
     const match: Partial<Record<TutorialEvent, Step[]>> = {
       kill: ['fight'], absorb: ['fight', 'absorb'], inspect: ['inspect'], graft: ['fight', 'absorb', 'inspect', 'graft'],
-      repair: ['repair'], overdrive: ['overdrive'],
+      repair: ['repair'], plate: ['plate'], overdrive: ['overdrive'],
     };
     if (match[ev]?.includes(s)) this.advance();
   }

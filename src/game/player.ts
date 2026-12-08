@@ -18,6 +18,8 @@ import { BackSystem, type BackOwner } from './back';
 import { resolveArmorHit } from './hitResolve';
 import type { PartSkin } from '../robot/contract';
 import type { Wreck } from './wreck';
+import type { GroundPlate } from './armorPickups';
+import type { PlateInfo } from '../robot/armorDamage';
 import { createLocoState, groundBlocks, stepLocomotion, terrainRideHeight, type LocoResult, type LocoState } from './locomotion';
 import {
   WEAPON_BEHAVIORS, applyShield, effectiveWeapon, heatTick, newArmRuntime, shieldMoveMul,
@@ -59,7 +61,9 @@ export type RemoveOption = { kind: 'part'; slot: SlotId } | { kind: 'held'; slot
 /** What [E] would interact with right now (also drives the HUD prompt). */
 export type InteractTarget =
   | { kind: 'part'; pickup: PartPickup }
-  | { kind: 'wreck'; wreck: Wreck };
+  | { kind: 'wreck'; wreck: Wreck }
+  /** Phase 6.2: an armour plate lying on the ground. */
+  | { kind: 'plate'; plate: GroundPlate };
 
 export const ALL_SLOTS: SlotId[] = ['armL', 'armR', 'extra', 'legs', 'core'];
 
@@ -328,7 +332,7 @@ export class Player implements WeaponOwner, Combatant, BackOwner {
       locked: !!this.action,
       speedMul: shieldMoveMul(this.loadout, this.arms, this.held),
       aimYaw: this.aimYaw,
-      load: this.mass(),
+      mass: this.mass(),
     }, {
       terrain: this.game.terrain,
       radius: this.radius,
@@ -359,7 +363,7 @@ export class Player implements WeaponOwner, Combatant, BackOwner {
         if (!this.back.fireHarpoon(this.game.aimPoint) && this.back.hState === 'idle') this.game.hud.toast(t('toast.harpoonCd'), 'warn');
       }
     }
-    this.back.working = !!this.repairing || (!!this.action && this.action.kind === 'install');
+    this.back.working = !!this.repairing || this.platesIncoming > 0 || (!!this.action && this.action.kind === 'install');
     this.back.update(dt, this.overdrive);
     this.updateRepair(dt);
 
@@ -500,16 +504,19 @@ export class Player implements WeaponOwner, Combatant, BackOwner {
   interactTarget(): InteractTarget | null {
     if (!this.alive) return null;
     const pick = this.game.pickups.nearestPart(this.pos, BALANCE.player.interactRadius);
-    const wreck = this.game.wrecks.nearest(this.pos, BALANCE.wreck.interactRadius, (w) => w.scrap > 0 || w.intactSlots().length > 0);
-    // (tap = salvage panel, hold = repair)
-    if (pick && wreck) {
-      const dp = pick.group.position.distanceToSquared(this.pos);
-      const dw = wreck.pos.distanceToSquared(this.pos);
-      return dp <= dw ? { kind: 'part', pickup: pick } : { kind: 'wreck', wreck };
-    }
-    if (pick) return { kind: 'part', pickup: pick };
-    if (wreck) return { kind: 'wreck', wreck };
-    return null;
+    const wreck = this.game.wrecks.nearest(this.pos, BALANCE.wreck.interactRadius, (w) => w.scrap > 0 || w.intactSlots().length > 0 || w.plateCount() > 0);
+    // Phase 6.2: plates use a shorter reach than wrecks, so standing at a wreck still targets the wreck
+    const plate = this.game.plates.nearest(this.pos, BALANCE.player.plateRadius);
+    // (tap = salvage panel / take plate, hold = repair)  closest wins
+    let best: InteractTarget | null = null, bd = Infinity;
+    const consider = (tg: InteractTarget, x: number, z: number) => {
+      const d = (x - this.pos.x) ** 2 + (z - this.pos.z) ** 2;
+      if (d < bd) { bd = d; best = tg; }
+    };
+    if (pick) consider({ kind: 'part', pickup: pick }, pick.group.position.x, pick.group.position.z);
+    if (wreck) consider({ kind: 'wreck', wreck }, wreck.pos.x, wreck.pos.z);
+    if (plate) consider({ kind: 'plate', plate }, plate.pos.x, plate.pos.z);
+    return best;
   }
 
   private menuAnchor(m: Menu): THREE.Vector3 | null {
@@ -521,6 +528,7 @@ export class Player implements WeaponOwner, Combatant, BackOwner {
 
   private handleInteraction(input: Input, dt: number) {
     // Phase 6.1 [E]: TAP (< holdTime) = interact / salvage panel, HOLD = weld repair from a wreck.
+    if (this.plateConfirm && (this.plateConfirm.t -= dt) <= 0) this.plateConfirm = null;
     if (input.wasPressed('KeyE')) this.eHeld = 0;
     let tapE = false;
     if (this.eHeld >= 0) {
@@ -559,7 +567,7 @@ export class Player implements WeaponOwner, Combatant, BackOwner {
       else if (this.menu.kind === 'wreck') {
         const w = this.menu.wreck;
         const opts = w.intactSlots();
-        if (opts.length === 0) this.menu = null;
+        if (opts.length === 0 && w.plateCount() === 0) this.menu = null;
         else if (opts.length !== this.menu.options.length) this.menu = { kind: 'wreck', wreck: w, options: opts };
       }
     }
@@ -575,6 +583,8 @@ export class Player implements WeaponOwner, Combatant, BackOwner {
         this.menu = { kind: 'install', source: { kind: 'ground', pickup: p }, partId: p.partId, options: slotsForType(p.def.slotType), allowDetach: false };
       } else if (target?.kind === 'wreck') {
         this.openWreck(target.wreck);
+      } else if (target?.kind === 'plate') {
+        this.takeGroundPlate(target.plate);
       }
       return;
     }
@@ -587,6 +597,7 @@ export class Player implements WeaponOwner, Combatant, BackOwner {
     const m = this.menu;
     if (!n || !m) return;
     if (m.kind === 'wreck') {
+      if (n === m.options.length + 1 && m.wreck.plateCount() > 0) { this.salvageWreckPlate(m.wreck); return; }
       if (n > m.options.length) return;
       const wslot = m.options[n - 1];
       this.pickWreckPart(m.wreck, wslot);
@@ -775,18 +786,17 @@ export class Player implements WeaponOwner, Combatant, BackOwner {
     const src = new THREE.Vector3();
     const kind = this.weldUnit(w.donorLook);
     if (!kind) { this.stopRepair(); return; }
-    if (kind === 'plate' && !w.takeArmorPlate(src)) w.corePoint(src);
-    else if (kind !== 'plate') w.corePoint(src);
+    w.corePoint(src);
     w.takeScrap(1);
     g.effects.energyMote(src, this.pos.clone().setY(1.3));
     g.audio.play('weld', 0.05);
   }
 
   /**
-   * One unit of repair material: frame first while badly damaged (or when the armour is complete),
-   * else a plate (donor colours) / top-up. Returns what was done.
+   * One unit of repair material: frame first while badly damaged (or when no attached plate is
+   * damaged), else tops up an attached plate. Phase 6.2: never creates a plate (salvage real ones).
    */
-  private weldUnit(donor: import('../robot/contract').RobotLook | null): 'frame' | 'plate' | 'topup' | null {
+  private weldUnit(donor: import('../robot/contract').RobotLook | null): 'frame' | 'topup' | null {
     const g = this.game;
     const R = BALANCE.repair;
     const frameFirst = this.hp01() < R.frameFirstBelow || !this.rig.armor.canWeld();
@@ -796,10 +806,85 @@ export class Player implements WeaponOwner, Combatant, BackOwner {
       return 'frame';
     }
     const res = this.rig.armor.weld(donor, this.rig.fx);
-    if (!res) return null;
+    if (!res) {
+      if (this.durability < BALANCE.durability.max - 0.5) {
+        this.durability = Math.min(BALANCE.durability.max, this.durability + R.framePerScrap);
+        g.effects.sparks(this.pos.clone().setY(1.3), 8, 0x9fd8ff, 4);
+        return 'frame';
+      }
+      return null;
+    }
     g.effects.sparks(res.at, 10, 0xfff0b0, 4);
     g.effects.flash(res.at, 0xfff0c0, 0.35, 0.06);
-    return res.kind;
+    return 'topup';
+  }
+
+  // ------------------------------------------------------------------ Phase 6.2 armour plate salvage
+  /** Pending replace confirmation (second [E] on the same plate within t seconds). */
+  private plateConfirm: { id: number; t: number } | null = null;
+  /** Plates flying to us right now (we never take more than one at a time). */
+  private platesIncoming = 0;
+  private readonly _chest = new THREE.Vector3();
+
+  private chestPoint = () => this._chest.set(this.pos.x, 1.25 + this.loco.airborne, this.pos.z);
+
+  /**
+   * [E] on a ground plate: ONE plate flies onto our body (empty slot of its zone first). If every
+   * slot of that zone is full, the first [E] shows the comparison and a second [E] replaces the
+   * weakest one (the old plate is knocked off onto the ground — nothing is lost or duplicated).
+   */
+  takeGroundPlate(g: GroundPlate) {
+    const hud = this.game.hud;
+    if (this.platesIncoming > 0) return;
+    const plan = this.rig.armor.attachPlan(g.zone, g.tagId);
+    if (!plan) { hud.toast(t('toast.plateNoSlot', { zone: t(`armorZone.${g.zone}`) }), 'warn'); return; }
+    const newHp = this.rig.armor.plateHpFor(g.zone, g.look, g.hp01);
+    if (plan.mode === 'replace' && this.plateConfirm?.id !== g.id) {
+      this.plateConfirm = { id: g.id, t: 3 };
+      hud.toast(t('toast.plateReplace', { zone: t(`armorZone.${g.zone}`), old: Math.round(plan.hp), next: Math.round(newHp) }), 'warn');
+      return;
+    }
+    this.plateConfirm = null;
+    this.platesIncoming++;
+    this.posePulse = { kind: 'salvage', t: 0, total: 0.5, lookYaw: yawOf(g.pos.x - this.pos.x, g.pos.z - this.pos.z) };
+    this.game.audio.play('pickup', 0.06);
+    this.game.plates.pickUp(g, this.chestPoint, (info) => this.attachPlate(info, plan.mode === 'replace'));
+  }
+
+  /** Wreck panel: take one plate the wreck really still wears (fits an empty slot -> onto us, else onto the ground). */
+  salvageWreckPlate(w: Wreck) {
+    const hud = this.game.hud;
+    if (this.platesIncoming > 0) return;
+    const out = new THREE.Vector3();
+    const info = w.salvagePlate((zone, id) => {
+      const pl = this.rig.armor.attachPlan(zone, id);
+      return pl ? (pl.mode === 'empty' ? 2 : 0) : -1;
+    }, out);
+    if (!info) { hud.toast(t('toast.plateWreckNone'), 'warn'); return; }
+    const plan = this.rig.armor.attachPlan(info.zone, info.tagId);
+    if (plan?.mode === 'empty') {
+      this.platesIncoming++;
+        this.game.plates.fly(info, out, this.chestPoint, (i) => this.attachPlate(i, false));
+    } else {
+      const at = new THREE.Vector3().lerpVectors(w.pos, this.pos, 0.45);
+      this.game.plates.drop(info, at);
+      hud.toast(t('toast.plateDropped', { zone: t(`armorZone.${info.zone}`) }));
+    }
+    this.game.tutorial?.note('plate');
+  }
+
+  /** A plate arrived: weld it on (or put it down if the slot was taken meanwhile / we died). */
+  private attachPlate(info: PlateInfo, allowReplace: boolean) {
+    this.platesIncoming = Math.max(0, this.platesIncoming - 1);
+    const g = this.game;
+    const r = this.alive ? this.rig.armor.attach(info, this.rig.fx, this.rig.root.parent, allowReplace) : null;
+    if (!r) { g.plates.drop(info, this.pos); return; }
+    g.effects.sparks(r.at, 10, 0xfff0b0, 4);
+    g.effects.flash(r.at, 0xfff0c0, 0.35, 0.06);
+    g.audio.play('weld', 0.05);
+    const hp = this.rig.armor.plateHpFor(info.zone, info.look, info.hp01);
+    g.hud.toast(t(r.replaced ? 'toast.plateSwapped' : 'toast.plateAttached', { zone: t(`armorZone.${info.zone}`), hp: Math.round(hp) }), 'good');
+    g.tutorial?.note('plate');
   }
 
   /** Phase 6.1: loose scrap on the ground is welded on the spot (finite repair material, no stock). */

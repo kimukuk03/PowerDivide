@@ -36,8 +36,12 @@ export const BALANCE = {
     interval: 0.34,
     framePerScrap: 7,
     frameFirstBelow: 0.5,
-    /** Every wreck has at least this much repair scrap + this per visible armour plate it still wears. */
-    perPlateScrap: 0.6,
+    /**
+     * Phase 6.2: extra frame scrap every wreck carries (its broken skeleton). Plates it still wears
+     * are NOT scrap any more: they are real plates to salvage (wreck panel). Repair = frame HP and
+     * HP of plates already attached; it never creates a plate.
+     */
+    wreckFrameScrap: 2,
   },
   /**
    * Phase 6.1 OVERDRIVE (hold Shift, player + NPCs). Drain = flat + upkeep x upkeepMul per second
@@ -59,6 +63,14 @@ export const BALANCE = {
   /** Phase 6.1 mass (part weights + armour plates + frame x scale^3). */
   mass: {
     frame: 14,
+    /**
+     * Phase 6.2: weight never cripples movement. over = max(0, mass/loadRef - 1) x legs.loadSens;
+     * top speed loss = min(maxSpeedLoss, over x speedLossPerOver); accel = max(minAccel, 1/(1+over)).
+     * (Phase 6.1 bug: the raw mass was used as the ratio -> ~70-85 % slower for everyone.)
+     */
+    maxSpeedLoss: 0.18,
+    speedLossPerOver: 0.35,
+    minAccel: 0.55,
   },
   player: {
     radius: 0.55,
@@ -66,6 +78,8 @@ export const BALANCE = {
     /** Short invulnerability after taking a hit (prevents multi-hit stacking). */
     hurtIFrames: 0.2,
     interactRadius: 2.2,
+    /** Phase 6.2: reach for armour plates on the ground (shorter than wrecks, so a wreck stays easy to target). */
+    plateRadius: 1.6,
     /** Phase 6.1 start: fraction of armour plates the player starts with (mostly bare frame). */
     startArmor: 0.15,
   },

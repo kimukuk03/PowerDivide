@@ -10,7 +10,12 @@
     "build": "tsc --noEmit && vite build",
     "build:submit": "tsc --noEmit && vite build --mode submission",
     "preview": "vite preview",
-    "review:art": "node scripts/review-art.mjs"
+    "review:art": "node scripts/review-art.mjs",
+    "review:62": "node scripts/review-62.mjs",
+    "smoke": "node scripts/smoke-core.mjs",
+    "smoke:armor": "node scripts/smoke-armor.mjs",
+    "measure:move": "node scripts/measure-movement.mjs",
+    "check:gpu": "node scripts/gpu-check.mjs"
   },
   "dependencies": {
     "three": "^0.187.0"

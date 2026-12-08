@@ -66,10 +66,33 @@ interface PlateState {
   hpMax: number;
   /** Donor look the plate was welded from (null = own / part's own colours). */
   donor: RobotLook | null;
+  /** Look of the plate's own colours (body: robot look, parts: the part's skin look). */
+  look: RobotLook | null;
+  /** Phase 6.2: transplanted plate shape (template, fitted into this slot) — salvaged from another robot. */
+  shape: THREE.Object3D | null;
   /** Which donor paint is applied to the current object ('' = none). */
   painted: string;
   loose: boolean;
 }
+
+/**
+ * Phase 6.2: a plate that came off a robot and now lies in the world as a salvageable object.
+ * `obj` is a world-space clone (shares the robot's cached geometry / materials). The receiver
+ * (game/armorPickups.ts) owns it from now on. Nothing else ever removes it on a timer.
+ */
+export interface PlateDrop {
+  obj: THREE.Object3D;
+  zone: ArmorZone;
+  tagId: string;
+  /** Look the plate shows (donor / own colours + tier). */
+  look: RobotLook | null;
+  /** HP fraction it has when attached to a robot (broken off: DAMAGE.salvageHp01, intact: its real fraction). */
+  hp01: number;
+}
+/** Plate data without the scene object (salvage from a wreck, attach). */
+export type PlateInfo = Omit<PlateDrop, 'obj'> & { shape: THREE.Object3D | null };
+/** Where plates go when they come to rest (set by the game; null = legacy cosmetic debris that shrinks away). */
+export const PLATE_DROPS: { sink: ((d: PlateDrop) => void) | null } = { sink: null };
 
 /** Result of one armour hit (ArmorDamage.absorb). */
 export interface ArmorHit {
@@ -79,6 +102,8 @@ export interface ArmorHit {
   absorbed: number;
   /** Plates broken off by this hit. */
   broke: number;
+  /** Phase 6.2: the hit landed on an empty plate slot (bare frame there). */
+  exposed?: boolean;
 }
 
 /** Result of one weld step (ArmorDamage.weld). */
@@ -96,6 +121,8 @@ interface Debris {
   ground: number;
   lift: number;
   s0: THREE.Vector3;
+  /** Phase 6.2: becomes a salvageable plate when it comes to rest (PLATE_DROPS.sink). */
+  drop: Omit<PlateDrop, 'obj'> | null;
 }
 
 const _v = new THREE.Vector3();
@@ -113,12 +140,18 @@ const MAX_DEBRIS_PER_BURST = 8;
 const Debris = {
   list: [] as Debris[],
   last: -1,
+  /** Phase 6.2: the game ticks debris with its fixed simulation step (tickDebris); else wall clock (review page). */
+  driven: false,
 
-  tick() {
+  tickRealtime() {
     const now = performance.now() / 1000;
     const dt = Debris.last < 0 ? 0 : Math.min(0.05, now - Debris.last);
     if (Debris.last >= 0 && dt < 0.0005) return;
     Debris.last = now;
+    Debris.tick(dt);
+  },
+
+  tick(dt: number) {
     if (dt <= 0 || Debris.list.length === 0) return;
     const g = DAMAGE.gravity;
     for (let i = Debris.list.length - 1; i >= 0; i--) {
@@ -149,6 +182,7 @@ const Debris = {
         }
         if (d.age > 4) d.rest = Math.max(d.rest, 0);
       } else {
+        if (d.drop && PLATE_DROPS.sink) { Debris.handOff(i); continue; }
         d.rest += dt;
         const k = (d.rest - DAMAGE.debrisLife) / DAMAGE.shrinkTime;
         if (k >= 1) {
@@ -162,7 +196,25 @@ const Debris = {
 
   add(d: Debris) {
     Debris.list.push(d);
-    while (Debris.list.length > DAMAGE.maxDebris) Debris.remove(0);
+    // over the flying cap: salvageable plates land at once (never deleted), cosmetic ones go
+    while (Debris.list.length > DAMAGE.maxDebris) Debris.settle(0);
+  },
+
+  /** Puts a flying plate straight on the ground and hands it off (or removes cosmetic debris). */
+  settle(i: number) {
+    const d = Debris.list[i];
+    if (!d.drop || !PLATE_DROPS.sink) { Debris.remove(i); return; }
+    d.obj.position.y = d.ground + d.lift;
+    d.obj.rotation.x *= 0.3;
+    d.obj.rotation.z *= 0.3;
+    Debris.handOff(i);
+  },
+
+  handOff(i: number) {
+    const d = Debris.list[i];
+    Debris.list.splice(i, 1);
+    d.obj.scale.copy(d.s0);
+    PLATE_DROPS.sink!({ obj: d.obj, ...d.drop! });
   },
 
   remove(i: number) {
@@ -172,12 +224,21 @@ const Debris = {
   },
 
   removeOwner(owner: ArmorDamage) {
-    for (let i = Debris.list.length - 1; i >= 0; i--) if (Debris.list[i].owner === owner) Debris.remove(i);
+    for (let i = Debris.list.length - 1; i >= 0; i--) if (Debris.list[i].owner === owner) Debris.settle(i);
+  },
+
+  /** Run restart: drop everything (the pickup manager clears its own list). */
+  clear() {
+    for (let i = Debris.list.length - 1; i >= 0; i--) Debris.remove(i);
   },
 };
 
 /** Live debris count across all robots (debug / tests). */
 export const debrisCount = () => Debris.list.length;
+/** Phase 6.2: ticks flying plates with the game's simulation step (frame-rate independent, test-steppable). */
+export const tickDebris = (dt: number) => { Debris.driven = true; Debris.tick(dt); };
+/** Phase 6.2: removes all flying debris (run restart). */
+export const clearDebris = () => Debris.clear();
 
 export class ArmorDamage {
   private plates = new Map<THREE.Object3D, Plate>();
@@ -344,14 +405,20 @@ export class ArmorDamage {
     const pr = clamp01(pierce);
     let left = amount * (1 - pr);
     res.toFrame = amount * pr;
-    const cand = [...this.plates.values()].filter((p) => p.st.present);
-    if (!cand.length) { res.toFrame += left; return res; }
+    // Phase 6.2 hit location: the hit lands on one plate SLOT (present or not) on the side it came
+    // from (+ spread). An empty slot = bare frame there: the hit goes straight to the frame. A plate
+    // soaks it; if it breaks, the rest carries into the next plate along the same line, but stops at
+    // the first hole (frame). So a robot can be killed through a hole while other plates stay on.
+    const slots: Plate[] = [];
+    for (const p of this.plates.values()) if (isShownParent(p.obj, this.root)) slots.push(p);
+    if (!slots.some((p) => p.st.present)) { res.toFrame += left; res.exposed = true; return res; }
     const useHit = this.hitAge < 0.05;
-    const score = new Map(cand.map((p) => [p, (useHit ? this.hitScore(p) : 0) - DAMAGE.zoneStage[p.tag.zone] * 0.35 + Math.random() * 0.6]));
-    cand.sort((a, b) => score.get(b)! - score.get(a)!);
+    const score = new Map(slots.map((p) => [p, (useHit ? this.hitScore(p) * DAMAGE.hitFocus : 0) - DAMAGE.zoneStage[p.tag.zone] * 0.12 + Math.random() * DAMAGE.hitSpread]));
+    slots.sort((a, b) => score.get(b)! - score.get(a)!);
     const effects = !!fx && !!world && fx.detail >= DAMAGE.minDetail;
-    for (const p of cand) {
+    for (const p of slots) {
       if (left <= 0) break;
+      if (!p.st.present) { res.exposed = res.broke === 0; break; } // a hole: the rest hits the frame
       const d = Math.min(left, p.st.hp);
       p.st.hp -= d;
       left -= d;
@@ -361,69 +428,183 @@ export class ArmorDamage {
         p.st.present = false;
         p.st.loose = false;
         res.broke++;
-        this.detach(p, effects && res.broke <= MAX_DEBRIS_PER_BURST ? fx : null, world);
+        this.detach(p, effects && res.broke <= MAX_DEBRIS_PER_BURST ? fx : null, world, DAMAGE.salvageHp01);
         if (res.broke >= DAMAGE.maxBreakPerHit) break;
       } else {
         this.updateLoose(p);
         break; // the plate held: the rest of the hit is spent
       }
     }
-    // overflow: only if nothing is left to soak it
-    if (left > 0) {
-      if (cand.some((p) => p.st.present)) res.absorbed += 0; // stripped max plates: remainder is lost in the impact
-      else res.toFrame += left;
-    }
+    res.toFrame += Math.max(0, left);
     return res;
   }
 
   /**
-   * One weld step with material from a donor (wreck): attaches the most important missing plate
-   * (inner zones first) painted in the donor's colours, else tops up the most damaged plate.
-   * Returns what was done (null = armour already complete).
+   * Phase 6.2: one repair step = tops up the most damaged ATTACHED plate. Scrap never creates a
+   * plate (a lost plate must be salvaged for real: armorPickups / wreck salvage). null = nothing to do.
    */
-  weld(donor: RobotLook | null, fx: RigFxSink | null): WeldResult {
+  weld(_donor: RobotLook | null, fx: RigFxSink | null): WeldResult {
     if (!this.plateMode) return null;
     this.covCache = -1;
-    let best: Plate | null = null;
-    for (const p of this.plates.values()) {
-      if (p.st.present || !isShownParent(p.obj, this.root)) continue;
-      if (!best || DAMAGE.zoneStage[p.tag.zone] > DAMAGE.zoneStage[best.tag.zone]
-        || (DAMAGE.zoneStage[p.tag.zone] === DAMAGE.zoneStage[best.tag.zone] && (p.tag.order ?? 0) > (best.tag.order ?? 0))) best = p;
-    }
     const at = new THREE.Vector3();
-    if (best) {
-      const st = best.st;
-      st.present = true;
-      st.donor = donor;
-      st.hpMax = this.plateMax(best.tag, donor);
-      st.hp = st.hpMax;
-      st.loose = false;
-      this.applyPaint(best);
-      this.restore(best, fx);
-      best.obj.getWorldPosition(at);
-      this.onMaterials?.();
-      return { kind: 'plate', zone: best.tag.zone, at };
-    }
     let worst: Plate | null = null;
     for (const p of this.plates.values()) {
       if (!p.st.present || p.st.hp >= p.st.hpMax - 0.01) continue;
       if (!worst || p.st.hp / p.st.hpMax < worst.st.hp / worst.st.hpMax) worst = p;
     }
     if (!worst) return null;
-    worst.st.hp = Math.min(worst.st.hpMax, worst.st.hp + worst.st.hpMax * 0.6);
+    worst.st.hp = Math.min(worst.st.hpMax, worst.st.hp + worst.st.hpMax * DAMAGE.repairPerScrap01);
     this.updateLoose(worst);
     worst.obj.getWorldPosition(at);
     if (fx) fx.sparks(at, 3, 0xffe0a0, 2);
     return { kind: 'topup', zone: worst.tag.zone, at };
   }
 
-  /** True if a weld would do something (missing plate on a shown part, or a damaged one). */
+  /** True if a repair step would do something (an attached plate below full HP). */
   canWeld(): boolean {
-    for (const p of this.plates.values()) {
-      if (!p.st.present && isShownParent(p.obj, this.root)) return true;
-      if (p.st.present && p.st.hp < p.st.hpMax - 0.01) return true;
-    }
+    for (const p of this.plates.values()) if (p.st.present && p.st.hp < p.st.hpMax - 0.01) return true;
     return false;
+  }
+
+  // ================================================================ Phase 6.2 plate salvage / attach
+  /** Look a plate shows right now. */
+  private lookOf(p: Plate): RobotLook | null {
+    return p.st.donor ?? p.st.look ?? this.ownLook;
+  }
+
+  /**
+   * Where a plate of `zone` would go on this robot: an empty slot on a shown part first, else (if
+   * allowed) the weakest attached plate of that zone (replace). null = this body has no such slot.
+   */
+  private slotFor(zone: ArmorZone, tagId: string | null, allowReplace: boolean): { p: Plate; replace: boolean } | null {
+    let empty: Plate | null = null, weak: Plate | null = null;
+    const side = sideOf(tagId);
+    for (const p of this.plates.values()) {
+      if (p.tag.zone !== zone || !isShownParent(p.obj, this.root)) continue;
+      if (!p.st.present) {
+        // prefer the same side / id (a left shoulder plate onto the left shoulder)
+        if (!empty || (p.tag.id === tagId) || (side && sideOf(p.tag.id) === side && sideOf(empty.tag.id) !== side)) empty = p;
+      } else if (!weak || p.st.hp < weak.st.hp) weak = p;
+    }
+    if (empty) return { p: empty, replace: false };
+    if (allowReplace && weak) return { p: weak, replace: true };
+    return null;
+  }
+
+  /** What attaching a plate of `zone` would do: 'empty' slot, 'replace' (with the replaced plate's HP), or null (no slot). */
+  attachPlan(zone: ArmorZone, tagId: string | null): { mode: 'empty' | 'replace'; hp: number; hpMax: number; look: RobotLook | null } | null {
+    if (!this.plateMode) return null;
+    const s = this.slotFor(zone, tagId, true);
+    if (!s) return null;
+    return { mode: s.replace ? 'replace' : 'empty', hp: s.p.st.hp, hpMax: s.p.st.hpMax, look: s.replace ? this.lookOf(s.p) : null };
+  }
+
+  /** HP a plate would have on THIS robot (attach preview). */
+  plateHpFor(zone: ArmorZone, look: RobotLook | null, hp01: number): number {
+    const tag: ArmorTag = { id: '', region: 'torso', zone };
+    return salvagedHp(this.plateMax(tag, look), hp01);
+  }
+
+  /**
+   * Attaches a salvaged plate: fills an empty slot of its zone (or replaces the weakest one when
+   * `allowReplace`; the replaced plate is knocked off as a new world pickup with its real HP).
+   * The plate keeps its look (colours / tier) and its shape (fitted into the slot); HP = hpMax x hp01.
+   */
+  attach(info: PlateInfo, fx: RigFxSink | null, world: THREE.Object3D | null, allowReplace: boolean): { at: THREE.Vector3; replaced: boolean } | null {
+    if (!this.plateMode) return null;
+    const s = this.slotFor(info.zone, info.tagId, allowReplace);
+    if (!s) return null;
+    this.covCache = -1;
+    const p = s.p;
+    if (s.replace) {
+      const hp01 = p.st.hpMax > 0 ? p.st.hp / p.st.hpMax : 0;
+      p.st.present = false;
+      this.detach(p, fx && world ? fx : null, world, hp01, true);
+    }
+    const st = p.st;
+    st.present = true;
+    st.donor = info.look;
+    st.shape = info.shape;
+    st.hpMax = this.plateMax(p.tag, info.look);
+    st.hp = salvagedHp(st.hpMax, info.hp01);
+    st.loose = false;
+    this.applyShape(p);
+    this.applyPaint(p);
+    this.updateLoose(p);
+    this.applyLoose(p);
+    this.restore(p, fx);
+    this.onMaterials?.();
+    const at = new THREE.Vector3();
+    p.obj.getWorldPosition(at);
+    return { at, replaced: s.replace };
+  }
+
+  /** Tests / debug: every plate slot's state. */
+  debugPlates(): { key: string; zone: ArmorZone; present: boolean; hp: number; hpMax: number; tier: string; donor: boolean; shape: boolean; visible: boolean }[] {
+    return [...this.plates.values()].map((p) => ({
+      key: p.st.key, zone: p.tag.zone, present: p.st.present, hp: +p.st.hp.toFixed(2), hpMax: +p.st.hpMax.toFixed(2),
+      tier: tierOf(this.lookOf(p)), donor: !!p.st.donor, shape: !!p.st.shape, visible: isShown(p.obj, this.root),
+    }));
+  }
+
+  /** Present plates (a wreck's salvage stock). */
+  presentPlates(): number {
+    let n = 0;
+    for (const p of this.plates.values()) if (p.st.present && !p.gone && isShown(p.obj, this.root)) n++;
+    return n;
+  }
+
+  /**
+   * Phase 6.2 wreck salvage: removes one plate that is really still on this body and returns it
+   * (look, real HP fraction, shape template). `prefer` scores zones (higher first, e.g. zones the
+   * taker has an empty slot for). null = no plate left.
+   */
+  salvagePlate(prefer: (zone: ArmorZone, tagId: string) => number, out: THREE.Vector3): PlateInfo | null {
+    let pick: Plate | null = null, best = -Infinity;
+    for (const p of this.plates.values()) {
+      if (!p.st.present || p.gone || !isShown(p.obj, this.root)) continue;
+      const sc = prefer(p.tag.zone, p.tag.id) * 10 + p.st.hp / Math.max(1e-6, p.st.hpMax);
+      if (sc > best) { best = sc; pick = p; }
+    }
+    if (!pick) return null;
+    this.covCache = -1;
+    pick.obj.getWorldPosition(out);
+    const info: PlateInfo = { zone: pick.tag.zone, tagId: pick.tag.id, look: this.lookOf(pick), hp01: pick.st.hp / Math.max(1e-6, pick.st.hpMax), shape: shapeTemplate(pick.obj) };
+    pick.st.present = false;
+    pick.st.hp = 0;
+    pick.gone = true;
+    pick.obj.visible = false;
+    return info;
+  }
+
+  /** Fits a transplanted shape into the slot (own meshes hidden) or restores the slot's own look. */
+  private applyShape(p: Plate) {
+    const o = p.obj;
+    const old = o.children.find((c) => c.userData.pdShape);
+    if (old && SHAPE_SRC.get(old) === p.st.shape) return;
+    if (old) o.remove(old);
+    const own = o.children.filter((c) => !c.userData.pdShape);
+    const shape = p.st.shape;
+    if (!shape || (o as THREE.Mesh).isMesh || own.length === 0) { for (const c of own) c.visible = true; return; }
+    let tgt = OWN_BOX.get(o);
+    if (!tgt) OWN_BOX.set(o, (tgt = localBox(o, own)));
+    const src = SHAPE_BOX.get(shape);
+    if (!src || tgt.isEmpty() || src.isEmpty()) { for (const c of own) c.visible = true; return; }
+    const ts = tgt.getSize(new THREE.Vector3()), ss = src.getSize(new THREE.Vector3());
+    const k = [ts.x / Math.max(1e-3, ss.x), ts.y / Math.max(1e-3, ss.y), ts.z / Math.max(1e-3, ss.z)];
+    const g = Math.cbrt(k[0] * k[1] * k[2]);
+    // soften anisotropy so the donor's form survives (half way between uniform and full fit)
+    const sc = k.map((v) => Math.min(3, Math.max(0.3, g * Math.sqrt(v / g))));
+    const fit = shape.clone(true);
+    fit.userData = { pdShape: true };
+    SHAPE_SRC.set(fit, shape);
+    fit.scale.set(sc[0], sc[1], sc[2]);
+    const mirror = sideOf(shape.userData.pdTagId) && sideOf(p.tag.id) && sideOf(shape.userData.pdTagId) !== sideOf(p.tag.id);
+    if (mirror) fit.scale.x *= -1;
+    const sc0 = src.getCenter(new THREE.Vector3()), tc = tgt.getCenter(new THREE.Vector3());
+    fit.position.set(tc.x - sc0.x * fit.scale.x, tc.y - sc0.y * sc[1], tc.z - sc0.z * sc[2]);
+    for (const c of own) c.visible = false;
+    o.add(fit);
   }
 
   /** Wreck salvage: hides one present plate (outer first, no debris). Returns its world position or null. */
@@ -479,8 +660,9 @@ export class ArmorDamage {
       const mesh = o as THREE.Mesh;
       const mk = mesh.userData?.mk as string | undefined;
       if (!mesh.isMesh || !mk || !PAINT_KEYS.has(mk)) return;
-      if (!mesh.userData.origMat) mesh.userData.origMat = mesh.material;
-      mesh.material = pal ? pal.get(mk as MatKey) : mesh.userData.origMat;
+      // (kept in a WeakMap: Object3D.clone JSON-copies userData, which would mangle a material)
+      if (!ORIG_MAT.has(mesh)) ORIG_MAT.set(mesh, mesh.material);
+      mesh.material = pal ? pal.get(mk as MatKey) : ORIG_MAT.get(mesh)!;
     });
   }
 
@@ -555,7 +737,7 @@ export class ArmorDamage {
           const pend = this.pending.get(owner);
           const donor = null;
           const hpMax = this.plateMax(tag, pend?.look ?? null);
-          st = { key, owner, present: !pend?.gone.has(tag.id), hp: hpMax, hpMax, donor, painted: '', loose: false };
+          st = { key, owner, present: !pend?.gone.has(tag.id), hp: hpMax, hpMax, donor, look: owner === 'body' ? this.ownLook : (pend?.look ?? this.ownLook), shape: null, painted: '', loose: false };
           if (!st.present) st.hp = 0;
           this.states.set(key, st);
         }
@@ -578,6 +760,7 @@ export class ArmorDamage {
         p.obj.userData.paintKey = p.st.painted;
         p.gone = !p.st.present;
         p.obj.visible = p.st.present && this.forcedShows(p);
+        if (p.st.shape) this.applyShape(p);
         this.applyLoose(p);
       }
     } else this.reconcile(null, null, true);
@@ -613,7 +796,7 @@ export class ArmorDamage {
 
   update(dt: number, fx: RigFxSink | null, world: THREE.Object3D | null) {
     this.updated = true;
-    Debris.tick();
+    if (!Debris.driven) Debris.tickRealtime();
     this.hitAge += dt;
     this.soundT -= dt;
     if (this.dirty && !this.plateMode) this.reconcile(fx, world, false);
@@ -689,7 +872,11 @@ export class ArmorDamage {
     return -(_v.x * this.hitDir.x + _v.z * this.hitDir.z) / len;
   }
 
-  private detach(p: Plate, fx: RigFxSink | null, world: THREE.Object3D | null) {
+  /**
+   * A plate comes off. Plate mode + a drop sink: it ALWAYS becomes a world pickup (flying with
+   * effects when `fx`, else laid straight on the ground) carrying its look / shape / hp01.
+   */
+  private detach(p: Plate, fx: RigFxSink | null, world: THREE.Object3D | null, hp01 = DAMAGE.salvageHp01, force = false) {
     p.gone = true;
     p.seq = ++this.seq;
     if (p.weld >= 0) {
@@ -697,8 +884,13 @@ export class ArmorDamage {
       this.welding--;
     }
     p.obj.scale.copy(p.base);
-    if (fx && world && isShown(p.obj, this.root)) this.spawnDebris(p, fx, world);
+    const salvage = this.plateMode && !!PLATE_DROPS.sink && !!world;
+    if (world && (force || isShown(p.obj, this.root)) && (fx || salvage)) {
+      this.spawnDebris(p, fx, world, salvage ? { zone: p.tag.zone, tagId: p.tag.id, look: this.lookOf(p), hp01 } : null);
+    }
     p.obj.visible = false;
+    p.st.shape = null;
+    this.applyShape(p);
   }
 
   private restore(p: Plate, fx: RigFxSink | null) {
@@ -739,16 +931,21 @@ export class ArmorDamage {
     if (this.welding < 0) this.welding = 0;
   }
 
-  private spawnDebris(p: Plate, fx: RigFxSink, world: THREE.Object3D) {
+  private spawnDebris(p: Plate, fx: RigFxSink | null, world: THREE.Object3D, drop: Omit<PlateDrop, 'obj'> | null) {
     const src = p.obj;
+    const wasVisible = src.visible;
+    src.visible = true;
     src.updateWorldMatrix(true, false);
     world.updateWorldMatrix(true, false);
     const clone = src.clone(true);
     clone.traverse((o) => {
       delete o.userData.armor;
+      delete o.userData.paintKey;
       o.matrixAutoUpdate = true;
     });
     clone.visible = true;
+    src.visible = wasVisible;
+    clone.userData.pdTagId = p.tag.id;
     _m.copy(world.matrixWorld).invert().multiply(src.matrixWorld);
     _m.decompose(clone.position, clone.quaternion, clone.scale);
     clone.rotation.setFromQuaternion(clone.quaternion);
@@ -774,7 +971,16 @@ export class ArmorDamage {
     _box.getSize(_size);
     const lift = Math.max(0.02, Math.min(_size.x, _size.y, _size.z) * 0.5);
     const ground = world.worldToLocal(_c.clone()).y;
-    Debris.add({ obj: clone, owner: this, vel, spin, age: 0, rest: -1, bounced: false, ground, lift, s0: clone.scale.clone() });
+    const deb: Debris = { obj: clone, owner: this, vel, spin, age: 0, rest: -1, bounced: false, ground, lift, s0: clone.scale.clone(), drop };
+    Debris.add(deb);
+    if (!fx) {
+      // no effects (far away / low detail): it lands next to the robot at once
+      clone.position.x += vel.x * 0.25;
+      clone.position.z += vel.z * 0.25;
+      const i = Debris.list.indexOf(deb);
+      if (i >= 0) Debris.settle(i);
+      return;
+    }
 
     const d = fx.detail;
     fx.sparks(_v, Math.round(4 + 6 * d), 0xffd070, 4);
@@ -870,6 +1076,11 @@ function colourOf(obj: THREE.Object3D): number {
   return c;
 }
 
+/** HP of a salvaged plate: its fraction of max, but never below DAMAGE.salvageMinHp (capped at max). */
+function salvagedHp(hpMax: number, hp01: number): number {
+  return Math.min(hpMax, Math.max(hpMax * clamp01(hp01), DAMAGE.salvageMinHp));
+}
+
 function clamp01(x: number) {
   return x < 0 ? 0 : x > 1 ? 1 : x;
 }
@@ -879,4 +1090,49 @@ function hashStr(s: string): number {
   let h = 2166136261;
   for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
   return Math.abs(h);
+}
+
+/** 'L' / 'R' from a plate id like 'chest.L' (null = centre / unknown). */
+function sideOf(id: string | null | undefined): 'L' | 'R' | null {
+  const m = id ? /[._-](L|R)$/i.exec(id) : null;
+  return m ? (m[1].toUpperCase() as 'L' | 'R') : null;
+}
+
+/** Object refs kept outside userData (Object3D.clone JSON-copies userData). */
+const ORIG_MAT = new WeakMap<THREE.Object3D, THREE.Material | THREE.Material[]>();
+const SHAPE_SRC = new WeakMap<THREE.Object3D, THREE.Object3D>();
+const SHAPE_BOX = new WeakMap<THREE.Object3D, THREE.Box3>();
+const OWN_BOX = new WeakMap<THREE.Object3D, THREE.Box3>();
+const _bb = new THREE.Box3();
+const _inv = new THREE.Matrix4();
+/** Bounding box of `parts` (children of root) in root's local space. */
+function localBox(root: THREE.Object3D, parts: THREE.Object3D[]): THREE.Box3 {
+  const box = new THREE.Box3();
+  root.updateWorldMatrix(true, true);
+  _inv.copy(root.matrixWorld).invert();
+  for (const c of parts) c.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh || !m.geometry) return;
+    if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+    _bb.copy(m.geometry.boundingBox!).applyMatrix4(_m.copy(_inv).multiply(m.matrixWorld));
+    box.union(_bb);
+  });
+  return box;
+}
+
+/** A plate's shape as a reusable template (identity root transform, shared geometry / materials). */
+export function shapeTemplate(obj: THREE.Object3D): THREE.Object3D {
+  const t = obj.clone(true);
+  // keep only what is actually shown (a transplanted plate: its fitted shape, not the hidden own meshes)
+  const hidden: THREE.Object3D[] = [];
+  t.traverse((o) => { if (o !== t && !o.visible) hidden.push(o); });
+  for (const o of hidden) o.removeFromParent();
+  t.traverse((o) => { delete o.userData.armor; delete o.userData.pdShape; delete o.userData.paintKey; });
+  t.visible = true;
+  t.position.set(0, 0, 0);
+  t.rotation.set(0, 0, 0);
+  t.scale.set(1, 1, 1);
+  t.userData = { pdTagId: obj.userData.pdTagId ?? armorTagOf(obj)?.id ?? null };
+  SHAPE_BOX.set(t, localBox(t, t.children.length ? t.children : [t]));
+  return t;
 }

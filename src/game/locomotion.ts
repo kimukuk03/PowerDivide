@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { LegsStats, TerrainKind } from '../config/parts';
+import { BALANCE } from '../config/balance';
 import { circleOverlaps, resolveCircle, type AABB, type BoxFilter } from '../core/collision';
 import { angleDiff, clamp, damp, yawOf } from '../core/utils';
 import type { Effects } from './effects';
@@ -34,8 +35,8 @@ export interface LocoInput {
   speedMul: number;
   /** Aim yaw (biped heading when standing still). */
   aimYaw: number;
-  /** Phase 6.1: robot mass / chassis loadRef (1 = comfortable). Heavier = slower accel on sensitive chassis. */
-  load?: number;
+  /** Robot mass (kg-ish units, see BALANCE.mass). Divided by legs.loadRef here; omitted = comfortable. */
+  mass?: number;
 }
 
 export interface LocoEnv {
@@ -123,11 +124,12 @@ function updateLastSafe(def: LegsStats, s: LocoState, pos: THREE.Vector3, env: L
 /** Speed / accel / turn multipliers for this step: overdrive x weight. */
 function perf(def: LegsStats, input: LocoInput) {
   const od = input.overdrive && !input.locked;
-  const over = Math.max(0, (input.load ?? 1) - 1) * def.loadSens;
+  const M = BALANCE.mass;
+  const over = input.mass === undefined ? 0 : Math.max(0, input.mass / def.loadRef - 1) * def.loadSens;
   return {
     od,
-    speed: (od ? def.overdrive.speedMul : 1) / (1 + over * 0.35),
-    accel: (od ? def.overdrive.accelMul : 1) / (1 + over),
+    speed: (od ? def.overdrive.speedMul : 1) * (1 - Math.min(M.maxSpeedLoss, over * M.speedLossPerOver)),
+    accel: (od ? def.overdrive.accelMul : 1) * Math.max(M.minAccel, 1 / (1 + over)),
     turn: od ? def.overdrive.turnMul : 1,
   };
 }
@@ -249,8 +251,8 @@ function stepTracked(def: LegsStats, s: LocoState, pos: THREE.Vector3, input: Lo
 }
 
 // ------------------------------------------------------------------ wheeled
-/** Turn rate (rad/s) below which turning costs no speed: wide circles around a target keep their pace. */
-const WHEEL_FREE_TURN = 1.3;
+/** Turn rate (rad/s) below which turning costs no speed: circles of r >= ~5.8 m keep full top speed (Phase 6.2: 1.3 -> 1.8). */
+const WHEEL_FREE_TURN = 1.8;
 
 /**
  * Simplified vehicle: a speed scalar along the heading; the heading turns toward the input at
