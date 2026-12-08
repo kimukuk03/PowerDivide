@@ -105,6 +105,8 @@ const _d = new THREE.Vector3();
 const _dmg = new THREE.Vector3();
 /** Phase 7: last time (game s) a thug-warning toast was shown (one hint now and then, not per thug). */
 let lastWarnToast = -99;
+/** Phase 7: knee bend per stance (0..1, rig.crouch). */
+const STANCE_CROUCH: Partial<Record<Stance, number>> = { cower: 0.7, work: 0.35, weld: 0.3, fitPlate: 0.25 };
 
 /**
  * Soft claims: a wreck / battery pack an NPC is already walking to is skipped by the others
@@ -689,6 +691,9 @@ export class Enemy implements Combatant, BackOwner {
     this.move(dt);
     this.updateVisuals(dt);
     this.rig.stance = this.currentStance();
+    // Phase 7: real knee bend for low stances (the legs' existing crouch input; standing still only)
+    const sc = STANCE_CROUCH[this.rig.stance] ?? 0;
+    this.rig.crouch = sc > 0 && this.wantMove.lengthSq() < 0.01 ? sc : 0;
 
     if (this.battery <= 0) {
       this.battery = 0;
