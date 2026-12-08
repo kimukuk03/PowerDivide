@@ -94,12 +94,14 @@ const PAGE = String.raw`(async () => {
   r.repair = { scrap: [sc0, w.scrap], frame: Math.round(p.durability), plates: [pp1, present(mine())] };
   ok['11 repair: frame up, no plate created'] = p.durability > 40 && present(mine()) === pp1;
   // ---- 12 own plates fall and can be taken back
-  p.rig.armor.setCoverage(1); S(2); const own0 = present(mine()); const gb = g.plates.count;
+  p.rig.armor.setCoverage(1); S(2); const own0 = present(mine()); const gb = g.plates.count; const lid = g.plates.lastId;
   p.durability = 999;
   for (let i = 0; i < 40 && present(mine()) > own0 - 2; i++) { p.takeDamage(5, new THREE_V(-1, 0, 0), 0, null, { kind: 'bullet' }); S(8); }
   S(300); // (debris rests after <= 4 s)
   const lost = own0 - present(mine());
-  const myPlate = g.plates.list().find((x) => x.look && x.look.tier === 'lower' && p.rig.armor.attachPlan(x.zone, x.tagId, x.module)?.mode === 'empty' && !g.wrecks.nearest(x.pos, 2.5)) ?? g.plates.list().find((x) => x.look && x.look.tier === 'lower');
+  // (the plates that just fell off us: may be salvaged donor plates of any tier)
+  const fresh = g.plates.list().filter((x) => x.id > lid);
+  const myPlate = fresh.find((x) => p.rig.armor.attachPlan(x.zone, x.tagId, x.module)?.mode === 'empty' && !g.wrecks.nearest(x.pos, 2.5)) ?? fresh[0];
   let back = false;
   let ownT = null;
   if (myPlate) { g.debugTeleport(myPlate.pos.x - 0.3, myPlate.pos.z); S(1); aimAt(myPlate.pos); S(2); const c0 = present(mine()); const it = p.interactTarget(); ownT = it ? (it.kind === 'plate' ? (it.plate === myPlate ? 'same' : 'other-plate') + ':' + JSON.stringify(p.rig.armor.attachPlan(it.plate.zone, it.plate.tagId)) : it.kind) : null; if (it?.kind === 'plate') { tapE(); S(40); } back = present(mine()) === c0 + 1; }
