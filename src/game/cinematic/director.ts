@@ -119,8 +119,8 @@ export class CineDirector implements CineHost {
   play(id: CineId, onDone?: () => void) {
     if (this.scene) this.end(true);
     const make = CINEMATICS[id];
-    if (!make) { onDone?.(); return; }
     this.seenSet.add(id);
+    if (!make || this.game.debug.noCine) { onDone?.(); return; }
     this.scene = make();
     this.onDone = onDone ?? null;
     this.time = 0;
