@@ -34,6 +34,7 @@ import { DEBUG_AVAILABLE, DebugState } from '../debug/flags';
 import { LIGHTING } from '../config/lighting';
 import { Atmosphere } from './atmosphere';
 import { BossDirector } from './boss/director';
+const _camFocus = new THREE.Vector3();
 
 type State = 'title' | 'playing' | 'gameover' | 'cleared';
 
@@ -361,7 +362,10 @@ export class Game {
       }
     }
 
-    this.camera.update(dt, this.player.pos, this.aimPoint);
+    // Phase 8: the final boss intro pulls the camera toward the balcony (aim offset ignored)
+    const bossFocus = this.state === 'playing' ? this.bosses.cameraFocus(_camFocus) : null;
+    if (bossFocus) this.camera.update(dt, bossFocus, bossFocus);
+    else this.camera.update(dt, this.player.pos, this.aimPoint);
     this.occlusion?.update(this.camera.camera, this.player.pos, dt);
     // re-raycast with this frame's final camera so the reticle/aim never lags a frame
     this.updateAim();

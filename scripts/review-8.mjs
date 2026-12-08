@@ -158,9 +158,7 @@ try {
   // ================================================================ FinalBoss_Attacks (game) + intro
   await fresh(); await ev('window.__pd.campaign()');
   const intro = [];
-  await ev(`(() => { const { g, S, goto } = window.__pd; g.bosses.debugGoto('sovereign'); S(20); goto(0, -116, 24, 1); g.debugTeleport(0, -124); S(2);
-    // the intro is scripted: step closer so the balcony is in frame (review framing only)
-    g.player.pos.set(0, 0, -133); g.camera.snapTo(g.player.pos); return 1; })()`);
+  await ev(`(() => { const { g, S, goto } = window.__pd; g.bosses.debugGoto('sovereign'); S(20); goto(0, -116, 24, 1); g.debugTeleport(0, -124); S(2); return 1; })()`);
   for (const [want, cap] of [['shed', '등장 ① 발코니에서 등을 돌린 채 — 외투를 벗어 던짐'], ['turn', '등장 ② 돌아섬'], ['descend', '등장 ③ 전투 자세 후 하강(이 동안 무적)']]) {
     const r = await ev(`(() => { const { g, S } = window.__pd; const b = g.bosses.sovereign.brain; for (let i = 0; i < 600 && b.intro !== '${want}'; i++) S(1); S(${want === 'shed' ? 60 : 30}); return b.intro; })()`);
     meta.game[`intro_${want}`] = r;

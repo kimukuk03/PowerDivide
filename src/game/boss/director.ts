@@ -102,6 +102,19 @@ export class BossDirector {
 
   get hasCheckpoint() { return !!this.checkpoint; }
   /** Boss shown on the HUD bar (the one the player is fighting / facing). */
+  /**
+   * Phase 8: during the final boss intro the camera frames the balcony (focus between the player and
+   * her, lifted toward her); null = normal follow. A cutscene (Phase 9) can reuse this hook.
+   */
+  cameraFocus(out: THREE.Vector3): THREE.Vector3 | null {
+    const s = this.sovereign;
+    if (!s?.alive) return null;
+    const b = s.brain as SovereignBrain;
+    if (b.intro === 'wait' || b.intro === 'done') return null;
+    const p = this.game.player.pos;
+    return out.set(p.x + (s.pos.x - p.x) * 0.7, 0, p.z + (s.pos.z - p.z) * 0.7 - b.liftNow * 0.6);
+  }
+
   get hudBoss(): Enemy | null {
     const p = this.game.player.pos;
     const P = ENCOUNTERS.purge, S = ENCOUNTERS.sovereign;
