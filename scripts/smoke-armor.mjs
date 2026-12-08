@@ -103,7 +103,7 @@ const PAGE = String.raw`(async () => {
   let back = false;
   let ownT = null;
   if (myPlate) { g.debugTeleport(myPlate.pos.x - 0.3, myPlate.pos.z); S(1); aimAt(myPlate.pos); S(2); const c0 = present(mine()); const it = p.interactTarget(); ownT = it ? (it.kind === 'plate' ? (it.plate === myPlate ? 'same' : 'other-plate') + ':' + JSON.stringify(p.rig.armor.attachPlan(it.plate.zone, it.plate.tagId)) : it.kind) : null; if (it?.kind === 'plate') { tapE(); S(40); } back = present(mine()) === c0 + 1; }
-  r.own = { lost, groundAdded: g.plates.count - gb, retaken: back, target: ownT };
+  r.own = { lost, groundAdded: g.plates.count - gb, retaken: back, target: ownT, plate: myPlate && [myPlate.pos.x, myPlate.pos.y, myPlate.pos.z].map((v) => +v.toFixed(2)), me: [p.pos.x, p.pos.z].map((v) => +v.toFixed(2)), all: g.plates.list().map((x) => [x.look?.tier, +x.pos.x.toFixed(1), +x.pos.y.toFixed(2), +x.pos.z.toFixed(1)]) };
   ok['12 own plates drop and can be re-attached'] = lost >= 1 && back;
   // ---- 13 no duplication: plates on robots + ground are conserved through take / salvage
   const total = () => present(mine()) + g.plates.count + w.plateCount() + g.plates.inFlight();
