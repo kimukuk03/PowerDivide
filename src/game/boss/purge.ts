@@ -7,6 +7,9 @@ import { isHostile, type Combatant, type HitInfo } from '../combat';
 import type { Enemy } from '../enemy';
 import type { Game } from '../game';
 import { Telegraphs } from './telegraph';
+
+/** Phase 9: each attack has its own warning colour (slam = hot orange, sweep = amber, charge = red, gun = yellow line). */
+const SLAM_C = 0xff5a10, SWEEP_C = 0xffa020, GUN_C = 0xffe040;
 import type { BossBrain } from './types';
 
 type MoveName = 'none' | 'slam' | 'sweep' | 'charge' | 'fire' | 'stagger' | 'roar';
@@ -176,6 +179,9 @@ export class PurgeBrain implements BossBrain {
     this.contact = false;
     this.lockedYaw = this.e.facingYaw;
     if (m === 'slam' || m === 'sweep') this.lastMelee = m;
+    // Phase 9: audible windups (hydraulics for the hammer, gun spin-up) so not everything is a red floor mark
+    if (m === 'slam' || m === 'sweep') this.e.bossSfx('reel', 0.2, 0.55);
+    else if (m === 'fire') this.e.bossSfx('turret', 0.2, 0.5);
     if (m === 'sweep') {
       // swing from the side away from the target toward it (it ends where the target is)
       const t = this.target;
@@ -216,7 +222,7 @@ export class PurgeBrain implements BossBrain {
           rig.clip = { name: 'slam', phase: 'wind', k };
           rig.telegraph.armR = k;
           const ix = e.pos.x + Math.sin(e.facingYaw) * reach, iz = e.pos.z + Math.cos(e.facingYaw) * reach;
-          this.tele.circle(ix, iz, S.shockRadius, k);
+          this.tele.circle(ix, iz, S.shockRadius, k, SLAM_C);
           if (this.mt >= S.wind) { this.lockedYaw = e.facingYaw; this.next('hold'); }
         } else if (this.mphase === 'hold') {
           rig.clip = { name: 'slam', phase: 'hold', k: clamp(this.mt / S.hold, 0, 1) };
@@ -243,16 +249,16 @@ export class PurgeBrain implements BossBrain {
           const k = clamp(this.mt / S.wind, 0, 1);
           rig.clip = { name: 'sweep', phase: 'wind', k, dir: this.dir };
           rig.telegraph.armR = k;
-          this.tele.sector(e.pos.x, e.pos.z, e.facingYaw, S.reach, S.arcDeg, k);
+          this.tele.sector(e.pos.x, e.pos.z, e.facingYaw, S.reach, S.arcDeg, k, SWEEP_C);
           if (this.mt >= S.wind) { this.lockedYaw = e.facingYaw; this.next('hold'); }
         } else if (this.mphase === 'hold') {
           rig.clip = { name: 'sweep', phase: 'hold', k: 1, dir: this.dir };
-          this.tele.sector(e.pos.x, e.pos.z, this.lockedYaw, S.reach, S.arcDeg, 1);
+          this.tele.sector(e.pos.x, e.pos.z, this.lockedYaw, S.reach, S.arcDeg, 1, SWEEP_C);
           if (this.mt >= S.hold) this.next('strike');
         } else if (this.mphase === 'strike') {
           const k = clamp(this.mt / S.strike, 0, 1);
           rig.clip = { name: 'sweep', phase: 'strike', k, dir: this.dir };
-          this.tele.sector(e.pos.x, e.pos.z, this.lockedYaw, S.reach, S.arcDeg, 1);
+          this.tele.sector(e.pos.x, e.pos.z, this.lockedYaw, S.reach, S.arcDeg, 1, SWEEP_C);
           this.swingHits(S.damage, S.knockback, 'melee', S.pierce, 1.0);
           if (k >= 1) { rig.telegraph.armR = 0; this.next('recover'); }
         } else {
@@ -305,7 +311,7 @@ export class PurgeBrain implements BossBrain {
           rig.clip = { name: 'fire', phase: 'wind', k };
           rig.telegraph.armL = k;
           const from = rig.muzzleWorld('armL', _a);
-          this.tele.path(from.x, from.z, e.facingYaw, Math.min(dist, G.range), 0.35, k);
+          this.tele.path(from.x, from.z, e.facingYaw, Math.min(dist, G.range), 0.35, k, GUN_C);
           if (this.mt >= G.wind) this.next('strike');
         } else if (this.mphase === 'strike') {
           // suppression: slow tracking (cover and strafing work), stops when the target hides
@@ -357,7 +363,7 @@ export class PurgeBrain implements BossBrain {
 
   private teleImpact(reach: number, r: number, k: number) {
     const e = this.e;
-    this.tele.circle(e.pos.x + Math.sin(this.lockedYaw) * reach, e.pos.z + Math.cos(this.lockedYaw) * reach, r, k);
+    this.tele.circle(e.pos.x + Math.sin(this.lockedYaw) * reach, e.pos.z + Math.cos(this.lockedYaw) * reach, r, k, SLAM_C);
   }
 
   /**
