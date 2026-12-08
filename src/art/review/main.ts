@@ -854,6 +854,12 @@ const PRESETS: Preset[] = [
         apply: () => custom('Phase 9 역할 머리 — 게임 45° 시점', 'quarter',
           HEAD_SET.filter(([id]) => id === 'player' || ENEMIES[id]).map(([id, name], i) => (id === 'player' ? P({ title: name, gap: 0.15, live: posed(0) })
             : enemyCfg(id, { legs: 'legs_biped', extra: null, armL: 'basic_arm', armR: 'basic_arm', stage: 0, title: name, gap: i ? 0.15 : 0, live: posed(0) }))), [0.55, 1]) },
+      ...([['a', 0, 7], ['b', 7, 99]] as [string, number, number][]).map(([s, from, to]) => ({
+        id: `preset-p9a-heads-${s}`, label: `[캡처] Phase 9 역할 머리 근접 ${s.toUpperCase()}`, capture: true, settle: 2,
+        apply: () => custom('Phase 9 역할 머리 근접 — 상반신 (45° 위)', 'quarter',
+          HEAD_SET.filter(([id]) => id === 'player' || ENEMIES[id]).slice(from, to).map(([id, name], i) => (id === 'player' ? P({ title: name, gap: i ? 0.1 : 0, live: posed(0) })
+            : enemyCfg(id, { legs: 'legs_biped', extra: null, armL: 'basic_arm', armR: 'basic_arm', stage: 0, title: name, gap: i ? 0.1 : 0, live: posed(0) }))), [0.72, 1]),
+      } as Preset)),
       { id: 'preset-p9a-smile', label: '[캡처] Phase 9 표정 (미소·기울임)', capture: true, settle: 2,
         apply: () => custom('컷신 표정 — rig.expr.smile (눈 노드 찌푸림) + 머리 기울임: 기본 / 미소', 'front', ([['player', '플레이어'], ['scrapper', '고철꾼'], ['mechanic', '정비공'], ['resident', '주민']] as [string, string][])
           .filter(([id]) => id === 'player' || ENEMIES[id]).flatMap(([id, name], i) => [0, 1].map((k) => (id === 'player'
