@@ -30,7 +30,17 @@ export interface ArmFrame {
   glow: THREE.MeshStandardMaterial[];
 }
 
+/**
+ * Phase 8: bespoke arm frames by weapon model id (visual.model), registered by special-body modules
+ * (models/boss/*.ts, e.g. the Purge Captain's hammer / gun arms). Same contract as buildArmFrame
+ * (origin = shoulder, elbow at -upperLen, wrist at -foreLen, region 'arm' plates). Additive hook:
+ * normal arms are untouched.
+ */
+export const ARM_FRAME_VARIANTS: Record<string, (spec: ArmFrameSpec, ctx: ToolCtx) => ArmFrame> = {};
+
 export function buildArmFrame(spec: ArmFrameSpec, ctx: ToolCtx): ArmFrame {
+  const variant = ARM_FRAME_VARIANTS[ctx.def.visual.model];
+  if (variant) return variant(spec, ctx);
   const pal = new Palette(ctx.look);
   const t = pal.tk;
   const s = ctx.side;
