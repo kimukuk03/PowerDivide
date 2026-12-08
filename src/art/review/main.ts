@@ -898,17 +898,23 @@ function fitCamera(aspect: number) {
 }
 
 function placeLabels(x0: number, top: number, w: number, h: number) {
+  // several rows: the front row's labels go under the feet so they never cover the row behind
+  const multiRow = bots.some((b) => (b.cfg.row ?? 0) > 0);
+  const rowLen = (r: number) => bots.filter((b) => (b.cfg.row ?? 0) === r).length;
   bots.forEach((b, i) => {
+    const below = multiRow && (b.cfg.row ?? 0) === 0;
     const bx = b.box.isEmpty() ? null : b.box;
-    if (bx) tmpV.set((bx.min.x + bx.max.x) / 2, bx.max.y, (bx.min.z + bx.max.z) / 2);
-    else { tmpV.set(0, 2.75 * b.scale, 0); b.holder.localToWorld(tmpV); }
+    if (bx) tmpV.set((bx.min.x + bx.max.x) / 2, below ? bx.min.y : bx.max.y, below ? bx.max.z : (bx.min.z + bx.max.z) / 2);
+    else { tmpV.set(0, below ? 0 : 2.75 * b.scale, 0); b.holder.localToWorld(tmpV); }
     tmpV.project(cam);
     const visible = tmpV.z < 1 && Math.abs(tmpV.x) <= 1.05;
     b.label.style.display = visible ? '' : 'none';
     b.label.style.left = `${x0 + (tmpV.x * 0.5 + 0.5) * w}px`;
-    // stagger every other label in long lineups so neighbouring titles don't overlap
-    const stagger = bots.length > 4 && i % 2 ? (CAPTURE ? 40 : 26) : 0;
-    b.label.style.top = `${Math.max(CAPTURE ? 44 : 22, top + (-tmpV.y * 0.5 + 0.5) * h - 6 - stagger)}px`;
+    b.label.style.transform = below ? 'translate(-50%, 0)' : '';
+    // stagger every other label in long rows so neighbouring titles don't overlap
+    const stagger = rowLen(b.cfg.row ?? 0) > 4 && i % 2 ? (CAPTURE ? 40 : 26) : 0;
+    const y = top + (-tmpV.y * 0.5 + 0.5) * h;
+    b.label.style.top = below ? `${y + 6 + stagger}px` : `${Math.max(CAPTURE ? 44 : 22, y - 6 - stagger)}px`;
   });
 }
 
