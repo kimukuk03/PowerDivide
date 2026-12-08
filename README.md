@@ -23,6 +23,8 @@ npm.cmd run dev    # → http://localhost:5173   (package.json이 바뀐 경우�
 
 **Phase 6.2 검수 자료**: `npm.cmd run review:62` → `review-out/phase6.2/`(장갑판 지속·회수 순서·장갑이 남은 잔해·회수 장갑 외형·바퀴 선회 프레임·이동 속도 비교 차트, `perf.json`, `README_REVIEW.md`)와 `review-out/PowerDivide_Phase6.2_Review.zip`. 이동 실측은 `npm.cmd run measure:move`(현재 코드) / `npm.cmd run measure:move -- --ref=phase6-backup`(이전 버전, 임시 worktree).
 
+**Phase 7 캠페인**: 시작 화면의 캠페인 = 빈민가(시작) → 산업 구역 → 상층 도시 → 중앙 정련 성역(중앙 제어 장치 = 프로토타입 클리어). 주민·정비공·시민은 먼저 공격하지 않으며, 불량배는 경고(위협 자세·붉은 바닥 고리) 후 공격합니다(물러나면 경고 해제). 바닥 장갑판의 바닥 빛: 민트 = 빈자리에 맞음, 호박색 = 교체하면 더 좋음, 회색 = 소용 없음. 검수 자료: `npm.cmd run review:7` → `review-out/phase7/`, `review-out/PowerDivide_Phase7_Review.zip`. 캠페인 길·출구 도달 검사: `npm.cmd run check:campaign`.
+
 **자동 테스트 (Phase 6.2)**: `npm.cmd run smoke`(핵심 경로), `npm.cmd run smoke:armor`(장갑 회수 13항목), `npm.cmd run smoke:p7`(Phase 7: NPC 역할·적대, 연쇄 회수, 파츠 장갑 상속, NPC 판 회수 15항목). 모든 브라우저 테스트는 헤드리스 Chrome을 **GPU 하드웨어 가속으로 먼저** 띄우고(`npm.cmd run check:gpu`로 렌더러 확인), GPU를 못 쓰면 SwiftShader(소프트웨어)로 대체하며 결과에 그 사실을 표시합니다. 테스트는 자기 전용 Vite 서버(빈 포트)와 브라우저를 띄우고 끝나면(실패·중단 포함) 자기가 띄운 프로세스와 임시 프로필만 정리합니다. 이미 켜 둔 서버를 쓰려면 `PD_URL=http://localhost:5173/`을 지정하세요(그 서버는 종료하지 않음).
 
 **개발 서버 중복 실행 오류**: `npm.cmd run dev` 시 "Found another Vite dev process … (PID n)"가 나오면, 그 PID가 정말 이 프로젝트의 남은 Vite인지 확인한 뒤(`Get-Process -Id n | Select-Object Path, StartTime`) 그 프로세스만 종료하세요(`Stop-Process -Id n`). 모든 node 프로세스를 한꺼번에 끄거나 `--bypass-lock`을 쓰지 마세요.

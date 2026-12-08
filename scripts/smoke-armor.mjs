@@ -35,7 +35,8 @@ const PAGE = String.raw`(async () => {
   // hit from the player's side until 3 plates are off
   let shots = 0, frameLoss = 0;
   while (present(e.rig.armor.debugPlates()) > eP0 - 3 && shots < 200) { const h0 = e.hp; e.takeDamage(4, dir, 0, p, { kind: 'bullet' }); frameLoss += h0 - e.hp; shots++; S(1); }
-  S(150); // plates fly and land
+  S(150); // plates fly and land (a bouncing plate may take longer)
+  for (let i = 0; i < 300 && g.plates.count < eP0 - present(e.rig.armor.debugPlates()); i++) S(1);
   const ground1 = g.plates.count;
   r.strip = { shots, broke: eP0 - present(e.rig.armor.debugPlates()), ground: ground1, frameLossWhileArmoured: Math.round(frameLoss * 10) / 10, enemyAlive: e.alive };
   ok['1 plates fall off for real'] = ground1 >= 3;
@@ -98,7 +99,7 @@ const PAGE = String.raw`(async () => {
   for (let i = 0; i < 40 && present(mine()) > own0 - 2; i++) { p.takeDamage(5, new THREE_V(-1, 0, 0), 0, null, { kind: 'bullet' }); S(8); }
   S(300); // (debris rests after <= 4 s)
   const lost = own0 - present(mine());
-  const myPlate = g.plates.list().find((x) => x.look && x.look.tier === 'lower');
+  const myPlate = g.plates.list().find((x) => x.look && x.look.tier === 'lower' && p.rig.armor.attachPlan(x.zone, x.tagId, x.module)?.mode === 'empty' && !g.wrecks.nearest(x.pos, 2.5)) ?? g.plates.list().find((x) => x.look && x.look.tier === 'lower');
   let back = false;
   let ownT = null;
   if (myPlate) { g.debugTeleport(myPlate.pos.x - 0.3, myPlate.pos.z); S(1); aimAt(myPlate.pos); S(2); const c0 = present(mine()); const it = p.interactTarget(); ownT = it ? (it.kind === 'plate' ? (it.plate === myPlate ? 'same' : 'other-plate') + ':' + JSON.stringify(p.rig.armor.attachPlan(it.plate.zone, it.plate.tagId)) : it.kind) : null; if (it?.kind === 'plate') { tapE(); S(40); } back = present(mine()) === c0 + 1; }

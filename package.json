@@ -16,6 +16,7 @@
     "smoke:armor": "node scripts/smoke-armor.mjs",
     "smoke:p7": "node scripts/smoke-p7.mjs",
     "check:campaign": "node scripts/env-shots.mjs --no-shots",
+    "review:7": "node scripts/review-7.mjs",
     "measure:move": "node scripts/measure-movement.mjs",
     "check:gpu": "node scripts/gpu-check.mjs"
   },

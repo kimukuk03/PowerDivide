@@ -94,7 +94,7 @@ export class ArmorPickups {
     this.marker.renderOrder = 3;
     game.scene.add(this.marker); // (the per-run world group is rebuilt on restart)
     this.glowMat = new THREE.MeshBasicMaterial({
-      map: glowTexture(), transparent: true, opacity: 0.75, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false,
+      map: glowTexture(), transparent: true, opacity: 0.34, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false,
     });
     this.glow = new THREE.InstancedMesh(new THREE.PlaneGeometry(1.5, 1.5).rotateX(-Math.PI / 2), this.glowMat, MARK_MAX);
     this.glow.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MARK_MAX * 3), 3);
@@ -116,7 +116,7 @@ export class ArmorPickups {
   /** Phase 7: ground glow markers + nearby counts (a few times a second; the pulse every frame). */
   private updateMarkers(dt: number) {
     this.time += dt;
-    this.glowMat.opacity = 0.55 + 0.25 * Math.sin(this.time * 3.2);
+    this.glowMat.opacity = 0.34 + 0.12 * Math.sin(this.time * 3.2); // subtle pulse
     this.markT -= dt;
     if (this.markT > 0) return;
     this.markT = 0.2;

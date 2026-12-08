@@ -1169,9 +1169,10 @@ export class ArmorDamage {
 
 /** obj and all its ancestors up to root are visible. */
 function isShown(obj: THREE.Object3D, root: THREE.Object3D): boolean {
+  // (the root's own visibility is not part of the model: Phase 7 hides whole robots outside the view)
   for (let o: THREE.Object3D | null = obj; o; o = o.parent) {
-    if (!o.visible) return false;
     if (o === root) return true;
+    if (!o.visible) return false;
   }
   return true;
 }

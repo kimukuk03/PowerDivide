@@ -490,6 +490,7 @@ export class Enemy implements Combatant, BackOwner {
   private die(killer: Combatant | null, powerLoss: boolean) {
     if (!this.alive) return;
     this.alive = false;
+    this.rig.root.visible = true; // (Phase 7 render culling may have hidden it; the wreck takes this rig)
     const g = this.game;
     this.abortJob();
     for (const w of g.wrecks.list) w.releaseAll(this);

@@ -144,7 +144,9 @@ export class Game {
     this.progression = new Progression(this);
     document.getElementById('restart-btn')!.addEventListener('click', () => this.beginRun());
     document.getElementById('start-btn')!.addEventListener('click', () => this.beginRun('campaign'));
-    document.getElementById('test-btn')?.addEventListener('click', () => this.beginRun('test'));
+    // (the developer test map is not part of the submission build)
+    if (import.meta.env.MODE === 'submission') document.getElementById('test-btn')?.remove();
+    else document.getElementById('test-btn')?.addEventListener('click', () => this.beginRun('test'));
     document.getElementById('clear-restart-btn')?.addEventListener('click', () => this.beginRun());
     document.getElementById('clear-title-btn')?.addEventListener('click', () => this.toTitle());
 
@@ -338,6 +340,7 @@ export class Game {
       this.labels.update(this.enemies.map((e) => e.statusInfo()), this.camera.camera, this.player.pos, this.container.clientWidth, this.container.clientHeight);
     }
 
+    this.cullRobots();
     this.renderer.render(this.scene, this.camera.camera);
 
     // debug fps (cheap)
@@ -460,6 +463,27 @@ export class Game {
   onRobotDeath(victim: Combatant, killer: Combatant | null) {
     this.emitNoise(victim.pos, 'death', killer);
     if (killer?.isPlayer) { this.stats.kills++; this.tutorial?.note('kill'); }
+  }
+
+  // Phase 7: whole-robot render culling. A robot rig has ~170 meshes; robots far outside the view
+  // (and its shadow margin) are hidden as a whole so the renderer does not walk / test / shadow them.
+  // Visual only: armour, hits and AI never read the root's visibility (armorDamage isShown stops at the root).
+  private readonly cullFrustum = new THREE.Frustum();
+  private readonly cullMat = new THREE.Matrix4();
+  private readonly cullSphere = new THREE.Sphere();
+  private cullRobots() {
+    const cam = this.camera.camera;
+    cam.updateMatrixWorld();
+    this.cullMat.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    this.cullFrustum.setFromProjectionMatrix(this.cullMat);
+    const P = this.player.pos;
+    for (const e of this.enemies) {
+      if (!e.alive) continue;
+      const near = (e.pos.x - P.x) ** 2 + (e.pos.z - P.z) ** 2 < 18 * 18; // shadows reach in from just outside
+      this.cullSphere.center.set(e.pos.x, 1.5, e.pos.z);
+      this.cullSphere.radius = 6;
+      e.rig.root.visible = near || this.cullFrustum.intersectsSphere(this.cullSphere);
+    }
   }
 
   private updateAim() {
