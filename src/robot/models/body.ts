@@ -371,14 +371,14 @@ function lowerArmor(torso: THREE.Group, pal: Palette, key: string, D: TorsoDims,
   plate(torso, pal, ok + ':guard.L', V(0.13, C.y, czf), { id: 'guard.L', region: 'torso', zone: 'chest', order: 1 }, (b) => {
     // crooked bent sheet with a notch: the core still shows through the gap next to it
     fplate(b, 'rust', [[0.03, 0.49], [0.07, 0.58], [0.23, 0.57], [0.25, 0.36], [0.18, 0.27], [0.1, 0.29], [0.115, 0.43]], 0.022, czf, 0.006, 0.05, -0.3, 0.06);
-    fplate(b, 'armor2', [[0.2, 0.3], [0.26, 0.33], [0.26, 0.52], [0.21, 0.55]], 0.02, czf - 0.04, 0.005, 0, -0.9, 0); // folded edge
-    for (const [x, y] of [[0.08, 0.56], [0.22, 0.54], [0.2, 0.3]] as P2[]) b.add('trim', sph(0.016, 5, 4), x, y, czf + 0.02, 0, 0, 0, false); // tack welds
+    fplate(b, 'rust', [[0.2, 0.3], [0.26, 0.33], [0.26, 0.52], [0.21, 0.55]], 0.02, czf - 0.04, 0.005, 0, -0.9, 0); // folded edge
+    for (const [x, y] of [[0.08, 0.56], [0.22, 0.54], [0.2, 0.3]] as P2[]) b.add('rust', sph(0.016, 5, 4), x, y, czf + 0.02, 0, 0, 0, false); // tack welds (one material: 1 draw call)
   });
   plate(torso, pal, ok + ':guard.R', V(-0.13, C.y + 0.04, czf), { id: 'guard.R', region: 'torso', zone: 'chest', order: 2 }, (b) => {
     // small riveted patch high on the right + a bent strap bar running down past the core
     fplate(b, 'armor', [[-0.05, 0.47], [-0.06, 0.58], [-0.21, 0.57], [-0.2, 0.45]], 0.022, czf, 0.006, -0.1, 0.25, -0.08);
-    b.rod('trim', V(-0.1, 0.55, czf + 0.01), V(-0.17, 0.27, czf - 0.02), 0.012, 4);
-    b.bolts('trim', [[-0.08, 0.55, czf + 0.02], [-0.18, 0.55, czf + 0.02], [-0.18, 0.48, czf + 0.02], [-0.17, 0.28, czf]], 'z', 0.013);
+    b.rod('armor', V(-0.1, 0.55, czf + 0.01), V(-0.17, 0.27, czf - 0.02), 0.012, 4);
+    b.bolts('armor', [[-0.08, 0.55, czf + 0.02], [-0.18, 0.55, czf + 0.02], [-0.18, 0.48, czf + 0.02], [-0.17, 0.28, czf]], 'z', 0.013);
   });
 
   const zb = -D.chestD / 2;

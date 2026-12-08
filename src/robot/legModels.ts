@@ -199,8 +199,8 @@ function bipedPelvis(pelvis: THREE.Group, pal: Palette, k: string) {
  * mid = outside the heavy thigh block. Upper legs have no exposed actuator.
  */
 const KNEE_PISTON = { l: { x: 0.075, za: 0.1, zb: 0.115 }, m: { x: 0.16, za: 0.04, zb: 0.06 } } as const;
-/** Phase 9: ankle actuator (shin space -> foot space), on the outside of the shin. */
-const ANKLE_PISTON = { x: 0.085, z: 0.075, zf: 0.12 } as const;
+/** Phase 9: ankle actuator anchor (shin space), on the outside of the shin. */
+const ANKLE_PISTON = { x: 0.085, z: 0.075 } as const;
 
 function bipedThigh(hip: THREE.Group, pal: Palette, k: string, side: 1 | -1, T: number) {
   const t = pal.tk;
@@ -259,10 +259,11 @@ function bipedShin(knee: THREE.Group, pal: Palette, k: string, side: 1 | -1, S: 
     b.add('frame', kcylX(0.075, 0.16, 12), 0, 0, 0);
     // Phase 9: geared knee (drive ring outside, bearing cap inside) / upper: slim bearing collar
     if (t !== 'u') {
-      b.add('trim', gearX(0.085, 0.025, 12, 0.04), side * 0.095, 0, 0, 0, 0, 0, false);
+      b.add('frame', gearX(0.085, 0.025, 12, 0.04), side * 0.095, 0, 0, 0, 0, 0, false);
       b.add('inner', kcylX(0.035, 0.03, 8), side * 0.115, 0, 0, 0, 0, 0, false);
-      // ankle actuator lug (the live rod runs down to the foot)
+      // ankle actuator (static, merged into the shin segment: no extra draw calls) down to the ankle yoke
       b.add('frame', kbbox(0.04, 0.05, 0.05, 0.008), side * ANKLE_PISTON.x, -S * 0.3, ANKLE_PISTON.z - 0.015);
+      b.piston(V(side * ANKLE_PISTON.x, -S * 0.32, ANKLE_PISTON.z), V(side * ANKLE_PISTON.x, -S + 0.05, ANKLE_PISTON.z + 0.01), 0.018, 'frame');
     } else b.add('trim', kcylX(0.06, 0.19, 12), 0, 0, 0, 0, 0, 0, false);
     b.add('frame', t === 'u' ? kcyl(0.04, 0.034, S, 8) : kbox(t === 'm' ? 0.09 : 0.07, S, t === 'm' ? 0.09 : 0.07), 0, -S / 2, 0);
     if (t !== 'u') {
@@ -317,7 +318,6 @@ function bipedFoot(ankle: THREE.Group, pal: Palette, k: string, side: 1 | -1, an
     b.add('inner', kcylX(0.022, 0.19, 8), 0, -ankleH + 0.025, 0.2); // toe hinge pin
     for (const x of [-0.05, 0.05]) b.add(t === 'u' ? 'frame' : 'inner', facetX([[0, 0], [0.12, 0], [0.13, 0.02], [0, 0.045]], 0.07, 0.008), x, -ankleH, 0.2, 0.0, 0, 0);
     b.add('frame', facetX([[0, 0], [-0.08, 0], [-0.06, 0.04], [0, 0.06]], 0.07, 0.008), 0, -ankleH, -0.12); // heel spur
-    if (t !== 'u') b.add('frame', kbbox(0.04, 0.04, 0.04, 0.008), side * ANKLE_PISTON.x, -ankleH + 0.07, ANKLE_PISTON.zf);
   });
   kplate(ankle, pal, k + ':foot', V(0, -0.04, 0.05), lt('foot' + sfx, region, 'foot'), (b) => {
     if (t === 'u') {
@@ -379,11 +379,6 @@ function biped(def: PartDef, look: RobotLook): PartModel {
     ankle.position.y = -S;
     knee.add(ankle);
     bipedFoot(ankle, pal, `biped:${t}:${sfx}`, side, B.ankleH);
-    if (t !== 'u') {
-      // Phase 9: live ankle actuator (shin -> foot top), telescopes with the foot pitch
-      const A = ANKLE_PISTON;
-      livePiston(knee, pal, `ankle:${t}`, V(side * A.x, -S * 0.3, A.z), ankle, V(side * A.x, -B.ankleH + 0.07, A.zf), 0.018, 0.16, 0.18, 'frame');
-    }
     legs.push({ side, hip, knee, ankle, px: side * (B.hipX + 0.02), pz: 0.02, stance: true, sx0: 0, sz0: 0 });
   }
 
