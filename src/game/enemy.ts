@@ -1733,7 +1733,9 @@ export class Enemy implements Combatant, BackOwner {
         hit.y = 0.25;
         g.effects.impactDust(hit, true);
       }
-      // hits every hostile robot inside the arc
+      // hits every hostile robot inside the arc (Phase 6.1: hammers crush through armour too)
+      const wpn = PARTS[this.loadout[a.slot] ?? 'stub']?.weapon;
+      const slamW = wpn?.style === 'slam';
       const halfArc = THREE.MathUtils.degToRad(a.arcDeg) / 2;
       for (const r of g.robots()) {
         if (r === this || !isHostile(this, r) || r.airborne >= 2) continue;
@@ -1744,7 +1746,7 @@ export class Enemy implements Combatant, BackOwner {
         if (ang > halfArc && d >= this.radius + r.radius + 0.2) continue;
         if (d > 1e-4) _c.set(dx / d, 0, dz / d);
         else _c.set(Math.sin(this.facing), 0, Math.cos(this.facing));
-        r.takeDamage(a.damage, _c, a.knockback ?? 3, this);
+        r.takeDamage(a.damage, _c, a.knockback ?? 3, this, { kind: slamW ? 'slam' : 'melee', pierce: wpn?.pierce });
       }
     } else if (a.kind === 'laser') {
       this.act = 'beam';

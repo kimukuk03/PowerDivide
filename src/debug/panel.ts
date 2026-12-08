@@ -22,7 +22,16 @@ import { PANEL_CSS } from './panelStyle';
  * then go back to the game, not to the last clicked button).
  */
 
-const SLOTS: SlotId[] = ['armL', 'armR', 'extra', 'legs'];
+const SLOTS: SlotId[] = ['armL', 'armR', 'extra', 'legs', 'core'];
+
+/** Phase 6.1 test builds (F2): one click swaps the whole loadout (dev only, compiled out of the submission build). */
+const BUILDS: { id: string; lo: Partial<Record<SlotId, string | null>>; armor: number }[] = [
+  { id: 'start', lo: { armL: 'basic_arm', armR: null, extra: null, legs: 'legs_biped', core: 'core_junk' }, armor: 0.15 },
+  { id: 'brawler', lo: { armL: 'basic_arm', armR: 'hammer_arm', extra: 'back_harpoon', legs: 'legs_biped', core: 'core_common' }, armor: 0.6 },
+  { id: 'gunner', lo: { armL: 'mg_arm', armR: 'gun_arm', extra: 'back_autogun', legs: 'legs_wheeled', core: 'core_industrial' }, armor: 0.4 },
+  { id: 'fortress', lo: { armL: 'shield_arm', armR: 'blaster_arm', extra: 'back_shield', legs: 'legs_tracked', core: 'core_military' }, armor: 1 },
+  { id: 'skimmer', lo: { armL: 'laser_arm', armR: 'mg_arm', extra: 'back_maint', legs: 'legs_thruster', core: 'core_military' }, armor: 0.5 },
+];
 const STAGE_PCTS = [100, 75, 50, 25, 10];
 
 type El = HTMLElement;
@@ -175,9 +184,9 @@ export function installDebugPanel(game: Game): void {
   const partsSec = section(panel, t('debug.sec.parts'), 'dbg-parts');
   const partOpts = (slot: SlotId): [string, string][] => {
     const type = slot === 'armL' || slot === 'armR' ? 'arm' : slot;
-    const list = Object.values(PARTS).filter((p) => p.slotType === type && !p.held && p.id !== 'stub');
+    const list = Object.values(PARTS).filter((p) => p.slotType === type && !p.held && p.id !== 'stub' && !p.legacy);
     const opts: [string, string][] = list.map((p) => [p.id, partName(p.id)]);
-    if (slot !== 'legs') opts.unshift(['', t('debug.parts.empty')]);
+    if (slot !== 'legs' && slot !== 'core') opts.unshift(['', t('debug.parts.empty')]);
     return opts;
   };
   const deadNote = h('p', { class: 'dbg-hint', hidden: '' }, t('debug.parts.deadHint'));
@@ -196,6 +205,15 @@ export function installDebugPanel(game: Game): void {
         refresh();
       }, `${slotLabel(slot)} ${t('debug.parts.equip')}`));
   }
+  row(partsSec, ...BUILDS.map((b) => button(`dbg-build-${b.id}`, t(`debug.build.${b.id}`), () => {
+    const p = game.player;
+    if (!p.alive) return;
+    for (const s of SLOTS) p.debugEquip(s, b.lo[s] ?? null);
+    p.rig.armor.setCoverage(b.armor);
+    p.battery = p.batteryMax;
+    syncEquip();
+    refresh();
+  })));
   const dropSel = select('dbg-drop-select', t('debug.parts.drop'),
     Object.values(PARTS).filter((p) => p.droppable).map((p): [string, string] => [p.id, partName(p.id)]));
   dropSel.value = 'scrap_plate';
