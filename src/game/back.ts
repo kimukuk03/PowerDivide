@@ -315,7 +315,7 @@ export class BackSystem {
     if (this.hState === 'reel') {
       _b.set(this.hPos.x - _a.x, 0, this.hPos.z - _a.z);
       const len = _b.length();
-      if (len > 0.5 && raycastBoxes(_a.x, 1.0, _a.z, _b.x / len, _b.z / len, len - 0.6, g.obstacles).box) this.hState = 'back';
+      if (len > 0.5 && raycastBoxes(_a.x, 1.7, _a.z, _b.x / len, _b.z / len, len - 0.6, g.obstacles).box) this.hState = 'back';
     }
     this.drawCable(_a);
   }
