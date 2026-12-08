@@ -550,7 +550,7 @@ export class Player implements WeaponOwner, Combatant, BackOwner {
           if (tg?.kind === 'plate') this.startChain(tg.plate);
           else this.startRepair();
         }
-        if (this.chain) this.stepChain(dt);
+        else if (this.chain) this.stepChain(dt);
       } else {
         tapE = this.eHeld < BALANCE.repair.holdTime;
         this.eHeld = -1;
@@ -896,7 +896,8 @@ export class Player implements WeaponOwner, Combatant, BackOwner {
   private startChain(first: GroundPlate) {
     this.menu = null;
     this.chain = { t: 0, n: 0 };
-    if (this.reservedFit(first)) { this.flyPlate(first, false); this.chain.n++; }
+    // the first plate at once, the next one interval later (a short hold = one plate)
+    if (this.reservedFit(first)) { this.flyPlate(first, false); this.chain.n++; this.chain.t = PLATE_CHAIN.every; }
     else this.chain.t = 0.05;
     this.game.tutorial?.note('plate');
   }

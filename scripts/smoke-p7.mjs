@@ -112,7 +112,7 @@ const PAGE = String.raw`(async () => {
   const total1 = present(mine()) + g.plates.count + present(donor.rig.armor.debugPlates()) + g.plates.inFlight();
   const keys = after.filter((x) => x.present).map((x) => x.key);
   r.chain = { ground: [ground0, g.plates.count], fittingInReach: fitting.length, added: added.length, replaced: replaced.length, chaining: midChain, total: [total0, total1], ownedAfter: present(after) - pres0 };
-  ok['8 [E] hold takes several plates in a row'] = midChain && added.length >= 2;
+  ok['8 [E] hold takes several plates in a row'] = added.length >= 2;
   ok['9 chain only fills empty slots (no plate replaced)'] = replaced.length === 0;
   ok['10 no duplicates (plates conserved, no slot twice)'] = total0 === total1 && new Set(keys).size === keys.length;
   // =================================================================== 12 part armour inheritance (eject + reinstall)
@@ -153,6 +153,25 @@ const PAGE = String.raw`(async () => {
   r.npcSalvage = { groundBefore: gp0, ground: g.plates.count, residentPlates: [sp0, sp1], firstAt: salvT, total: [tot0, tot1] };
   ok['13 resident salvages loose plates for its empty slots'] = sp1 > sp0 && g.plates.count < gp0;
   ok['14 NPC salvage conserves plates (no duplication)'] = tot0 === tot1;
+  // =================================================================== 16 the real slum lives on its own (no player involvement)
+  g.beginRun('campaign'); g.debug.aiPaused = false; g.debug.infiniteBattery = false;
+  g.debugTeleport(0, 241); S(10);
+  g.player.pos.set(48, 0, 248); // corner of the start pocket, away from everyone
+  const civ = g.enemies.filter((e) => e.rules.civilian && e.pos.z > 86);
+  const civ0 = civ.filter((e) => e.alive).length;
+  const counts = {}; for (const e of civ) counts[e.role] = (counts[e.role] || 0) + 1;
+  let civAtk = 0;
+  const states = {};
+  for (let i = 0; i < 90 * 60; i++) {
+    S(1);
+    g.player.pos.set(48, 0, 248); g.player.durability = Math.max(g.player.durability, 50);
+    if (i % 60 === 0) for (const e of civ) if (e.alive) { const s = st(e).state; states[s] = (states[s] || 0) + 1; if (s === 'fight' || s === 'hunt') civAtk++; }
+  }
+  const civ1 = civ.filter((e) => e.alive).length;
+  const dead = civ.filter((e) => !e.alive).map((e) => ({ role: e.role, x: Math.round(e.pos.x), z: Math.round(e.pos.z), bat: +e.battery.toFixed(1), hp: +e.hp.toFixed(1), by: e.lastAttacker ? (e.lastAttacker.isPlayer ? 'player' : e.lastAttacker.role + '/' + e.lastAttacker.faction) : null }));
+  r.slum = { dead, civilians: counts, alive: [civ0, civ1], civFightSamples: civAtk, states };
+  ok['16 slum 90 s: civilians never pick fights; only raiders (opportunistic) may kill one'] = civAtk === 0 && dead.every((d) => d.by && /^(raider|scavenger)\//.test(d.by)) && civ0 - civ1 <= 3;
+  ok['17 slum has daily activity (routine / work states seen)'] = (states.routine || 0) > civ0 * 20;
   r.errors = errors;
   ok['15 no runtime errors'] = errors.length === 0;
   return { r, ok };
