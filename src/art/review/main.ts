@@ -33,7 +33,7 @@ import { ReviewFx } from './fx';
  */
 
 // ------------------------------------------------------------------ data
-type Mode = 'single' | 'heads' | 'legs' | 'weapons' | 'armorFrame' | 'stages' | 'lower' | 'upper' | 'custom';
+type Mode = 'single' | 'heads' | 'legs' | 'weapons' | 'armorFrame' | 'stages' | 'lower' | 'mid' | 'upper' | 'custom';
 type View = 'game' | 'front' | 'side' | 'back' | 'quarter' | 'backq';
 type Light = 'legacy' | 'phase6' | 'split';
 type ArmSlot = 'armL' | 'armR';
@@ -361,6 +361,7 @@ function lineup(): RobotCfg[] {
     case 'armorFrame': return [selCfg({ stage: 0, title: '완전 장갑 (단계 0)' }), selCfg({ stage: 4, title: '골격 (단계 4)' })];
     case 'stages': return [0, 1, 2, 3, 4].map((s) => selCfg({ stage: s, title: `단계 ${STAGE_LABEL[s]}` }));
     case 'lower':
+    case 'mid':
     case 'upper': {
       const ids = Object.keys(ENEMIES).filter((id) => (ROLE_LOOKS[id]?.tier ?? 'lower') === state.mode);
       const list = ids.map((id) => enemyCfg(id));
@@ -590,6 +591,7 @@ const PRESETS: Preset[] = [
   { id: 'preset-armor-frame', label: '장갑 vs 골격', apply: () => { Object.assign(state, { mode: 'armorFrame', view: 'front' }); } },
   { id: 'preset-stages', label: '손상 단계 전체', apply: () => { Object.assign(state, { mode: 'stages', view: 'front' }); } },
   { id: 'preset-lineup', label: '역할 라인업 (하층)', apply: () => { Object.assign(state, { mode: 'lower', view: 'quarter', stage: 0 }); } },
+  { id: 'preset-lineup-mid', label: '역할 라인업 (중층)', apply: () => { Object.assign(state, { mode: 'mid', view: 'quarter', stage: 0 }); } },
   { id: 'preset-lineup-upper', label: '역할 라인업 (상층)', apply: () => { Object.assign(state, { mode: 'upper', view: 'quarter', stage: 0 }); } },
   { id: 'preset-heads', label: '역할 머리 비교', apply: () => { setLoadout('player', 'basic_arm', 'basic_arm', 'legs_biped'); Object.assign(state, { mode: 'heads', view: 'front', stage: 0 }); } },
 
@@ -804,7 +806,7 @@ function syncReadout() {
   const rows: [string, string][] = [
     ['보기 모드', `${MODE_LABEL[state.mode]} (${bots.length}기)`],
     ['선택 로봇', c ? `${state.target + 1}. ${c.title}` : '-'],
-    ['모델(역할)', c ? `${roleName(c.role)} · 머리 ${HEAD_LABEL[b.rig.look.head]} · ${b.rig.look.tier === 'upper' ? '상층' : '하층'} · ×${b.scale}` : '-'],
+    ['모델(역할)', c ? `${roleName(c.role)} · 머리 ${HEAD_LABEL[b.rig.look.head]} · ${b.rig.look.tier === 'upper' ? '상층' : b.rig.look.tier === 'mid' ? '중층' : '하층'} · ×${b.scale}` : '-'],
     ['왼팔', c ? pName(c.armL) : '-'],
     ['오른팔', c ? pName(c.armR) : '-'],
     ['하체', c ? pName(c.legs ?? 'legs_biped') : '-'],
