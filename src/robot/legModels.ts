@@ -4,6 +4,7 @@ import type { RobotLook } from './contract';
 import { Palette, V, bbox as kbbox, box as kbox, cyl as kcyl, cylX as kcylX, facetX, frameSeg, gearX, livePiston, plate as kplate, prism as kprism, sph as ksph } from './models/bodyKit';
 import { clamp, damp, lerp } from '../core/utils';
 import type { LegsAnim, LegsOut, PartModel } from './partModels';
+import { royalLegGeo } from './models/boss/royal_legs';
 
 /**
  * Leg / chassis models (Agent A owns this file): geometry + procedural animation.
@@ -350,7 +351,9 @@ function biped(def: PartDef, look: RobotLook): PartModel {
   pelvis.position.y = h;
   pelvis.name = 'pelvis';
   g.add(pelvis);
-  bipedPelvis(pelvis, pal, `biped:${t}`);
+  // Phase 9: look-based mesh variant (royal guard); gait / IK / stats unchanged
+  const geoKit = look.body === 'royal' ? royalLegGeo(look) : null;
+  if (geoKit) geoKit.pelvis(pelvis); else bipedPelvis(pelvis, pal, `biped:${t}`);
 
   const legs: LegRig[] = [];
   for (const side of [1, -1] as const) {
@@ -360,14 +363,14 @@ function biped(def: PartDef, look: RobotLook): PartModel {
     hip.rotation.order = 'ZXY';
     hip.position.set(side * B.hipX, -0.1, 0);
     pelvis.add(hip);
-    bipedThigh(hip, pal, `biped:${t}:${sfx}`, side, T);
+    if (geoKit) geoKit.thigh(hip, side, T); else bipedThigh(hip, pal, `biped:${t}:${sfx}`, side, T);
 
     const knee = new THREE.Group();
     knee.name = 'knee' + sfx;
     knee.position.y = -T;
     hip.add(knee);
-    bipedShin(knee, pal, `biped:${t}:${sfx}`, side, S);
-    if (t !== 'u') {
+    if (geoKit) geoKit.shin(knee, side, S); else bipedShin(knee, pal, `biped:${t}:${sfx}`, side, S);
+    if (t !== 'u' && !geoKit) {
       // Phase 7: live knee actuator (thigh -> shin), telescopes as the knee bends
       const P = KNEE_PISTON[t];
       livePiston(hip, pal, `knee:${t}`, V(side * P.x, -0.07, P.za), knee, V(side * P.x, -0.06, P.zb), 0.028, 0.25, 0.25, t === 'm' ? 'trim' : 'frame');
@@ -378,7 +381,7 @@ function biped(def: PartDef, look: RobotLook): PartModel {
     ankle.rotation.order = 'XZY';
     ankle.position.y = -S;
     knee.add(ankle);
-    bipedFoot(ankle, pal, `biped:${t}:${sfx}`, side, B.ankleH);
+    if (geoKit) geoKit.foot(ankle, side, B.ankleH); else bipedFoot(ankle, pal, `biped:${t}:${sfx}`, side, B.ankleH);
     legs.push({ side, hip, knee, ankle, px: side * (B.hipX + 0.02), pz: 0.02, stance: true, sx0: 0, sz0: 0 });
   }
 

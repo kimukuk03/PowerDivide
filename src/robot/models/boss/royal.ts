@@ -25,7 +25,7 @@ import type { MatKey } from '../bodyKit';
  */
 
 const std = (p: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(p);
-const ROYAL_MATS: Partial<Record<MatKey, MatFactory>> = {
+export const ROYAL_MATS: Partial<Record<MatKey, MatFactory>> = {
   armor: (l) => std({ color: new THREE.Color(0xeef0f2).lerp(new THREE.Color(l.bodyColor), 0.12), roughness: 0.22, metalness: 0.18, side: THREE.DoubleSide }),
   armor2: () => std({ color: 0x4a5059, roughness: 0.3, metalness: 0.72, side: THREE.DoubleSide }),
   frame: () => std({ color: 0x8d949e, roughness: 0.3, metalness: 0.7 }),
@@ -128,6 +128,25 @@ function buildTorso(torso: THREE.Group, pal: SpecialPalette) {
     for (const sx of [1, -1]) b.add('armor2', latheSector(FAULD.map(([r, y]) => [r + 0.01, y + 0.02] as [number, number]), sx > 0 ? 1.0 : -1.9, 0.9, 8, 0.8), 0, 0, 0);
     const hem = [-0.48, -0.24, 0, 0.24, 0.48].map((a) => latheAt(FAULD, a, -0.12, 0.75, 0.006));
     b.add('gold', ribbon(hem, () => 0.012, 0.006, V(0, 1, 0), 10), 0, 0, 0);
+  });
+
+  // ---------------------------------------------------------------- core cowl (Phase 9)
+  // The core part sits in front of the chest; an armoured cowl encloses it so only a narrow vertical
+  // slit of its glow shows (integrated core, no exposed orb). Chest zone: falls with the chest, which
+  // then exposes the core as damage.
+  plate(torso, pal, k + ':cowl', V(0, L.core.y, L.core.z + 0.02), { id: 'coreCowl', region: 'torso', zone: 'chest', order: 1 }, (b) => {
+    const c = V(0, L.core.y, L.core.z - 0.065);
+    const R = { x: 0.14, y: 0.175, z: 0.1 };
+    const half = Math.PI / 2;
+    for (const [a0, a1] of [[-0.6, half - 0.11], [half + 0.11, Math.PI + 0.6]]) {
+      b.add('armor2', patch(c, R.x, R.y, R.z, 0.22, Math.PI - 0.22, a0, a1, { th: 0.014, nu: 14, nv: 12 }), 0, 0, 0);
+    }
+    // graphite slit frame + fine gold line on the cowl crest
+    for (const sx of [1, -1]) {
+      const a = half - sx * 0.11;
+      b.add('trim', patch(c, R.x * 1.01, R.y * 1.01, R.z * 1.01, 0.35, Math.PI - 0.35, a - 0.07 * sx * -1, a + 0.0, { th: 0.006, nu: 2, nv: 10, bevel: 0 }), 0, 0, 0);
+    }
+    b.add('gold', patch(c, R.x * 1.015, R.y * 1.015, R.z * 1.015, 0.22, 0.3, 0.3, Math.PI - 0.3, { th: 0.004, nu: 12, nv: 1, bevel: 0 }), 0, 0, 0);
   });
 
   // battery core glow (the rig colours it); the core part mounts in front of it

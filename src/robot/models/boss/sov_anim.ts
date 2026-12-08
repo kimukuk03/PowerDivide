@@ -138,7 +138,9 @@ const K = {
   stanceW: key({ L: { t: [0.3, 0.05, 0.12], pole: [0.4, 0, -1], w: 0.2, tw: HALF }, R: { t: [-0.3, 0.05, 0.12], pole: [-0.4, 0, -1], w: 0.2, tw: HALF }, hL: RELAX, hR: RELAX, lift: -0.05, sx: 0.1, hx: 0.15 }),
   stanceS: key({ L: { t: [0.42, 0.12, -0.14], pole: [0.3, 0.1, -1], w: 0.35, tw: 0.9 }, R: { t: [-0.16, 0.6, 0.62], pole: [-0.6, -1, -0.2], w: -0.9, tw: 0.15 }, hL: POISE, hR: POISE, sy: 0.18, sx: 0.04, lift: 0.01, hy: -0.12 }),
   // palm beam (right)
-  palmW: key({ L: { t: [0.36, 0.1, 0.02], pole: [0.3, 0, -1], w: 0.25, tw: 1.1 }, R: { t: [-0.08, 0.66, 0.88], pole: [-0.3, -1, 0], w: -1.32, tw: 0 }, hL: POISE, hR: OPEN, sy: 0.2, hy: -0.18 }),
+  // Phase 9: readable, elegant draw - right palm drawn back beside the shoulder, torso twisted back,
+  // left hand opening out for balance; the strike pushes the palm forward into palmS
+  palmW: key({ L: { t: [0.5, 0.3, 0.14], pole: [0.3, -1, -0.4], w: -0.15, tw: 0.5 }, R: { t: [-0.24, 0.8, 0.22], pole: [-0.7, -1, -0.4], w: -1.25, tw: 0 }, hL: SOFT, hR: OPEN, sy: -0.16, hy: 0.1, sx: -0.03, lift: 0.01 }),
   palmS: key({ L: { t: [0.38, 0.08, -0.04], pole: [0.3, 0, -1], w: 0.25, tw: 1.1 }, R: { t: [-0.08, 0.67, 0.93], pole: [-0.3, -1, 0], w: -1.4, tw: 0 }, hL: POISE, hR: OPEN_HOT, sy: 0.22, hy: -0.2, sx: -0.02 }),
   // volley (right): hand raised close, palm out, fingers loaded
   volleyW: key({ L: { t: [0.3, 0.12, 0.12], pole: [0.4, 0, -1], w: 0.15, tw: 1.1 }, R: { t: [-0.16, 0.72, 0.62], pole: [-0.7, -1, -0.1], w: -1.3, tw: 0 }, hL: POISE, hR: LOADED, sy: 0.16, hy: -0.14 }),
