@@ -1,7 +1,7 @@
 import { armAngle } from '../../robot/rig';
 import { kickTool } from '../../robot/models/tools';
 import { muzzleAndDir } from './projectile';
-import type { WeaponBehavior, WeaponCtx } from './types';
+import { heatLocked, heatShot, type WeaponBehavior, type WeaponCtx } from './types';
 
 /**
  * Scrap Autocannon (part id 'blaster_arm', kind 'blaster'): short breech delay, then a heavy shell
@@ -18,7 +18,7 @@ export const blaster: WeaponBehavior = {
     if (arm.windup >= 0) {
       arm.windup -= dt;
       if (arm.windup < 0) fire(ctx);
-    } else if (ctx.trigger && arm.cooldown <= 0) {
+    } else if (ctx.trigger && arm.cooldown <= 0 && !heatLocked(arm)) {
       arm.cooldown = w.cooldown;
       arm.windupTotal = w.windup;
       ctx.owner.spend(w.energy);
@@ -37,6 +37,7 @@ function fire(ctx: WeaponCtx) {
   const { game: g, w, arm } = ctx;
   arm.windup = -1;
   arm.sinceStrike = 0;
+  if (heatShot(arm, w, ctx.owner.heatMul ?? 1)) ctx.owner.onOverheat?.(ctx.slot);
   const { from, dir } = muzzleAndDir(ctx);
   g.projectiles.spawn('player', from, dir, w.projectileSpeed ?? 16, w.damage, w.range, w.knockback, {
     blastRadius: w.blast?.radius ?? 2.5,

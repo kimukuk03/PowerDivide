@@ -47,6 +47,10 @@ export interface ProjectileOpts {
    * team 'enemy' = hits the player only (legacy behaviour).
    */
   source?: Combatant | null;
+  /** Phase 6.1: fraction of damage that skips armour. */
+  pierce?: number;
+  /** Phase 6.1: long bright tracer (machine guns). */
+  tracer?: boolean;
 }
 
 interface Projectile {
@@ -71,6 +75,7 @@ interface Projectile {
   size: number;
   smokeT: number;
   source: Combatant | null;
+  pierce: number;
 }
 
 const RADIUS = 0.18;
@@ -121,6 +126,8 @@ export class Projectiles {
     } else {
       mesh.quaternion.setFromUnitVectors(FWD, dir);
       mesh.scale.setScalar(look === 'shell' ? size / 0.2 : 1);
+      // Phase 6.1: machine-gun tracers are longer streaks
+      if (look === 'rivet') mesh.children[1].scale.set(opts.tracer ? 1.4 : 1, opts.tracer ? 1.4 : 1, opts.tracer ? 2.4 : 1);
     }
     mesh.position.copy(from);
     this.game.scene.add(mesh);
@@ -133,6 +140,7 @@ export class Projectiles {
       age: 0,
       smokeT: 0.02,
       source: opts.source ?? (team === 'player' ? this.game.player : null),
+      pierce: opts.pierce ?? 0,
     });
   }
 
@@ -219,7 +227,7 @@ export class Projectiles {
         const victim = this.firstVictim(p);
         if (victim) {
           const dir = p.vel.clone().setY(0).normalize();
-          victim.takeDamage(p.damage, dir, p.knockback, p.source);
+          victim.takeDamage(p.damage, dir, p.knockback, p.source, { kind: 'bullet', pierce: p.pierce, point: p.pos.clone() });
           if (victim.isPlayer) g.effects.sparks(p.pos, 8, 0xff8040, 6);
           else {
             g.effects.sparks(p.pos, 8, 0xffe080, 6);
@@ -299,7 +307,7 @@ export class Projectiles {
     let hitNpc = false;
     for (const r of victims) {
       if (Math.hypot(r.pos.x - c.x, r.pos.z - c.z) > radius) continue;
-      r.takeDamage(damage, dirTo(r.pos.x, r.pos.z), knockback, src);
+      r.takeDamage(damage, dirTo(r.pos.x, r.pos.z), knockback, src, { kind: 'blast', pierce: 0.15 });
       if (!r.isPlayer) {
         const hp = r.pos.clone().setY(r.height * 0.5);
         g.effects.sparks(hp, 10, style === 'shell' ? 0xffc060 : 0xe0b0ff, 7);

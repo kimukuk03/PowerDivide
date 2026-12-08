@@ -27,6 +27,7 @@ const C_LOW = new THREE.Color(0xff2a5a);   // pink-red at x1
 const C_HIGH = new THREE.Color(0xffb040);  // white-hot orange at max
 const CORE_LOW = new THREE.Color(0xffa0c0);
 const CORE_HIGH = new THREE.Color(0xffffff);
+const BEAM_HIT = { kind: 'beam' as const, pierce: 0.1 };
 const tmpC = new THREE.Color();
 const tmpC2 = new THREE.Color();
 
@@ -124,7 +125,7 @@ function fire(ctx: WeaponCtx, s: LaserState, L: { rampTime: number; maxMul: numb
   const end = from.clone().addScaledVector(dir, dist);
   const dps = w.damage * mul;
   if (enemy) {
-    enemy.takeDamage(dps * dt, dir, w.knockback * dt);
+    enemy.takeDamage(dps * dt, dir, w.knockback * dt, g.player, BEAM_HIT);
   } else if (box && box.kind === 'debris') {
     g.terrain.damage(box, dps * dt);
   }

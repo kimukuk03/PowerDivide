@@ -17,10 +17,39 @@ export interface ArmRuntime {
   active: boolean;
   /** Per-behaviour scratch state (e.g. laser target & ramp). */
   state: Record<string, unknown>;
+  /** Phase 6.1 heat 0..1 (weapons with `heat`). */
+  heat: number;
+  /** Phase 6.1 overheat lockout left (s); > 0 = cannot fire. */
+  lock: number;
+  sinceShot: number;
 }
 
 export function newArmRuntime(cooldown = 0): ArmRuntime {
-  return { cooldown, windup: -1, windupTotal: 0, sinceStrike: 9, active: false, state: {} };
+  return { cooldown, windup: -1, windupTotal: 0, sinceStrike: 9, active: false, state: {}, heat: 0, lock: 0, sinceShot: 9 };
+}
+
+/** Phase 6.1: cools an arm (call every step before the behaviour). `coolMul` = core cooling. */
+export function heatTick(arm: ArmRuntime, w: WeaponStats, dt: number, coolMul: number) {
+  arm.sinceShot += dt;
+  const h = w.heat;
+  if (!h) { arm.heat = 0; arm.lock = 0; return; }
+  if (arm.lock > 0) arm.lock -= dt;
+  if (arm.sinceShot >= h.coolDelay || arm.lock > 0) arm.heat = Math.max(0, arm.heat - h.cool * coolMul * dt);
+}
+
+/** True while overheated (no shots). */
+export const heatLocked = (arm: ArmRuntime) => arm.lock > 0;
+
+/** Adds one shot's heat. Returns true when this shot overheated the weapon. */
+export function heatShot(arm: ArmRuntime, w: WeaponStats, mul = 1): boolean {
+  arm.sinceShot = 0;
+  const h = w.heat;
+  if (!h) return false;
+  arm.heat += h.perShot * mul;
+  if (arm.heat < 1) return false;
+  arm.heat = 1;
+  arm.lock = h.lockout;
+  return true;
 }
 
 /** What a weapon needs from its wielder (the player). */
@@ -30,6 +59,12 @@ export interface WeaponOwner {
   readonly radius: number;
   readonly rig: RobotRig;
   spend(n: number): void;
+  /** Phase 6.1: heat per shot x (overdrive). */
+  readonly heatMul?: number;
+  /** Phase 6.1: melee step forward (m/s, ~0.18 s). */
+  lunge?(speed: number): void;
+  /** Phase 6.1: the weapon just overheated (feedback). */
+  onOverheat?(slot: ArmSlot): void;
 }
 
 export type EffectiveWeapon = WeaponStats & { partId: string; partName: string };

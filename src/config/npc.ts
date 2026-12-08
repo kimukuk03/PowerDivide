@@ -293,6 +293,7 @@ export const NPC_ATTACK_PROFILES: Record<string, NpcAttackProfile | null> = {
   basic_arm: { kind: 'melee', damage: 6, range: 1.7, arcDeg: 90, windup: 0.55, cooldown: 1.3, knockback: 3, lunge: 4 },
   hammer_arm: { kind: 'melee', damage: 20, range: 3.0, arcDeg: 140, windup: 0.85, cooldown: 2.2, knockback: 8, lunge: 5 },
   gun_arm: { kind: 'ranged', damage: 6, range: 15, arcDeg: 0, windup: 0.75, cooldown: 1.8, projectileSpeed: 16 },
+  mg_arm: { kind: 'ranged', damage: 2.2, range: 13, arcDeg: 0, windup: 0.5, cooldown: 2.0, projectileSpeed: 34, burst: 8, burstInterval: 0.08 },
   laser_arm: { kind: 'laser', damage: 9, range: 13, arcDeg: 0, windup: 0.9, cooldown: 3.2, beamDuration: 1.4 },
   blaster_arm: { kind: 'blaster', damage: 14, range: 15, arcDeg: 0, windup: 0.7, cooldown: 2.4, projectileSpeed: 11, blastRadius: 2.2 },
   shield_arm: null,

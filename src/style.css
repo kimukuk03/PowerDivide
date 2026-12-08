@@ -194,3 +194,22 @@ button:hover { filter: brightness(1.15); }
 @keyframes batGain { 0% { filter: brightness(2.2); box-shadow: 0 0 18px var(--battery); } 100% { filter: none; } }
 .title-buttons { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
 button.secondary { background: rgba(255,255,255,0.12); color: var(--text); }
+
+/* ---- Phase 6.1 */
+.fill.armor { background: linear-gradient(90deg, #b8a070, #e0cc98); }
+.fill.od { background: linear-gradient(90deg, #ffb040, #ff5020); }
+.fill.od.active { background: linear-gradient(90deg, #ffffff, #ffd060); box-shadow: 0 0 8px #ffb040; }
+.fill.od.lock { background: #7a3a2a; }
+.bar.thin { height: 5px; }
+.cd .heat { background: linear-gradient(90deg, #ffb040, #ff3010); }
+.cd .overheat { background: #ff2a10; animation: pd-blink 0.25s steps(2) infinite; }
+@keyframes pd-blink { 50% { opacity: 0.35; } }
+#tutorial { position: absolute; left: 50%; top: 70px; transform: translateX(-50%); background: rgba(10, 14, 18, 0.82);
+  border: 1px solid #5fd0ff55; color: #dff4ff; padding: 7px 14px; border-radius: 6px; max-width: min(620px, 90vw);
+  text-align: center; font-size: 14px; pointer-events: none; }
+.wk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; margin: 6px 0; }
+.wk-card { border: 1px solid #ffffff22; border-radius: 5px; padding: 4px 6px; background: #ffffff08; }
+.wk-card.taken { opacity: 0.45; }
+.wk-card img { width: 72px; height: 72px; display: block; margin: 0 auto 2px; }
+.wk-card .wk-name { font-weight: bold; }
+.wk-card .cmp { font-size: 11px; }

@@ -2,8 +2,10 @@
 
 export const BALANCE = {
   battery: {
+    /** Legacy fallback max; Phase 6.1: the player's max = their core's capacity (config/parts.ts cores). */
     max: 100,
-    start: 80,
+    /** Phase 6.1 start: low power in a junk core (40). */
+    start: 30,
     /** Frame (torso/head/core) upkeep per second, before any parts (legs have their own upkeep). */
     baseUpkeep: 0.3,
     /** Below this fraction the HUD shows a low-power warning. */
@@ -23,11 +25,40 @@ export const BALANCE = {
     max: 100,
     start: 100,
   },
-  steel: {
-    start: 0,
-    repairCost: 5,
-    repairAmount: 20,
-    repairCooldown: 0.6,
+  /**
+   * Phase 6.1 wreck repair (replaces the R-key steel repair). Hold [E] next to a wreck: every
+   * `interval` s one unit of the wreck's scrap is welded on - a missing armour plate in the donor's
+   * colours, a damaged plate topped up, or `framePerScrap` frame. The frame comes first while it is
+   * below `frameFirstBelow`. Finite: an empty wreck repairs nothing.
+   */
+  repair: {
+    holdTime: 0.3,
+    interval: 0.34,
+    framePerScrap: 7,
+    frameFirstBelow: 0.5,
+    /** Every wreck has at least this much repair scrap + this per visible armour plate it still wears. */
+    perPlateScrap: 0.6,
+  },
+  /**
+   * Phase 6.1 OVERDRIVE (hold Shift, player + NPCs). Drain = flat + upkeep x upkeepMul per second
+   * (~3-4x normal use). Core heat builds over `maxTime` x core cooling seconds; at full heat (or low
+   * battery) overdrive stops and must cool to `restartBelow` first. No invulnerability.
+   */
+  overdrive: {
+    drainFlat: 2.2,
+    upkeepMul: 3.5,
+    attackRateMul: 1.25,
+    heatMul: 1.5,
+    workMul: 1.3,
+    maxTime: 4.5,
+    coolRate: 0.22,
+    restartBelow: 0.2,
+    /** Stops below this battery fraction. */
+    minBattery01: 0.12,
+  },
+  /** Phase 6.1 mass (part weights + armour plates + frame x scale^3). */
+  mass: {
+    frame: 14,
   },
   player: {
     radius: 0.55,
@@ -35,6 +66,8 @@ export const BALANCE = {
     /** Short invulnerability after taking a hit (prevents multi-hit stacking). */
     hurtIFrames: 0.2,
     interactRadius: 2.2,
+    /** Phase 6.1 start: fraction of armour plates the player starts with (mostly bare frame). */
+    startArmor: 0.15,
   },
   pickups: {
     magnetRadius: 3.2,
@@ -44,8 +77,8 @@ export const BALANCE = {
   camera: {
     fov: 40,
     /** Downward angle in degrees (45-55 recommended). */
-    pitchDeg: 52,
-    distance: 20,
+    pitchDeg: 45,
+    distance: 19,
     minDistance: 13,
     maxDistance: 28,
     zoomStep: 1.6,

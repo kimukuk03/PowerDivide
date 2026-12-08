@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { HeadKind } from '../contract';
-import { V, bbox, box, cyl, cylZ, frameSeg, plate, prism, sph, torus, type Bucket, type Palette } from './bodyKit';
+import { V, bbox, box, cyl, cylZ, frameSeg, hash, plate, prism, sph, torus, type Bucket, type Palette } from './bodyKit';
 
 /**
  * Role heads (Agent B). Origin = neck joint (rig `head` node at SOCKET_LAYOUT.head), face +Z,
@@ -30,7 +30,7 @@ export function buildHead(kind: HeadKind, pal: Palette): THREE.Group {
   const g = new THREE.Group();
   g.scale.setScalar(HEAD_SCALE);
   outer.add(g);
-  (HEADS[kind] ?? worker)(g, pal, `head:${kind}:${pal.up ? 'u' : 'l'}`);
+  (HEADS[kind] ?? worker)(g, pal, `head:${kind}:${pal.tk}`);
   return outer;
 }
 
@@ -44,6 +44,82 @@ function neck(b: Bucket, r = 0.07, h = 0.12) {
 
 // ------------------------------------------------------------------ worker (player default / generic)
 function worker(g: THREE.Group, pal: Palette, k: string) {
+  if (pal.tk === 'u') return workerUpper(g, pal, k);
+  if (pal.tk === 'm') return workerMid(g, pal, k);
+  // lower: two salvage variants picked from the body colour (stable per robot type)
+  if (hash(pal.look.bodyColor.toString(16)) % 2 === 1) return workerWelder(g, pal, k + ':w');
+  return workerSlab(g, pal, k);
+}
+
+/** Lower variant B: welder-mask face with twin round goggles on a hinged visor, cable bundle. */
+function workerWelder(g: THREE.Group, pal: Palette, k: string) {
+  frameSeg(g, pal, k + ':frame', (b) => {
+    neck(b);
+    b.add('frame', bbox(0.26, 0.22, 0.24, 0.03), 0, 0.23, 0);
+    for (const sx of [1, -1]) {
+      b.add('inner', cylZ(0.065, 0.08, 10), sx * 0.075, 0.25, 0.15);
+      b.add('eye', cylZ(0.048, 0.02, 10), sx * 0.075, 0.25, 0.195, 0, 0, 0, false);
+    }
+    b.hinge(0.05, 0.34, 0, 0.3, -0.02, 'frame', 'inner');
+    b.hose('rubber', [V(0.1, 0.18, -0.1), V(0.16, 0.06, -0.14), V(0.1, -0.04, -0.1)], 0.018, 6);
+  });
+  plate(g, pal, k + ':mask', V(0, 0.33, 0.05), tag('head.mask', 1), (b) => {
+    b.add('armor', prism([[-0.2, -0.04], [0.2, -0.02], [0.24, 0.12], [-0.18, 0.2]], 0.42), 0, 0.3, 0, -0.1, 0, 0.05);
+    b.add('armor2', bbox(0.36, 0.05, 0.36, 0.015), 0.02, 0.5, -0.04, 0, 0.1, 0.06);
+    b.add('rust', box(0.14, 0.04, 0.02), -0.1, 0.42, 0.24, -0.3, 0, -0.2, false);
+    b.bolts('trim', [[0.17, 0.4, 0.2], [-0.17, 0.38, 0.2]], 'z', 0.016);
+  });
+  plate(g, pal, k + ':jaw', V(0, 0.14, 0.1), tag('head.jaw', 0), (b) => {
+    b.add('armor2', bbox(0.3, 0.09, 0.14, 0.015), 0, 0.13, 0.12, 0.15, 0, 0);
+    for (let i = 0; i < 3; i++) b.add('inner', box(0.2, 0.012, 0.02), 0, 0.11 + i * 0.022, 0.195, 0.15, 0, 0, false);
+  });
+}
+
+/** Mid: industrial hard-hat helmet with twin work lamps, hazard brim band, wide visor slit. */
+function workerMid(g: THREE.Group, pal: Palette, k: string) {
+  frameSeg(g, pal, k + ':frame', (b) => {
+    neck(b, 0.08, 0.12);
+    b.add('frame', bbox(0.3, 0.22, 0.26, 0.03), 0, 0.23, 0);
+    b.add('inner', bbox(0.34, 0.09, 0.1, 0.02), 0, 0.26, 0.14);
+    b.add('eye', box(0.3, 0.04, 0.02), 0, 0.262, 0.195, 0, 0, 0, false);
+    b.hinge(0.055, 0.36, 0, 0.21, -0.02, 'frame', 'inner');
+  });
+  plate(g, pal, k + ':helm', V(0, 0.42, 0), tag('head.helm', 1), (b) => {
+    b.add('armor2', sph(1, 14, 8), 0, 0.37, -0.02, 0, 0, 0, true, 0.27, 0.17, 0.29);
+    b.add('hazard', cyl(0.3, 0.31, 0.04, 16), 0, 0.37, 0, 0, 0, 0, false);
+    b.add('armor', box(0.06, 0.06, 0.5), 0, 0.51, -0.02);
+    for (const sx of [1, -1]) {
+      b.add('frame', bbox(0.1, 0.08, 0.1, 0.015), sx * 0.17, 0.44, 0.2);
+      b.add('lamp', cylZ(0.032, 0.02, 10), sx * 0.17, 0.44, 0.255, 0, 0, 0, false);
+    }
+  });
+  plate(g, pal, k + ':jaw', V(0, 0.17, 0.08), tag('head.jaw', 0), (b) => {
+    for (const sx of [1, -1]) b.add('armor', bbox(0.07, 0.22, 0.28, 0.025), sx * 0.24, 0.2, 0.04);
+    b.add('armor2', bbox(0.32, 0.08, 0.12, 0.02), 0, 0.1, 0.13);
+  });
+}
+
+/** Upper: smooth helmet, wraparound visor, swept cheek fins (no face). */
+function workerUpper(g: THREE.Group, pal: Palette, k: string) {
+  frameSeg(g, pal, k + ':frame', (b) => {
+    neck(b, 0.07, 0.12);
+    b.add('frame', sph(1, 12, 8), 0, 0.24, 0, 0, 0, 0, true, 0.15, 0.12, 0.15);
+    b.add('inner', cyl(0.17, 0.17, 0.07, 16, ), 0, 0.26, 0.02);
+    b.add('eye', cyl(0.172, 0.172, 0.03, 16), 0, 0.265, 0.02, 0, 0, 0, false, 1, 1, 1);
+  });
+  plate(g, pal, k + ':helm', V(0, 0.38, -0.02), tag('head.helm', 1), (b) => {
+    b.add('armor', sph(1, 16, 10, ), 0, 0.33, -0.03, 0, 0, 0, true, 0.23, 0.2, 0.27);
+    b.add('rust', box(0.05, 0.03, 0.4), 0, 0.52, -0.05, 0, 0, 0, false);
+    b.add('paint', box(0.02, 0.012, 0.3), 0.08, 0.5, -0.04, 0, 0, -0.3, false);
+  });
+  plate(g, pal, k + ':jaw', V(0, 0.18, 0.06), tag('head.jaw', 0), (b) => {
+    for (const sx of [1, -1]) b.add('armor2', prism([[-0.12, 0], [0.14, 0.04], [0.1, 0.12], [-0.12, 0.16]], 0.05), sx * 0.2, 0.12, 0.02, 0, sx * 0.2, 0);
+    b.add('armor', sph(1, 12, 6), 0, 0.14, 0.12, 0, 0, 0, true, 0.12, 0.06, 0.1);
+  });
+}
+
+/** Lower variant A: the Phase 6 slab-roof sensor head (salvage). */
+function workerSlab(g: THREE.Group, pal: Palette, k: string) {
   const up = pal.up;
   frameSeg(g, pal, k + ':frame', (b) => {
     neck(b);
@@ -211,6 +287,55 @@ function lantern(g: THREE.Group, pal: Palette, k: string) {
 
 // ------------------------------------------------------------------ heavy (enforcer / juggernaut / guardian)
 function heavy(g: THREE.Group, pal: Palette, k: string) {
+  if (pal.tk === 'u') return heavyUpper(g, pal, k);
+  if (pal.tk === 'm') return heavyMid(g, pal, k);
+  return heavyLower(g, pal, k);
+}
+
+/** Upper heavy: sunk armoured dome with a central crest and a T-shaped glow visor in a round gorget. */
+function heavyUpper(g: THREE.Group, pal: Palette, k: string) {
+  frameSeg(g, pal, k + ':frame', (b) => {
+    b.add('frame', cyl(0.11, 0.13, 0.14, 10), 0, 0.07, 0);
+    b.add('frame', sph(1, 12, 8), 0, 0.25, 0, 0, 0, 0, true, 0.14, 0.11, 0.13);
+    b.add('eye', box(0.22, 0.03, 0.02), 0, 0.27, 0.14, 0, 0, 0, false);
+    b.add('eye', box(0.03, 0.1, 0.02), 0, 0.22, 0.14, 0, 0, 0, false);
+  });
+  plate(g, pal, k + ':collar', V(0, 0.1, 0), tag('head.collar', 0), (b) => {
+    b.add('armor2', cyl(0.3, 0.34, 0.2, 16), 0, 0.08, 0);
+    b.add('rust', torus(0.3, 0.018, 5, 20), 0, 0.185, 0, Math.PI / 2, 0, 0, false);
+    for (const sx of [1, -1]) b.add('armor', sph(1, 10, 6), sx * 0.16, 0.18, 0.22, 0, sx * 0.4, 0, true, 0.12, 0.1, 0.05);
+  });
+  plate(g, pal, k + ':hood', V(0, 0.34, -0.02), tag('head.hood', 1), (b) => {
+    b.add('armor', sph(1, 16, 10), 0, 0.33, -0.04, 0, 0, 0, true, 0.21, 0.15, 0.22);
+    b.add('rust', box(0.06, 0.05, 0.38), 0, 0.46, -0.05);
+    b.add('paint', box(0.025, 0.012, 0.3), 0, 0.49, -0.05, 0, 0, 0, false);
+    for (const sx of [1, -1]) b.add('armor2', bbox(0.06, 0.14, 0.26, 0.02), sx * 0.2, 0.28, -0.04);
+  });
+}
+
+/** Mid heavy: boxy welding-hood with a slot, hazard collar, roof lamp. */
+function heavyMid(g: THREE.Group, pal: Palette, k: string) {
+  frameSeg(g, pal, k + ':frame', (b) => {
+    b.add('frame', cyl(0.11, 0.13, 0.14, 10), 0, 0.07, 0);
+    b.add('frame', bbox(0.28, 0.18, 0.24, 0.025), 0, 0.25, 0);
+    b.add('inner', bbox(0.24, 0.07, 0.1, 0.015), 0, 0.26, 0.15);
+    b.add('eye', box(0.22, 0.03, 0.02), 0, 0.262, 0.205, 0, 0, 0, false);
+  });
+  plate(g, pal, k + ':collar', V(0, 0.1, 0), tag('head.collar', 0), (b) => {
+    b.add('armor', bbox(0.66, 0.2, 0.6, 0.05), 0, 0.08, -0.02);
+    b.add('hazard', box(0.62, 0.05, 0.02), 0, 0.12, 0.28, 0, 0, 0, false);
+    b.add('inner', bbox(0.42, 0.03, 0.38, 0.01), 0, 0.185, -0.02, 0, 0, 0, false);
+  });
+  plate(g, pal, k + ':hood', V(0, 0.34, -0.02), tag('head.hood', 1), (b) => {
+    b.add('armor2', bbox(0.38, 0.16, 0.36, 0.04), 0, 0.37, -0.03);
+    b.add('armor', prism([[-0.2, 0], [0.24, 0], [0.26, 0.04], [-0.2, 0.08]], 0.4), 0, 0.29, 0);
+    b.add('frame', bbox(0.12, 0.08, 0.1, 0.015), 0, 0.49, 0.06);
+    b.add('lamp', cylZ(0.032, 0.02, 10), 0, 0.49, 0.115, 0, 0, 0, false);
+  });
+}
+
+/** Lower heavy: the Phase 6 octagonal collar + hood (salvage). */
+function heavyLower(g: THREE.Group, pal: Palette, k: string) {
   const up = pal.up;
   frameSeg(g, pal, k + ':frame', (b) => {
     b.add('frame', cyl(0.11, 0.13, 0.14, 10), 0, 0.07, 0);

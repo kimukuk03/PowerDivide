@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { BALANCE } from '../config/balance';
 import { PARTS } from '../config/parts';
 import { buildPartModel } from '../robot/partModels';
+import { CORE_PICKUP_SCALE } from '../robot/models/cores';
+import type { PartSkin } from '../robot/contract';
 import { disposeObject, mesh, stdMat } from '../core/utils';
 import { resolveCircle } from '../core/collision';
 import type { Game } from './game';
@@ -25,9 +27,10 @@ export class PartPickup {
   /** True while someone alive holds the reservation. */
   get reserved() { return !!this.reservedBy && this.reservedBy.alive; }
 
-  constructor(readonly partId: string, readonly pos: THREE.Vector3, hop = false) {
+  constructor(readonly partId: string, readonly pos: THREE.Vector3, hop = false, readonly skin: PartSkin | null = null) {
     const def = PARTS[partId];
-    const m = buildPartModel(def);
+    const m = buildPartModel(def, skin ? { look: skin.look, side: 1 } : undefined);
+    if (def.slotType === 'core') m.object.scale.multiplyScalar(CORE_PICKUP_SCALE);
     this.model = m.object;
     // lay the part on its side
     this.model.rotation.set(0, 0, Math.PI / 2);
@@ -122,8 +125,8 @@ export class Pickups {
    * @param vel Phase 4: horizontal launch velocity (emergency ejection). The part flies, lands,
    *            slides to a stop and is pushed out of terrain every step until it settles.
    */
-  addPart(partId: string, pos: THREE.Vector3, hop = true, vel?: THREE.Vector3, lift = 1.2) {
-    const p = new PartPickup(partId, new THREE.Vector3(pos.x, 0, pos.z), hop);
+  addPart(partId: string, pos: THREE.Vector3, hop = true, vel?: THREE.Vector3, lift = 1.2, skin: PartSkin | null = null) {
+    const p = new PartPickup(partId, new THREE.Vector3(pos.x, 0, pos.z), hop, skin);
     if (hop) p.group.position.y = lift;
     if (vel) p.vel.set(vel.x, 0, vel.z);
     // keep it out of walls

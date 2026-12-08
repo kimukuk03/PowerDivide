@@ -22,6 +22,8 @@ import { ENEMIES } from '../config/enemies';
 import { Effects } from './effects';
 import { Enemy } from './enemy';
 import { buildLevel } from './level';
+import { Occlusion } from './occlusion';
+import { Tutorial } from './tutorial';
 import { Pickups } from './pickups';
 import { Player } from './player';
 import { Projectiles } from './projectiles';
@@ -143,6 +145,11 @@ export class Game {
   }
 
   // ------------------------------------------------------------------ run lifecycle
+  /** Phase 6.1: camera occlusion fade of tall structures between the camera and the player. */
+  occlusion: Occlusion | null = null;
+  /** Phase 6.1: sequential control hints (campaign only). */
+  tutorial: Tutorial | null = null;
+
   private setupRun() {
     this.world = new THREE.Group();
     this.scene.add(this.world);
@@ -150,13 +157,14 @@ export class Game {
     this.level = this.mode === 'test' ? TEST_LEVEL : CAMPAIGN_LEVEL;
     const L = this.level;
     buildLevel(this.world, this.terrain, L);
+    this.occlusion = new Occlusion(this.world);
     this.nav = new Nav(this.terrain, L.bounds);
     this.stats = { kills: 0, time: 0 };
     this.player = new Player(this, L.playerStart.x, L.playerStart.z);
     this.progression.reset(L);
     this.noises = [];
     this.enemies = L.enemies.map((e) => new Enemy(this, e.type, e.x, e.z, {
-      faction: e.faction, battery01: e.battery01, loadout: e.loadout, archetype: e.archetype, pack: e.pack, hp01: e.hp01,
+      faction: e.faction, battery01: e.battery01, loadout: e.loadout, archetype: e.archetype, pack: e.pack, hp01: e.hp01, armor: e.armor,
     }));
     for (const e of this.enemies) if (e.packKey) this.packs.register(e, e.packKey);
     this.refreshRobots();
@@ -173,6 +181,7 @@ export class Game {
     for (const s of L.scrap) this.pickups.addResource('steel', s.amount, new THREE.Vector3(s.x, 0, s.z), false, true);
     this.camera.snapTo(this.player.pos);
     this.hud.reset();
+    this.tutorial = this.mode === 'campaign' ? new Tutorial(this) : null;
     this.deadT = 0;
     this.hitstopT = 0;
     this.accumulator = 0;
@@ -188,6 +197,10 @@ export class Game {
     this.projectiles.clear();
     this.effects.clear();
     this.player.dispose();
+    this.tutorial?.dispose();
+    this.tutorial = null;
+    this.occlusion?.clear();
+    this.occlusion = null;
     this.scene.remove(this.world);
     disposeObject(this.world);
   }
@@ -287,6 +300,7 @@ export class Game {
     }
 
     this.camera.update(dt, this.player.pos, this.aimPoint);
+    this.occlusion?.update(this.camera.camera, this.player.pos, dt);
     // re-raycast with this frame's final camera so the reticle/aim never lags a frame
     this.updateAim();
     this.sun.position.set(this.player.pos.x + 12, 25, this.player.pos.z + 8);
@@ -325,6 +339,7 @@ export class Game {
     // Phase 5: the final console takes [E] before the player's own interaction handling
     const cleared = playing && this.progression.update(dt);
     this.player.update(dt, this.input);
+    if (playing) this.tutorial?.update(dt, this.player);
     // Phase 5: far regions are frozen until the player comes near (state kept, no drain)
     for (const e of this.enemies) if (this.progression.shouldSimulate(e)) e.update(dt);
     // Phase 6 perf: robots away from the player cast shadows only from their large meshes
@@ -424,7 +439,7 @@ export class Game {
 
   onRobotDeath(victim: Combatant, killer: Combatant | null) {
     this.emitNoise(victim.pos, 'death', killer);
-    if (killer?.isPlayer) this.stats.kills++;
+    if (killer?.isPlayer) { this.stats.kills++; this.tutorial?.note('kill'); }
   }
 
   private updateAim() {

@@ -4,6 +4,8 @@ import { DEFAULT_LOOK, type ArmJoints, type RigAction, type RobotLook, type Tool
 import { buildArmFrame } from './models/armFrame';
 import { TOOL_SPECS, buildBackTool, buildHeldTool } from './models/tools';
 import { LEG_BUILDERS } from './legModels';
+import { buildBackAttachment } from './models/backParts';
+import { buildCoreModel } from './models/cores';
 
 /**
  * Phase 6 part models = composition (main agent owns this file).
@@ -11,7 +13,8 @@ import { LEG_BUILDERS } from './legModels';
  *  arm part   = B's arm frame (shoulder > upper arm > elbow > forearm > wrist, frame + armour)
  *               + C's tool on the wrist (fist / hammer / gun / cannon / laser / shield ...)
  *  held item  = C's held tool only (scrap plate), mounted at the hand by rig.setHeld
- *  back part  = C's back tool (overclock coil)
+ *  back part  = Phase 6.1 back attachment (models/backParts.ts; legacy overclock coil = C's back tool)
+ *  core       = Phase 6.1 power core (models/cores.ts), mounted at the chest core socket
  *  legs       = A's legs model (geometry + animation, armour tagged for B's damage system)
  *
  * Conventions (unchanged since Phase 1, see contract.ts): origin = attachment joint, arms hang
@@ -87,8 +90,11 @@ export function buildPartModel(def: PartDef, ctxOrColor?: BuildCtx | number): Pa
     const tool = buildHeldTool({ def, side: ctx.side, look: ctx.look });
     model = { object: tool.object, tip: tool.tip, muzzle: tool.muzzle, glow: tool.glow, fx: tool.fx, tool };
   } else if (def.slotType === 'extra') {
-    const tool = buildBackTool({ def, side: 1, look: ctx.look });
+    const tool = buildBackAttachment({ def, side: 1, look: ctx.look }) ?? buildBackTool({ def, side: 1, look: ctx.look });
     model = { object: tool.object, tip: tool.tip, muzzle: tool.muzzle, glow: tool.glow, fx: tool.fx, tool };
+  } else if (def.slotType === 'core') {
+    const tool = buildCoreModel({ def, side: 1, look: ctx.look })!;
+    model = { object: tool.object, tip: tool.tip, glow: tool.glow, fx: tool.fx, tool };
   } else {
     const spec = TOOL_SPECS[def.visual.model] ?? TOOL_SPECS.basic_arm;
     const tctx = { def, side: ctx.side, look: ctx.look };

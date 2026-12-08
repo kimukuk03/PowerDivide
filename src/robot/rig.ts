@@ -3,8 +3,8 @@ import { PARTS, defaultPartFor, type AttackStyle, type LegsKind, type SlotId } f
 import { buildPartModel, type LegsOut, type PartModel } from './partModels';
 import { angleDiff, clamp, dampAngle, disposeObject, easeOut, lerp } from '../core/utils';
 import {
-  DEFAULT_LOOK, NO_ACTION, guardRaise, newArmPose,
-  type ArmDrive, type ArmPose, type RigAction, type RigFxSink, type RobotLook,
+  DEFAULT_LOOK, NO_ACTION, guardRaise, newArmPose, newBackDrive,
+  type ArmDrive, type ArmPose, type BackDrive, type BackUpdate, type HeatState, type PartSkin, type RigAction, type RigFxSink, type RobotLook,
 } from './contract';
 import { SOCKET_LAYOUT } from './layout';
 import { buildBody, type Manipulator } from './models/body';
@@ -49,6 +49,10 @@ const RED = new THREE.Color(0xff2a10);
 const CYAN = new THREE.Color(0x40e0ff);
 const AMBER = new THREE.Color(0xffa020);
 const LOWRED = new THREE.Color(0xff2020);
+const HEAT_DULL = new THREE.Color(0x5a0c00);
+const HEAT_HOT = new THREE.Color(0xff6a10);
+const HEAT_WHITE = new THREE.Color(0xffd0a0);
+const OD_CORE = new THREE.Color(0xfff2c0);
 const tmpColor = new THREE.Color();
 const _v = new THREE.Vector3();
 const _q = new THREE.Quaternion();
@@ -100,6 +104,15 @@ export interface RigMotion {
   instantLegs?: boolean;
 }
 
+/** Barrel glow colour for a heat state: dark -> dull red -> orange -> pulsing white-hot when overheated. */
+function heatColor(h: HeatState | undefined, out: THREE.Color, time: number): THREE.Color {
+  const x = h ? clamp(h.heat, 0, 1) : 0;
+  if (x < 0.25 && !h?.overheated) return out.setRGB(0, 0, 0);
+  if (h?.overheated) return out.copy(HEAT_HOT).lerp(HEAT_WHITE, 0.4 + 0.3 * Math.sin(time * 20)).multiplyScalar(1.6);
+  const k = (x - 0.25) / 0.75;
+  return k < 0.6 ? out.copy(HEAT_DULL).multiplyScalar(k / 0.6 * 1.4) : out.copy(HEAT_DULL).lerp(HEAT_HOT, (k - 0.6) / 0.4).multiplyScalar(1.4);
+}
+
 export class RobotRig {
   readonly root = new THREE.Group();
   readonly body = new THREE.Group();
@@ -127,7 +140,7 @@ export class RobotRig {
   private held: Record<ArmSlot, { id: string; model: PartModel; holder: THREE.Group } | null> = { armL: null, armR: null };
 
   flash = 0;
-  readonly telegraph: Record<SlotId, number> = { armL: 0, armR: 0, extra: 0, legs: 0 };
+  readonly telegraph: Record<SlotId, number> = { armL: 0, armR: 0, extra: 0, legs: 0, core: 0 };
   /** 0..1, generic body lowering (NPC salvage / dormant). Player interactions use `action`. */
   crouch = 0;
   /** Phase 6: current interaction pose (salvage / graft / repair ...). Set by player / NPC code. */
@@ -147,6 +160,17 @@ export class RobotRig {
   readonly localVel = { x: 0, z: 0 };
   /** Signed legs heading change rate (rad/s), last update. */
   turnRate = 0;
+  /** Phase 6.1: where each installed part came from (donor look -> its colours). Missing = own look. */
+  readonly skins: Partial<Record<SlotId, PartSkin>> = {};
+  /** Phase 6.1: back attachment drive (gameplay writes it, the back model reads it every update). */
+  readonly backDrive: BackDrive = newBackDrive();
+  /** Phase 6.1: 0..1 overdrive intensity (core blaze, joint arcs, exhaust; legs anim gets ability=true). */
+  overdrive = 0;
+  /** Phase 6.1: heavy-weapon heat per slot (armL / armR / extra autogun) for the barrel glow. */
+  private heat: Partial<Record<SlotId, HeatState>> = {};
+  private heatMats = new Map<THREE.Material, SlotId>();
+  private coreGlow: THREE.MeshStandardMaterial | null = null;
+  private odFxT = 0;
 
   private lastPos = new THREE.Vector3();
   private hasLastPos = false;
@@ -187,6 +211,7 @@ export class RobotRig {
       armR: mkSocket(SOCKET_LAYOUT.armR, -0.1),
       extra: mkSocket(SOCKET_LAYOUT.back, 0),
       legs: { socket: this.legs, pivot: this.legs, mount: legsMount, model: null, partId: null },
+      core: mkSocket(SOCKET_LAYOUT.core, 0),
     };
     this.drives = {
       armL: { style: 'jab', angle: REST_ANGLE.jab, side: 1, limp: false, time: 0 },
@@ -197,6 +222,18 @@ export class RobotRig {
     this.root.add(this.body);
     this.root.scale.setScalar(opts.scale ?? 1);
     this.armor = new ArmorDamage(this.root);
+    this.armor.onMaterials = () => this.collectEmissives();
+    this.armor.ownLook = this.look;
+    const socketKey = new Map<THREE.Object3D, string>();
+    for (const k of Object.keys(this.sockets) as SlotId[]) socketKey.set(this.sockets[k].socket, k);
+    this.armor.keyOf = (o) => {
+      for (let x: THREE.Object3D | null = o; x && x !== this.root; x = x.parent) {
+        if (x.userData.pdGraft) return '';
+        const k = socketKey.get(x);
+        if (k) return k;
+      }
+      return 'body';
+    };
     this.setPart('legs', null); // default chassis; also collects emissive materials
   }
 
@@ -208,8 +245,12 @@ export class RobotRig {
     return (id && PARTS[id].weapon?.style) || 'jab';
   }
 
-  /** partId null => slot default (stub arm, empty extra, biped legs). */
-  setPart(slot: SlotId, partId: string | null) {
+  /**
+   * partId null => slot default (stub arm, empty extra, biped legs, junk core).
+   * Phase 6.1: `skin` = where this part instance came from; it is built with the donor's look
+   * (colour inheritance). Omitted = the robot's own look.
+   */
+  setPart(slot: SlotId, partId: string | null, skin?: PartSkin | null) {
     const s = this.sockets[slot];
     if (s.model) {
       s.mount.remove(s.model.object);
@@ -218,15 +259,20 @@ export class RobotRig {
     }
     const id = partId ?? defaultPartFor(slot);
     s.partId = partId;
+    if (skin && partId) this.skins[slot] = skin;
+    else delete this.skins[slot];
+    this.armor.resetOwner(slot, skin?.gone, skin?.look ?? null);
+    if (slot === 'core') this.coreGlow = null;
     if (id) {
       const def = PARTS[id];
-      const model = buildPartModel(def, { look: this.look, side: slot === 'armR' ? -1 : 1 });
+      const model = buildPartModel(def, { look: skin?.look ?? this.look, side: slot === 'armR' ? -1 : 1 });
       const o = def.visual.mountOffset, r = def.visual.mountRotation;
       s.mount.position.set(o?.[0] ?? 0, o?.[1] ?? 0, o?.[2] ?? 0);
       s.mount.rotation.set(r?.[0] ?? 0, r?.[1] ?? 0, r?.[2] ?? 0);
       s.mount.add(model.object);
       s.model = model;
       if (slot === 'legs') this.legsKind = def.legs?.kind ?? 'biped';
+      if (slot === 'core') this.coreGlow = model.glow[0] ?? null;
     }
     if (slot === 'legs') this.hipHeight = s.model?.hipHeight ?? SOCKET_LAYOUT.hipHeight;
     else if (slot === 'armL' || slot === 'armR') {
@@ -290,6 +336,11 @@ export class RobotRig {
     }
   }
 
+  /** Phase 6.1: skin of the part in `slot` as it is now (donor look + missing plate ids), for handing the part over. */
+  partSkin(slot: SlotId): PartSkin {
+    return { look: this.skins[slot]?.look ?? this.look, gone: this.armor.goneIds(slot) };
+  }
+
   heldModel(slot: ArmSlot): PartModel | null {
     return this.held[slot]?.model ?? null;
   }
@@ -346,9 +397,19 @@ export class RobotRig {
     if (frac > 0.5) this.coreBase.copy(CYAN);
     else if (frac > 0.25) this.coreBase.copy(AMBER);
     else this.coreBase.copy(LOWRED).multiplyScalar(0.5 + 0.5 * Math.abs(Math.sin(performance.now() * 0.008)));
-    const e = this.emissives.find((x) => x.mat === this.coreMat);
     this.coreBase.multiplyScalar(this.armor.coreFlicker); // Phase 6: unstable core at damage stage 3-4
-    if (e) e.base.copy(this.coreBase);
+    // Phase 6.1 overdrive: the core blazes white-hot and pulses
+    if (this.overdrive > 0) {
+      const p = 0.75 + 0.25 * Math.sin(this.time * 38);
+      this.coreBase.lerp(OD_CORE, 0.6 * this.overdrive).multiplyScalar(1 + 1.6 * this.overdrive * p);
+    }
+    for (const e of this.emissives) if (e.mat === this.coreMat || e.mat === this.coreGlow) e.base.copy(this.coreBase);
+  }
+
+  /** Phase 6.1: heavy-weapon heat for the barrel glow of a slot (null clears it). */
+  setHeat(slot: SlotId, h: HeatState | null) {
+    if (h) this.heat[slot] = h;
+    else delete this.heat[slot];
   }
 
   /** Model of a slot (e.g. to reach a weapon's muzzle or glow materials). */
@@ -367,6 +428,19 @@ export class RobotRig {
       local = _v.copy(hitDirWorld).applyQuaternion(_q.invert()).normalize();
     }
     this.armor.setHealth(hp01, local);
+  }
+
+  /**
+   * Phase 6.1 real armour: one hit against the plates (see ArmorDamage.absorb). `hitDirWorld` =
+   * attacker -> robot. Returns how much reaches the frame.
+   */
+  absorbHit(amount: number, hitDirWorld: THREE.Vector3 | null, pierce: number) {
+    let local: THREE.Vector3 | null = null;
+    if (hitDirWorld && hitDirWorld.lengthSq() > 1e-6) {
+      this.upper.getWorldQuaternion(_q);
+      local = _v.copy(hitDirWorld).applyQuaternion(_q.invert()).normalize();
+    }
+    return this.armor.absorb(amount, local, pierce, this.fx, this.root.parent);
   }
 
   /** Current visual armour stage 0..4. */
@@ -411,13 +485,51 @@ export class RobotRig {
 
     this.armor.update(dt, this.fx, this.root.parent);
 
+    // Phase 6.1: back attachment (turret / shield arm / service arms / harpoon) follows its drive
+    const back = this.sockets.extra.model?.tool;
+    if (back?.update) {
+      this.backDrive.since += dt;
+      const u: BackUpdate = { dt, raise: 0, upper: this.upper, side: 1, sinceStrike: this.backDrive.since, drive: this.backDrive };
+      back.update(u);
+    }
+    this.updateOverdriveFx(dt);
+
     this.flash = Math.max(0, this.flash - dt * 6);
     for (const e of this.emissives) {
+      const hs = this.heatMats.get(e.mat);
+      if (hs) {
+        heatColor(this.heat[hs], tmpColor, this.time);
+        if (this.flash > 0) tmpColor.lerp(WHITE, this.flash * 0.5);
+        e.mat.emissive.copy(tmpColor);
+        continue;
+      }
       tmpColor.copy(e.base);
       const t = e.slot ? this.telegraph[e.slot] : 0;
       if (t > 0) tmpColor.lerp(RED, clamp(t, 0, 1));
       if (this.flash > 0) tmpColor.lerp(WHITE, this.flash);
       e.mat.emissive.copy(tmpColor);
+    }
+  }
+
+  /**
+   * Phase 6.1 overdrive visuals beyond the core: electric arcs at the shoulder / hip joints and
+   * exhaust puffs from the back while overdriven (only when the rig has a world effects sink).
+   */
+  private updateOverdriveFx(dt: number) {
+    const fx = this.fx;
+    if (!fx || this.overdrive <= 0.05 || fx.detail < 0.3) return;
+    this.odFxT -= dt;
+    if (this.odFxT > 0) return;
+    this.odFxT = 0.07 + Math.random() * 0.08;
+    const slots: SlotId[] = ['armL', 'armR', 'legs', 'extra'];
+    const s = slots[(Math.random() * slots.length) | 0];
+    if (s === 'legs') this.upper.getWorldPosition(_v);
+    else this.sockets[s].socket.getWorldPosition(_v);
+    fx.sparks(_v, 2 + Math.round(2 * fx.detail), 0x9fe8ff, 3);
+    if (Math.random() < 0.35) {
+      this.sockets.extra.socket.getWorldPosition(_v);
+      _v.y += 0.35 * this.root.scale.y;
+      fx.smoke?.(_v, 1);
     }
   }
 
@@ -434,8 +546,9 @@ export class RobotRig {
     if (this.graft && (!want || want.slot !== this.graft.slot || want.newPartId !== this.graft.partId)) this.endGraft();
     if (want && !this.graft) {
       const slot = want.slot!;
-      const model = buildPartModel(PARTS[want.newPartId!], { look: this.look, side: slot === 'armR' ? -1 : 1 });
+      const model = buildPartModel(PARTS[want.newPartId!], { look: want.newPartLook ?? this.look, side: slot === 'armR' ? -1 : 1 });
       const holder = new THREE.Group();
+      holder.userData.pdGraft = true;
       holder.add(model.object);
       // arms / back: under the socket (sibling of the pivot); legs: under the legs node
       (slot === 'legs' ? this.legs : this.sockets[slot].socket).add(holder);
@@ -482,6 +595,10 @@ export class RobotRig {
 
   private collectEmissives() {
     this.shadowDirty = true;
+    this.heatMats.clear();
+    for (const k of ['armL', 'armR', 'extra'] as SlotId[]) {
+      for (const hm of this.sockets[k].model?.tool?.heatMats ?? []) this.heatMats.set(hm, k);
+    }
     const old = new Map(this.emissives.map((e) => [e.mat, e.base]));
     this.emissives = [];
     const visit = (obj: THREE.Object3D, slot: SlotId | null) => {

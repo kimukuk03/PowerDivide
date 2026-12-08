@@ -10,19 +10,35 @@
 // Adding a new part = add an entry here + (if it has a new look) a model builder.
 // Adding a new weapon *behaviour* = add a WeaponKind + a file in src/game/weapons/.
 
-export type SlotId = 'armL' | 'armR' | 'extra' | 'legs';
-export type SlotType = 'arm' | 'extra' | 'legs';
+export type SlotId = 'armL' | 'armR' | 'extra' | 'legs' | 'core';
+export type SlotType = 'arm' | 'extra' | 'legs' | 'core';
 export type AttackStyle = 'jab' | 'slam' | 'shoot' | 'beam' | 'guard';
 /** Selects the behaviour module in src/game/weapons/. */
 export type WeaponKind = 'melee' | 'projectile' | 'laser' | 'blaster' | 'shield';
 export type LegsKind = 'biped' | 'tracked' | 'thruster' | 'wheeled';
 /** Terrain collider categories (see core/collision.ts). */
 export type TerrainKind = 'solid' | 'low' | 'debris' | 'gap';
+/** Phase 6.1: back (extra slot) attachment behaviours (src/game/back/). Limited to these four. */
+export type BackKind = 'autogun' | 'shieldArm' | 'maint' | 'harpoon';
 
 export type PartModelId =
-  | 'stub' | 'basic_arm' | 'hammer_arm' | 'gun_arm' | 'laser_arm' | 'blaster_arm' | 'shield_arm'
+  | 'stub' | 'basic_arm' | 'hammer_arm' | 'gun_arm' | 'mg_arm' | 'laser_arm' | 'blaster_arm' | 'shield_arm'
   | 'overclock_coil' | 'scrap_plate'
+  | 'back_autogun' | 'back_shield' | 'back_maint' | 'back_harpoon'
+  | 'core_junk' | 'core_common' | 'core_industrial' | 'core_military' | 'core_warlord'
   | 'legs_biped' | 'legs_tracked' | 'legs_thruster' | 'legs_wheeled';
+
+/**
+ * Phase 6.1 heavy-weapon heat (per arm, per back gun). Each shot adds `perShot` (0..1 scale);
+ * heat drops by `cool` per second (x core cooling) once `coolDelay` passed since the last shot.
+ * At 1.0 the weapon overheats: it cannot fire for `lockout` seconds (then keeps cooling).
+ */
+export interface HeatSpec {
+  perShot: number;
+  cool: number;
+  coolDelay: number;
+  lockout: number;
+}
 
 export interface WeaponStats {
   kind: WeaponKind;
@@ -53,18 +69,36 @@ export interface WeaponStats {
   blast?: { radius: number };
   /** Shield: frontal arc, damage reduction (0..1) and movement multiplier while raised. */
   shield?: { arcDeg: number; reduction: number; moveMul: number };
+  /** Phase 6.1: random spread (degrees, full cone) of projectile weapons. */
+  spreadDeg?: number;
+  /** Phase 6.1: heavy weapon heat (machine gun, autocannon). */
+  heat?: HeatSpec;
+  /** Phase 6.1: fraction (0..1) of each hit that ignores armour and goes straight to the frame (hammer). */
+  pierce?: number;
+  /** Phase 6.1: slam ground shockwave: robots within `radius` outside the direct cone take damage x `mul` (not hovering ones). */
+  shock?: { radius: number; mul: number };
+  /** Phase 6.1: melee step forward during the strike (m/s for ~0.18 s). Bipeds lunge further. */
+  lunge?: number;
 }
 
-export interface LegsAbility {
-  /** dash: short burst + i-frames. ram: tracked charge that crushes debris & shoves robots.
-   *  boost: thruster hop over low walls / debris / gaps. nitro: wheeled top-speed burst. */
-  kind: 'dash' | 'ram' | 'boost' | 'nitro';
-  cooldown: number;
-  energy: number;
-  /** Ability duration (s). */
-  duration: number;
-  /** Speed during the ability (m/s), or speed multiplier for nitro. */
-  speed: number;
+/**
+ * Phase 6.1 OVERDRIVE (hold Shift): replaces the old per-chassis abilities (dash / ram / boost /
+ * nitro). Global multipliers live in BALANCE.overdrive; each chassis adds its own flavour here.
+ */
+export interface LegsOverdrive {
+  /** Top speed x (on top of BALANCE.overdrive.speedMul is NOT applied: this is the chassis value). */
+  speedMul: number;
+  /** Acceleration x. */
+  accelMul: number;
+  /** Turn rate x. */
+  turnMul: number;
+  /** Melee attack rate x (biped joints drive faster); ranged use BALANCE.overdrive.attackRateMul. */
+  meleeRateMul?: number;
+  /** Tracked: contact shove force / damage x. */
+  pushMul?: number;
+  /** Thruster: extra terrain kinds passable while overdriven (gaps), extra hover lift (m). */
+  passes?: TerrainKind[];
+  hoverLift?: number;
 }
 
 export interface LegsStats {
@@ -86,7 +120,61 @@ export interface LegsStats {
   passes: TerrainKind[];
   /** Breaks debris colliders by driving into them. */
   crushes: boolean;
-  ability: LegsAbility;
+  /** Phase 6.1: knockback received x this (wheels skid, tracks barely move). */
+  knockbackMul: number;
+  /** Phase 6.1: robot mass (kg-ish units, see BALANCE.mass) carried without penalty. */
+  loadRef: number;
+  /** Phase 6.1: accel / top speed loss per 100 % of mass over loadRef (0 = ignores weight). */
+  loadSens: number;
+  /** Phase 6.1: tracked contact shove (light robots in front are pushed aside and take damage). */
+  push?: { damage: number; force: number; cooldown: number };
+  overdrive: LegsOverdrive;
+}
+
+/** Phase 6.1: power core (slot 'core'). Battery capacity is THE stat; cooling = overdrive / weapon heat dissipation. */
+export interface CoreStats {
+  /** 0 junk .. 4 mid-boss. */
+  tier: number;
+  /** Battery max (player). */
+  capacity: number;
+  /** Overdrive core-heat dissipation & weapon cooling multiplier (1 = common core). */
+  cooling: number;
+}
+
+/** Phase 6.1: back attachment numbers (one sub-block per kind). */
+export interface BackStats {
+  kind: BackKind;
+  autogun?: {
+    damage: number; interval: number; range: number; speed: number; spreadDeg: number;
+    /** Turret yaw speed (rad/s). */
+    turnRate: number;
+    energy: number; heat: HeatSpec;
+  };
+  shieldArm?: {
+    arcDeg: number; reduction: number;
+    /** Shield swing speed (rad/s) toward the threat side. */
+    turnRate: number;
+    /** Seconds to unfold. */
+    deployTime: number;
+    energyPerSec: number;
+  };
+  maint?: {
+    /** Wreck repair speed x. */
+    repairMul: number;
+    /** Install / grab time x (< 1 = faster). */
+    installMul: number;
+  };
+  harpoon?: {
+    range: number; speed: number; cooldown: number; energy: number; damage: number;
+    /** Reel speed (m/s) for a target of equal mass. */
+    pullSpeed: number;
+    /** Max reel time (s): bosses can never be dragged far. */
+    maxPull: number;
+    /** Stops pulling at this distance (m, centre to centre). */
+    stopDist: number;
+    /** Light targets lose their attack windup for this long (s). */
+    stun: number;
+  };
 }
 
 export interface PartDef {
@@ -110,8 +198,14 @@ export interface PartDef {
    * quick (installTime), dropping is instant. Held items never go into slots or wrecks.
    */
   held?: boolean;
+  /** Phase 6.1: mass (see BALANCE.mass). Heavier robots accelerate worse on some chassis. */
+  weight?: number;
+  /** Phase 6.1: retired part kept for old saves / review pages; never spawned or offered by the debug panel. */
+  legacy?: boolean;
   weapon?: WeaponStats;
   legs?: LegsStats;
+  core?: CoreStats;
+  back?: BackStats;
   modifiers?: { damageMul?: number; rateMul?: number };
   visual: {
     model: PartModelId;
@@ -129,14 +223,15 @@ const arm = (p: Omit<PartDef, 'slotType' | 'droppable' | 'removable'> & { droppa
 
 export const PARTS: Record<string, PartDef> = {
   // ------------------------------------------------------------------ arms
+  // Phase 6.1 pacing: lower single-hit damage, higher rates, armour soaks most hits (see BALANCE.armor).
   stub: arm({
     id: 'stub',
     name: 'Bare Socket',
     description: 'Empty arm socket. A feeble jab with exposed wiring.',
-    upkeep: 0, installTime: 0, removeTime: 0, droppable: false,
+    upkeep: 0, installTime: 0, removeTime: 0, droppable: false, weight: 0,
     weapon: {
       kind: 'melee', style: 'jab',
-      damage: 4, cooldown: 0.55, windup: 0.06, range: 1.4, arcDeg: 70,
+      damage: 3, cooldown: 0.5, windup: 0.06, range: 1.4, arcDeg: 70,
       energy: 0.03, knockback: 1,
     },
     visual: { model: 'stub', color: 0x55585e, accent: 0xffa040 },
@@ -145,46 +240,61 @@ export const PARTS: Record<string, PartDef> = {
     id: 'basic_arm',
     name: 'Scrap Arm',
     description: 'Scrap claw fist. Fast, cheap punches. Low damage, very low power draw.',
-    upkeep: 0.1, installTime: 2.5, removeTime: 0.9,
+    upkeep: 0.1, installTime: 2.5, removeTime: 0.9, weight: 1.5,
     weapon: {
       kind: 'melee', style: 'jab',
-      damage: 9, cooldown: 0.38, windup: 0.07, range: 1.9, arcDeg: 80,
-      energy: 0.08, knockback: 2.5, hitstop: 0.02, shake: 0.04,
+      damage: 7, cooldown: 0.32, windup: 0.07, range: 1.9, arcDeg: 80,
+      energy: 0.08, knockback: 2.5, hitstop: 0.02, shake: 0.04, lunge: 3,
     },
     visual: { model: 'basic_arm', color: 0x8a8f96, accent: 0xa65a2e },
   }),
   hammer_arm: arm({
     id: 'hammer_arm',
     name: 'Hydraulic Crusher Arm',
-    description: 'Hydraulic sledge. Huge overhead slam, wide arc, heavy knockback, smashes scrap. High upkeep.',
-    upkeep: 0.6, installTime: 3.5, removeTime: 1.2,
+    description: 'Hydraulic sledge. Huge overhead slam: part of every hit crushes through armour, the ground shock hits everything around. High upkeep.',
+    upkeep: 0.6, installTime: 3.5, removeTime: 1.2, weight: 4,
     weapon: {
       kind: 'melee', style: 'slam',
-      damage: 44, cooldown: 1.25, windup: 0.35, range: 3.1, arcDeg: 140,
-      energy: 0.6, knockback: 7, hitstop: 0.07, shake: 0.25,
+      damage: 34, cooldown: 1.15, windup: 0.35, range: 3.1, arcDeg: 140,
+      energy: 0.6, knockback: 9, hitstop: 0.08, shake: 0.28,
+      pierce: 0.35, shock: { radius: 3.6, mul: 0.35 }, lunge: 5,
     },
     visual: { model: 'hammer_arm', color: 0x6b6f75, accent: 0xf2b630 },
   }),
   gun_arm: arm({
     id: 'gun_arm',
     name: 'Rivet Gun Arm',
-    description: 'Industrial pneumatic rivet gun. Steady ranged fire. Reliable all-rounder.',
-    upkeep: 0.45, installTime: 3.0, removeTime: 1.0,
+    description: 'Industrial pneumatic rivet gun. Accurate, steady ranged fire that never overheats.',
+    upkeep: 0.45, installTime: 3.0, removeTime: 1.0, weight: 2.5,
     weapon: {
       kind: 'projectile', style: 'shoot',
-      damage: 11, cooldown: 0.24, windup: 0, range: 24, arcDeg: 0,
-      energy: 0.1, knockback: 1.5, projectileSpeed: 38, shake: 0.02,
+      damage: 8, cooldown: 0.22, windup: 0, range: 24, arcDeg: 0,
+      energy: 0.08, knockback: 1.5, projectileSpeed: 38, shake: 0.02, spreadDeg: 0.6,
     },
     visual: { model: 'gun_arm', color: 0x4a5560, accent: 0x40d0ff },
+  }),
+  // Phase 6.1: real machine gun. Very fast, light rounds, wide-ish spread, overheats in ~2.5 s of fire.
+  mg_arm: arm({
+    id: 'mg_arm',
+    name: 'Belt-fed Machine Gun Arm',
+    description: 'Rotary-feed machine gun. Very high fire rate, light rounds, some spread. Overheats under sustained fire.',
+    upkeep: 0.5, installTime: 3.0, removeTime: 1.0, weight: 3.5,
+    weapon: {
+      kind: 'projectile', style: 'shoot',
+      damage: 3.2, cooldown: 0.075, windup: 0, range: 18, arcDeg: 0,
+      energy: 0.022, knockback: 0.5, projectileSpeed: 46, shake: 0.012, spreadDeg: 5,
+      heat: { perShot: 0.03, cool: 0.55, coolDelay: 0.25, lockout: 1.8 },
+    },
+    visual: { model: 'mg_arm', color: 0x3e4247, accent: 0xffb040 },
   }),
   laser_arm: arm({
     id: 'laser_arm',
     name: 'Focus Laser Arm',
     description: 'Rare high-tech emitter. Hold to fire a continuous beam; damage ramps up the longer it stays on one target.',
-    upkeep: 0.55, installTime: 3.0, removeTime: 1.0,
+    upkeep: 0.55, installTime: 3.0, removeTime: 1.0, weight: 2.5,
     weapon: {
       kind: 'laser', style: 'beam',
-      damage: 12, cooldown: 0, windup: 0, range: 15, arcDeg: 0,
+      damage: 10, cooldown: 0, windup: 0, range: 15, arcDeg: 0,
       energy: 0, energyPerSec: 0.5, knockback: 0,
       laser: { rampTime: 2.0, maxMul: 3.0, resetDelay: 0.35 },
     },
@@ -193,13 +303,14 @@ export const PARTS: Record<string, PartDef> = {
   blaster_arm: arm({
     id: 'blaster_arm',
     name: 'Scrap Autocannon Arm',
-    description: 'Heavy autocannon. Slow explosive shells that burst on impact. Splash damage for crowds.',
-    upkeep: 0.55, installTime: 3.0, removeTime: 1.0,
+    description: 'Heavy autocannon. Explosive shells that burst on impact. Splash damage for crowds; overheats after a few shells.',
+    upkeep: 0.55, installTime: 3.0, removeTime: 1.0, weight: 4.5,
     weapon: {
       kind: 'blaster', style: 'shoot',
-      damage: 22, cooldown: 0.85, windup: 0.05, range: 20, arcDeg: 0,
-      energy: 0.4, knockback: 4, projectileSpeed: 16, shake: 0.12,
+      damage: 18, cooldown: 0.7, windup: 0.05, range: 20, arcDeg: 0,
+      energy: 0.35, knockback: 4, projectileSpeed: 17, shake: 0.12,
       blast: { radius: 2.6 },
+      heat: { perShot: 0.17, cool: 0.4, coolDelay: 0.5, lockout: 2.0 },
     },
     visual: { model: 'blaster_arm', color: 0x4e5642, accent: 0xe0502a },
   }),
@@ -207,7 +318,7 @@ export const PARTS: Record<string, PartDef> = {
     id: 'shield_arm',
     name: 'Bulwark Riot Shield Arm',
     description: 'Heavy riot shield. Hold its button to raise it. Blocks most frontal damage, not sides or back.',
-    upkeep: 0.2, installTime: 2.5, removeTime: 0.9,
+    upkeep: 0.2, installTime: 2.5, removeTime: 0.9, weight: 4,
     weapon: {
       kind: 'shield', style: 'guard',
       damage: 0, cooldown: 0, windup: 0, range: 0, arcDeg: 0,
@@ -225,7 +336,7 @@ export const PARTS: Record<string, PartDef> = {
     description: 'A dented armour plate. Grab it with one arm and hold the button to block frontal hits. Weaker and narrower than a real shield.',
     slotType: 'arm', held: true,
     upkeep: 0.02, installTime: 0.5, removeTime: 0,
-    droppable: true, removable: true,
+    droppable: true, removable: true, weight: 1.5,
     weapon: {
       kind: 'shield', style: 'guard',
       damage: 0, cooldown: 0, windup: 0, range: 0, arcDeg: 0,
@@ -235,85 +346,160 @@ export const PARTS: Record<string, PartDef> = {
     visual: { model: 'scrap_plate', color: 0x6e665a, accent: 0x8a5a30 },
   },
 
-  // ------------------------------------------------------------------ extra
+  // ------------------------------------------------------------------ extra (back attachments, Phase 6.1: exactly four kinds)
+  /** Retired in Phase 6.1 (back attachments limited to four kinds; OVERDRIVE replaces it). Not spawned. */
   overclock_coil: {
     id: 'overclock_coil',
     name: 'Overclock Coil',
-    description: 'Back-mounted coil. +30% damage, +25% attack speed. Heavy upkeep.',
-    slotType: 'extra',
+    description: 'Retired back coil. +30% damage, +25% attack speed. Heavy upkeep.',
+    slotType: 'extra', legacy: true,
     upkeep: 0.8, installTime: 2.5, removeTime: 0.8,
-    droppable: true, removable: true,
+    droppable: true, removable: true, weight: 2,
     modifiers: { damageMul: 1.3, rateMul: 1.25 },
     visual: { model: 'overclock_coil', color: 0x3a3d44, accent: 0xff7a1a },
   },
+  back_autogun: {
+    id: 'back_autogun',
+    name: 'Shoulder Autogun',
+    description: 'Shoulder-mounted turret. Swivels to hostile robots in range and adds light supporting fire. Overheats; never shoots neutral robots.',
+    slotType: 'extra', upkeep: 0.35, installTime: 3.0, removeTime: 0.8,
+    droppable: true, removable: true, weight: 3,
+    back: {
+      kind: 'autogun',
+      autogun: {
+        damage: 2.4, interval: 0.15, range: 13, speed: 40, spreadDeg: 6, turnRate: 5.5, energy: 0.02,
+        heat: { perShot: 0.04, cool: 0.45, coolDelay: 0.35, lockout: 2.4 },
+      },
+    },
+    visual: { model: 'back_autogun', color: 0x464a4f, accent: 0xffa030 },
+  },
+  back_shield: {
+    id: 'back_shield',
+    name: 'Back Shield Arm',
+    description: 'Folding arm that swings a shield to cover your sides and back. Blocks hits from where the shield actually is; arms stay free.',
+    slotType: 'extra', upkeep: 0.25, installTime: 3.0, removeTime: 0.8,
+    droppable: true, removable: true, weight: 3.5,
+    back: {
+      kind: 'shieldArm',
+      shieldArm: { arcDeg: 80, reduction: 0.75, turnRate: 4.5, deployTime: 0.35, energyPerSec: 0.05 },
+    },
+    visual: { model: 'back_shield', color: 0x5a6068, accent: 0x50ffd0 },
+  },
+  back_maint: {
+    id: 'back_maint',
+    name: 'Maintenance Arm Rig',
+    description: 'Twin heavy service arms. Faster wreck repairs and grafts. Still needs wreck scrap: no free healing.',
+    slotType: 'extra', upkeep: 0.15, installTime: 2.5, removeTime: 0.8,
+    droppable: true, removable: true, weight: 2,
+    back: { kind: 'maint', maint: { repairMul: 1.9, installMul: 0.6 } },
+    visual: { model: 'back_maint', color: 0x6a6450, accent: 0xffd040 },
+  },
+  back_harpoon: {
+    id: 'back_harpoon',
+    name: 'Tow Harpoon',
+    description: 'Fires a cabled harpoon at the aim point [Q]. Light robots are reeled in; heavy ones drag you to them.',
+    slotType: 'extra', upkeep: 0.15, installTime: 2.5, removeTime: 0.8,
+    droppable: true, removable: true, weight: 2.5,
+    back: {
+      kind: 'harpoon',
+      harpoon: { range: 14, speed: 38, cooldown: 4.5, energy: 1.2, damage: 4, pullSpeed: 13, maxPull: 1.1, stopDist: 1.8, stun: 0.7 },
+    },
+    visual: { model: 'back_harpoon', color: 0x4a4e52, accent: 0xff5a30 },
+  },
+
+  // ------------------------------------------------------------------ cores (Phase 6.1)
+  // Battery capacity is the headline stat. The mid-boss core is effectively the final core.
+  core_junk: core('core_junk', 'Scrapyard Core', 'Patched-up scrapyard core. Tiny capacity: overdrive only in short bursts.', 0, 40, 0.8, 0x6a5a48, 0x3aa8c0),
+  core_common: core('core_common', 'Standard Core', 'Ordinary robot power core.', 1, 70, 1.0, 0x5c6066, 0x40d0e0),
+  core_industrial: core('core_industrial', 'Industrial Core', 'Heavy-duty industrial cell with big cooling fins.', 2, 110, 1.2, 0x8a7a40, 0x60e0ff),
+  core_military: core('core_military', 'Military Core', 'Upper-district military core. Large capacity, strong cooling.', 3, 160, 1.5, 0xc8ccd2, 0x5ff4ff),
+  core_warlord: core('core_warlord', 'Warlord Core', 'Purge commander core (mid-boss). Practically the final core.', 4, 240, 2.0, 0x6a5040, 0xff7a30),
 
   // ------------------------------------------------------------------ legs
+  // Phase 6.1: Shift = OVERDRIVE for every chassis (old dash / ram / boost / nitro removed).
   legs_biped: {
     id: 'legs_biped',
     name: 'Biped Legs',
-    description: 'Nimble all-rounder. Turns instantly, dashes, cheap to run.',
+    description: 'Nimble all-rounder. Turns instantly, lunges into melee strikes. Overdrive: faster joints and melee.',
     slotType: 'legs', upkeep: 0.1, installTime: 3.0, removeTime: 0,
-    droppable: true, removable: false,
+    droppable: true, removable: false, weight: 3,
     legs: {
       kind: 'biped', maxSpeed: 6.0, accel: 45, decel: 45, turnPenalty: 0, turnRate: 100,
       moveDrain: 0.15, roughMul: 0.85, passes: [], crushes: false,
-      ability: { kind: 'dash', cooldown: 0.9, energy: 0.6, duration: 0.17, speed: 19 },
+      knockbackMul: 1, loadRef: 24, loadSens: 0.35,
+      overdrive: { speedMul: 1.28, accelMul: 1.3, turnMul: 1, meleeRateMul: 1.45 },
     },
     visual: { model: 'legs_biped', color: 0x000000, accent: 0x2a2c31 },
   },
   legs_tracked: {
     id: 'legs_tracked',
     name: 'Tracked Chassis',
-    description: 'Steady speed, ignores rough ground, rolls over low walls and crushes scrap. Ram charge.',
+    description: 'Moving fortress. Shoves light robots aside, rolls over low walls, crushes scrap, barely flinches. Overdrive: breakthrough.',
     slotType: 'legs', upkeep: 0.4, installTime: 4.0, removeTime: 0,
-    droppable: true, removable: false,
+    droppable: true, removable: false, weight: 7,
     legs: {
       kind: 'tracked', maxSpeed: 5.0, accel: 9, decel: 14, turnPenalty: 0.05, turnRate: 5,
       moveDrain: 0.15, roughMul: 1.0, passes: ['low', 'debris'], crushes: true,
-      ability: { kind: 'ram', cooldown: 3.0, energy: 1.5, duration: 0.6, speed: 9 },
+      knockbackMul: 0.3, loadRef: 60, loadSens: 0.08,
+      push: { damage: 5, force: 7, cooldown: 0.6 },
+      overdrive: { speedMul: 1.22, accelMul: 1.6, turnMul: 1.2, pushMul: 2.2 },
     },
     visual: { model: 'legs_tracked', color: 0x3a3c40, accent: 0xd0a020 },
   },
   legs_thruster: {
     id: 'legs_thruster',
     name: 'Thruster Chassis',
-    description: 'Hovering frame. Boost-hops over low walls, scrap and gaps. Boost costs extra power.',
-    slotType: 'legs', upkeep: 0.3, installTime: 3.5, removeTime: 0,
-    droppable: true, removable: false,
+    description: 'Hover frame. Glides over low walls and scrap piles, dodges ground shockwaves. Overdrive: higher hover that crosses gaps. Power hungry.',
+    slotType: 'legs', upkeep: 0.45, installTime: 3.5, removeTime: 0,
+    droppable: true, removable: false, weight: 3.5,
     legs: {
-      kind: 'thruster', maxSpeed: 5.5, accel: 14, decel: 8, turnPenalty: 0, turnRate: 14,
-      moveDrain: 0.15, roughMul: 1.0, passes: [], crushes: false,
-      ability: { kind: 'boost', cooldown: 2.2, energy: 2.5, duration: 0.55, speed: 14 },
+      kind: 'thruster', maxSpeed: 6.0, accel: 15, decel: 8, turnPenalty: 0, turnRate: 14,
+      moveDrain: 0.35, roughMul: 1.0, passes: ['low', 'debris'], crushes: false,
+      knockbackMul: 1.15, loadRef: 22, loadSens: 0.45,
+      overdrive: { speedMul: 1.3, accelMul: 1.5, turnMul: 1.2, passes: ['gap'], hoverLift: 0.9 },
     },
     visual: { model: 'legs_thruster', color: 0x404650, accent: 0x40c0ff },
   },
   legs_wheeled: {
     id: 'legs_wheeled',
     name: 'Wheeled Chassis',
-    description: 'Fast acceleration and top speed on open ground. Sharp turns bleed speed; clutter slows it.',
+    description: 'Fast acceleration and top speed for circling fights. Hard reversals, scrap and heavy loads slow it; big hits knock it around.',
     slotType: 'legs', upkeep: 0.25, installTime: 3.5, removeTime: 0,
-    droppable: true, removable: false,
+    droppable: true, removable: false, weight: 4,
     legs: {
       kind: 'wheeled', maxSpeed: 10.0, accel: 18, decel: 10, turnPenalty: 0.6, turnRate: 6,
       moveDrain: 0.25, roughMul: 0.5, passes: [], crushes: false,
-      ability: { kind: 'nitro', cooldown: 4.0, energy: 1.5, duration: 1.2, speed: 1.5 },
+      knockbackMul: 1.5, loadRef: 22, loadSens: 0.6,
+      overdrive: { speedMul: 1.3, accelMul: 1.6, turnMul: 1.1 },
     },
     visual: { model: 'legs_wheeled', color: 0x303236, accent: 0xe04040 },
   },
 };
 
+function core(id: string, name: string, description: string, tier: number, capacity: number, cooling: number, color: number, accent: number): PartDef {
+  return {
+    id, name, description, slotType: 'core',
+    upkeep: 0, installTime: 2.2 + tier * 0.3, removeTime: 0,
+    // a core can only be swapped (the robot would shut down without one)
+    droppable: true, removable: false, weight: 1 + tier * 0.4,
+    core: { tier, capacity, cooling },
+    visual: { model: id as PartModelId, color, accent },
+  };
+}
+
 export const SLOT_LABEL: Record<SlotId, string> = {
   armL: 'Left Arm',
   armR: 'Right Arm',
-  extra: 'Extra Slot',
+  extra: 'Back',
   legs: 'Legs',
+  core: 'Core',
 };
 
 export function slotsForType(t: SlotType): SlotId[] {
-  return t === 'arm' ? ['armL', 'armR'] : t === 'extra' ? ['extra'] : ['legs'];
+  return t === 'arm' ? ['armL', 'armR'] : t === 'extra' ? ['extra'] : t === 'core' ? ['core'] : ['legs'];
 }
 
 /** The part used when a slot is empty (null). */
 export function defaultPartFor(slot: SlotId): string | null {
-  return slot === 'legs' ? 'legs_biped' : slot === 'extra' ? null : 'stub';
+  return slot === 'legs' ? 'legs_biped' : slot === 'extra' ? null : slot === 'core' ? 'core_junk' : 'stub';
 }

@@ -47,7 +47,12 @@ export interface EnemySpawnDef {
   pack?: string;
   /** Phase 4: start hp fraction (pre-wounded test robots). */
   hp01?: number;
-  loadout?: Partial<Record<'armL' | 'armR' | 'extra' | 'legs', string | null>>;
+  loadout?: Partial<Record<'armL' | 'armR' | 'extra' | 'legs' | 'core', string | null>>;
+  /**
+   * Phase 6.1: fraction (0..1) of armour plates the robot starts with. Default: random by its tier
+   * (slums: 40 % bare frame / 50 % partial / 10 % full, see BALANCE.armor.coverage).
+   */
+  armor?: number;
 }
 
 /** Phase 5: a progression region of the campaign map (ordered: index 0 = first region). */
@@ -78,8 +83,10 @@ export interface PropDef {
 /** Pre-placed wreck for the ecosystem test area. */
 export interface WreckSpawnDef {
   type: string; x: number; z: number;
-  loadout: Partial<Record<'armL' | 'armR' | 'extra' | 'legs', string>>;
+  loadout: Partial<Record<'armL' | 'armR' | 'extra' | 'legs' | 'core', string>>;
   battery: number; scrap: number;
+  /** Phase 6.1: fraction of armour plates still on the wreck (default random 0.2-0.5). */
+  armor?: number;
 }
 
 const WALL = 0x4b5258;      // tall bullet-blocking cover

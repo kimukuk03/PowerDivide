@@ -22,7 +22,16 @@ import { PANEL_CSS } from './panelStyle';
  * then go back to the game, not to the last clicked button).
  */
 
-const SLOTS: SlotId[] = ['armL', 'armR', 'extra', 'legs'];
+const SLOTS: SlotId[] = ['armL', 'armR', 'extra', 'legs', 'core'];
+
+/** Phase 6.1 test builds (F2): one click swaps the whole loadout (dev only, compiled out of the submission build). */
+const BUILDS: { id: string; lo: Partial<Record<SlotId, string | null>>; armor: number }[] = [
+  { id: 'start', lo: { armL: 'basic_arm', armR: null, extra: null, legs: 'legs_biped', core: 'core_junk' }, armor: 0.15 },
+  { id: 'brawler', lo: { armL: 'basic_arm', armR: 'hammer_arm', extra: 'back_harpoon', legs: 'legs_biped', core: 'core_common' }, armor: 0.6 },
+  { id: 'gunner', lo: { armL: 'mg_arm', armR: 'gun_arm', extra: 'back_autogun', legs: 'legs_wheeled', core: 'core_industrial' }, armor: 0.4 },
+  { id: 'fortress', lo: { armL: 'shield_arm', armR: 'blaster_arm', extra: 'back_shield', legs: 'legs_tracked', core: 'core_military' }, armor: 1 },
+  { id: 'skimmer', lo: { armL: 'laser_arm', armR: 'mg_arm', extra: 'back_maint', legs: 'legs_thruster', core: 'core_military' }, armor: 0.5 },
+];
 const STAGE_PCTS = [100, 75, 50, 25, 10];
 
 type El = HTMLElement;
@@ -139,19 +148,20 @@ export function installDebugPanel(game: Game): void {
   const max = BALANCE.durability.max;
   const resSec = section(panel, t('debug.sec.res'), 'dbg-res');
   const durIn = h('input', { id: 'dbg-dur-input', type: 'number', min: '1', max: String(max), step: '1', 'aria-label': t('debug.res.setDur') });
-  const batIn = h('input', { id: 'dbg-bat-input', type: 'number', min: '1', max: String(BALANCE.battery.max), step: '1', 'aria-label': t('debug.res.setBat') });
+  const batIn = h('input', { id: 'dbg-bat-input', type: 'number', min: '1', max: '240', step: '1', 'aria-label': t('debug.res.setBat') });
   const setDur = (v: number) => { const p = game.player; if (p.alive) p.durability = THREE.MathUtils.clamp(v, 1, max); refresh(); };
-  const setBat = (v: number) => { const p = game.player; if (p.alive) p.battery = THREE.MathUtils.clamp(v, 1, BALANCE.battery.max); refresh(); };
+  const setBat = (v: number) => { const p = game.player; if (p.alive) p.battery = THREE.MathUtils.clamp(v, 1, p.batteryMax); refresh(); };
   row(resSec, h('label', { for: 'dbg-dur-input' }, t('debug.res.setDur')), durIn,
     button('dbg-dur-apply', t('debug.res.apply'), () => setDur(Number(durIn.value)), `${t('debug.res.setDur')} ${t('debug.res.apply')}`));
   row(resSec, h('label', { for: 'dbg-bat-input' }, t('debug.res.setBat')), batIn,
     button('dbg-bat-apply', t('debug.res.apply'), () => setBat(Number(batIn.value)), `${t('debug.res.setBat')} ${t('debug.res.apply')}`));
   row(resSec,
-    button('dbg-bat-100', '100%', () => setBat(BALANCE.battery.max), `${t('debug.st.battery')} 100%`),
-    button('dbg-bat-50', '50%', () => setBat(BALANCE.battery.max * 0.5), `${t('debug.st.battery')} 50%`),
-    button('dbg-bat-10', '10%', () => setBat(BALANCE.battery.max * 0.1), `${t('debug.st.battery')} 10%`),
+    button('dbg-bat-100', '100%', () => setBat(game.player.batteryMax), `${t('debug.st.battery')} 100%`),
+    button('dbg-bat-50', '50%', () => setBat(game.player.batteryMax * 0.5), `${t('debug.st.battery')} 50%`),
+    button('dbg-bat-10', '10%', () => setBat(game.player.batteryMax * 0.1), `${t('debug.st.battery')} 10%`),
     button('dbg-repair', t('debug.res.repair'), () => setDur(max)),
-    button('dbg-steel', t('debug.res.steel'), () => { game.player.steel += 20; refresh(); }),
+    button('dbg-armor-full', t('debug.res.armorFull'), () => { game.player.rig.armor.setCoverage(1); refresh(); }),
+    button('dbg-armor-none', t('debug.res.armorNone'), () => { game.player.rig.armor.setCoverage(0); refresh(); }),
   );
   resSec.appendChild(h('h4', {}, t('debug.res.stageCompare')));
   row(resSec, ...STAGE_PCTS.map((pct) => button(`dbg-dur-${pct}`, `${pct}%`, () => setDur((max * pct) / 100), `${t('debug.st.durability')} ${pct}%`)));
@@ -174,9 +184,9 @@ export function installDebugPanel(game: Game): void {
   const partsSec = section(panel, t('debug.sec.parts'), 'dbg-parts');
   const partOpts = (slot: SlotId): [string, string][] => {
     const type = slot === 'armL' || slot === 'armR' ? 'arm' : slot;
-    const list = Object.values(PARTS).filter((p) => p.slotType === type && !p.held && p.id !== 'stub');
+    const list = Object.values(PARTS).filter((p) => p.slotType === type && !p.held && p.id !== 'stub' && !p.legacy);
     const opts: [string, string][] = list.map((p) => [p.id, partName(p.id)]);
-    if (slot !== 'legs') opts.unshift(['', t('debug.parts.empty')]);
+    if (slot !== 'legs' && slot !== 'core') opts.unshift(['', t('debug.parts.empty')]);
     return opts;
   };
   const deadNote = h('p', { class: 'dbg-hint', hidden: '' }, t('debug.parts.deadHint'));
@@ -195,6 +205,15 @@ export function installDebugPanel(game: Game): void {
         refresh();
       }, `${slotLabel(slot)} ${t('debug.parts.equip')}`));
   }
+  row(partsSec, ...BUILDS.map((b) => button(`dbg-build-${b.id}`, t(`debug.build.${b.id}`), () => {
+    const p = game.player;
+    if (!p.alive) return;
+    for (const s of SLOTS) p.debugEquip(s, b.lo[s] ?? null);
+    p.rig.armor.setCoverage(b.armor);
+    p.battery = p.batteryMax;
+    syncEquip();
+    refresh();
+  })));
   const dropSel = select('dbg-drop-select', t('debug.parts.drop'),
     Object.values(PARTS).filter((p) => p.droppable).map((p): [string, string] => [p.id, partName(p.id)]));
   dropSel.value = 'scrap_plate';
@@ -283,8 +302,8 @@ export function installDebugPanel(game: Game): void {
     if (now - fpsT > 400) { fps = (frames * 1000) / (now - fpsT); frames = 0; fpsT = now; }
     fields.fps.textContent = fmt(fps, 0);
     fields.dur.textContent = `${fmt(p.durability)} / ${max}${p.alive ? '' : ` (${t('debug.st.dead')})`}`;
-    fields.bat.textContent = `${fmt(p.battery)} / ${BALANCE.battery.max}`;
-    fields.steel.textContent = fmt(p.steel, 0);
+    fields.bat.textContent = `${fmt(p.battery)} / ${p.batteryMax}`;
+    fields.steel.textContent = `${fmt(p.rig.armor.armor(), 0)} (${p.rig.armor.plateCount().present}/${p.rig.armor.plateCount().total})`;
     fields.upkeep.textContent = t('debug.st.perSec', { upkeep: fmt(p.upkeep, 3), drain: fmt(p.drainRate, 3) });
     for (const s of SLOTS) {
       const id = p.loadout[s];

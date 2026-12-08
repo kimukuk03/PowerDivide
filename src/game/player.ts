@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { BALANCE } from '../config/balance';
+import { DAMAGE } from '../config/damage';
 import { PARTS, slotsForType, type LegsStats, type SlotId } from '../config/parts';
 import { partName, slotLabel, t } from '../i18n';
 import { RobotRig } from '../robot/rig';
@@ -12,11 +13,14 @@ import { clamp, damp, yawOf } from '../core/utils';
 import type { Input } from '../core/input';
 import type { PartPickup } from './pickups';
 import type { Game } from './game';
-import { newUid, type Combatant } from './combat';
+import { newUid, type Combatant, type HitInfo } from './combat';
+import { BackSystem, type BackOwner } from './back';
+import { resolveArmorHit } from './hitResolve';
+import type { PartSkin } from '../robot/contract';
 import type { Wreck } from './wreck';
 import { createLocoState, groundBlocks, stepLocomotion, terrainRideHeight, type LocoResult, type LocoState } from './locomotion';
 import {
-  WEAPON_BEHAVIORS, applyShield, effectiveWeapon, newArmRuntime, shieldMoveMul,
+  WEAPON_BEHAVIORS, applyShield, effectiveWeapon, heatTick, newArmRuntime, shieldMoveMul,
   type ArmRuntime, type ArmSlot, type HeldItems, type Loadout, type WeaponCtx, type WeaponOwner,
 } from './weapons';
 
@@ -57,7 +61,7 @@ export type InteractTarget =
   | { kind: 'part'; pickup: PartPickup }
   | { kind: 'wreck'; wreck: Wreck };
 
-export const ALL_SLOTS: SlotId[] = ['armL', 'armR', 'extra', 'legs'];
+export const ALL_SLOTS: SlotId[] = ['armL', 'armR', 'extra', 'legs', 'core'];
 
 /** Player's upkeep for one part (Phase 5: x BALANCE.battery.playerUpkeepMul). */
 export function partUpkeep(id: string): number {
@@ -75,9 +79,21 @@ export function legsOf(loadout: Loadout): LegsStats {
   return PARTS[loadout.legs ?? 'legs_biped'].legs!;
 }
 
+/** Phase 6.1: battery capacity / cooling of a loadout's core. */
+export function coreOf(loadout: Loadout) {
+  return PARTS[loadout.core ?? 'core_junk'].core!;
+}
+
+/** Phase 6.1: mass of a loadout's parts (armour / frame added by the owner). */
+export function partsMass(loadout: Loadout): number {
+  let m = 0;
+  for (const id of Object.values(loadout)) if (id) m += PARTS[id].weight ?? 0;
+  return m;
+}
+
 const ARM_BUTTON: Record<ArmSlot, number> = { armL: 0, armR: 2 };
 
-export class Player implements WeaponOwner, Combatant {
+export class Player implements WeaponOwner, Combatant, BackOwner {
   readonly uid = newUid();
   readonly isPlayer = true;
   faction = 'player';
@@ -88,8 +104,19 @@ export class Player implements WeaponOwner, Combatant {
   private knock = new THREE.Vector3();
   battery: number = BALANCE.battery.start;
   durability: number = BALANCE.durability.start;
-  steel: number = BALANCE.steel.start;
-  loadout: Loadout = { armL: 'basic_arm', armR: 'basic_arm', extra: null, legs: 'legs_biped' };
+  /** Phase 6.1 start: one arm missing, junk core, biped, no back part, mostly bare frame. */
+  loadout: Loadout = { armL: 'basic_arm', armR: null, extra: null, legs: 'legs_biped', core: 'core_junk' };
+  readonly back: BackSystem;
+  /** Phase 6.1 overdrive: active this step / core heat 0..1 / forced cooldown. */
+  overdrive = false;
+  odHeat = 0;
+  odLock = false;
+  /** Phase 6.1 hold-[E] wreck repair in progress. */
+  repairing: Wreck | null = null;
+  private eHeld = -1;
+  private repairT = 0;
+  private lungeT = 0;
+  private stunT = 0;
   /** Phase 4: items held in each hand (scrap plate). The arm part stays installed underneath. */
   held: HeldItems = { armL: null, armR: null };
   arms: Record<ArmSlot, ArmRuntime> = { armL: newArmRuntime(), armR: newArmRuntime() };
@@ -104,7 +131,6 @@ export class Player implements WeaponOwner, Combatant {
   aimYaw = Math.PI;
   private spentThisStep = 0;
   private iFrames = 0;
-  private repairCd = 0;
   private deadT = 0;
   private sparkT = 0;
   private ride = 0;
@@ -116,6 +142,7 @@ export class Player implements WeaponOwner, Combatant {
   /** Phase 6 debug: clip currently force-played on the rig. */
   private clipPlaying: AnimClip | null = null;
   private appliedForce: number | null = null;
+  private clipSkins: Partial<Record<SlotId, PartSkin>> = {};
 
   constructor(private game: Game, x: number, z: number) {
     this.pos = new THREE.Vector3(x, 0, z);
@@ -123,6 +150,13 @@ export class Player implements WeaponOwner, Combatant {
     this.rig = new RobotRig({ bodyColor: 0xc8cdd3, eyeColor: 0x60ffb0, look: PLAYER_LOOK });
     this.rig.fx = new GameRigFx(game, () => 1);
     for (const s of ALL_SLOTS) this.rig.setPart(s, this.loadout[s]);
+    // Phase 6.1: real armour plates; the player starts as a mostly bare frame
+    this.rig.armor.armorBudget = BALANCE.durability.max * (DAMAGE.armorToFrame[this.rig.look.tier] ?? 1);
+    this.rig.armor.enablePlates();
+    this.rig.armor.setCoverage(BALANCE.player.startArmor);
+    this.back = new BackSystem(game, this);
+    this.back.setPart(this.loadout.extra);
+    this.battery = Math.min(this.battery, this.batteryMax);
     this.rig.root.position.copy(this.pos);
     game.world.add(this.rig.root);
   }
@@ -139,7 +173,57 @@ export class Player implements WeaponOwner, Combatant {
   get airborne() { return this.loco.airborne; }
 
   hp01() { return Math.max(0, this.durability / BALANCE.durability.max); }
-  battery01() { return Math.max(0, this.battery / BALANCE.battery.max); }
+  /** Phase 6.1: overdrive core heat 0..1. */
+  coreHeat01() { return this.odHeat; }
+  /** Phase 6.1: battery max = the installed core's capacity. */
+  get batteryMax() { return coreOf(this.loadout).capacity; }
+  battery01() { return Math.max(0, this.battery / this.batteryMax); }
+  get vel() { return this.loco.vel; }
+  get bodyYaw() { return this.aimYaw; }
+  get heatMul() { return this.overdrive ? BALANCE.overdrive.heatMul : 1; }
+  mass() { return BALANCE.mass.frame + partsMass(this.loadout) + this.rig.armor.weight(); }
+  armor01() { const f = this.rig.armor.fullArmor(); return f > 0 ? this.rig.armor.armor() / f : 0; }
+  coolMul() { return coreOf(this.loadout).cooling; }
+  spendBack(n: number) { this.drain(n * BALANCE.battery.playerAttackMul); }
+
+  /** Turret / back-shield target: the closest robot that is fighting the player (never neutral ones). */
+  backTarget(range: number): Combatant | null {
+    let best: Combatant | null = null;
+    let bd = range;
+    for (const e of this.game.enemies) {
+      if (!e.alive || !e.threatTo(this)) continue;
+      const d = Math.hypot(e.pos.x - this.pos.x, e.pos.z - this.pos.z);
+      if (d < bd) { bd = d; best = e; }
+    }
+    return best;
+  }
+
+  /** Moves the player with collision (harpoon drag). */
+  displace(dx: number, dz: number) {
+    if (this.action) return;
+    this.pos.x += dx;
+    this.pos.z += dz;
+    resolveCircle(this.pos, this.radius, this.game.obstacles, groundBlocks(this.legs, this.overdrive));
+  }
+
+  /** Melee step into the strike (bipeds lunge naturally, heavy chassis barely). */
+  lunge(speed: number) {
+    if (this.action) return;
+    const k = this.legs.kind === 'biped' ? 1.5 : this.legs.kind === 'tracked' ? 0.4 : 0.8;
+    this.knock.x += Math.sin(this.aimYaw) * speed * k;
+    this.knock.z += Math.cos(this.aimYaw) * speed * k;
+    this.lungeT = 0.18;
+  }
+
+  onOverheat(slot: ArmSlot) {
+    const m = new THREE.Vector3();
+    this.rig.muzzleWorld(slot, m);
+    this.game.effects.smoke(m, 6, 0.22, 0xa8a49a, 1.2, 0.6);
+    this.game.audio.play('overheat', 0.3);
+    this.game.hud.toast(t('toast.overheat', { slot: slotLabel(slot) }), 'warn');
+  }
+
+  stun(t: number) { this.stunT = Math.max(this.stunT, t * 0.5); }
   /** Rough strength for NPC decisions: durability x sustained DPS of both arms. */
   combatPower() {
     let dps = 0;
@@ -159,14 +243,8 @@ export class Player implements WeaponOwner, Combatant {
   }
 
   addBattery(n: number) {
-    this.battery = Math.min(BALANCE.battery.max, this.battery + n);
+    this.battery = Math.min(this.batteryMax, this.battery + n);
     this.game.hud.toast(t('toast.battery', { n: Math.round(n) }), 'battery');
-    this.game.audio.play('pickup', 0.08);
-  }
-
-  addSteel(n: number) {
-    this.steel += n;
-    this.game.hud.toast(t('toast.steel', { n }), 'steel');
     this.game.audio.play('pickup', 0.08);
   }
 
@@ -182,21 +260,36 @@ export class Player implements WeaponOwner, Combatant {
   }
 
   /** @param dir direction the hit travels (attacker -> player). */
-  takeDamage(amount: number, dir: THREE.Vector3, knockback: number, _source?: Combatant | null) {
-    if (!this.alive || this.iFrames > 0) return;
+  takeDamage(amount: number, dir: THREE.Vector3, knockback: number, _source?: Combatant | null, hit?: HitInfo) {
+    if (!this.alive) return;
+    // Phase 6.1: short i-frames only after BIG hits (rapid fire must still land)
+    const big = amount >= 6;
+    if (big && this.iFrames > 0) return;
+    // hovering chassis float over ground shockwaves
+    if (hit?.shock && this.loco.airborne >= 0.25) return;
     if (this.game.debug.invincible) amount = 0;
     if (_source) this.game.emitNoise(this.pos, 'combat', _source);
-    const through = applyShield(this.game, this, this.loadout, this.arms, dir, amount, this.held);
+    this.back.noteHit(dir);
+    let through = applyShield(this.game, this, this.loadout, this.arms, dir, amount, this.held);
+    const bf = this.back.blockFactor(dir);
+    if (bf < 1 && through > 0) {
+      through *= bf;
+      const p = this.pos.clone().addScaledVector(dir, -this.radius).setY(1.3);
+      this.game.effects.sparks(p, 6, 0x80ffe0, 5);
+      this.game.audio.play('block', 0.06);
+    }
     const blockedMost = through < amount * 0.5;
-    this.durability -= through;
     if (through > 0) this.lastHitDir.copy(dir);
-    this.iFrames = BALANCE.player.hurtIFrames;
-    if (!blockedMost) this.rig.flash = 1;
+    const frame = resolveArmorHit(this.game, this.rig, this.pos, this.height, this.radius, through, dir, hit, 1);
+    this.durability -= frame;
+    if (big) this.iFrames = BALANCE.player.hurtIFrames;
+    if (!blockedMost && frame > 0.3) this.rig.flash = 1;
+    else if (!blockedMost) this.rig.flash = Math.max(this.rig.flash, 0.35);
     // Installing/removing robots are bolted down: no knockback, but still take damage.
-    if (!this.action) this.knock.addScaledVector(dir, knockback * (blockedMost ? 0.4 : 1));
+    if (!this.action) this.knock.addScaledVector(dir, knockback * (blockedMost ? 0.4 : 1) * this.legs.knockbackMul);
     if (through > 0.5) {
-      this.game.camera.addShake(0.1 + through * 0.01);
-      this.game.hud.hurt();
+      this.game.camera.addShake(0.06 + through * 0.008);
+      if (frame > 0.5) this.game.hud.hurt();
     }
   }
 
@@ -206,10 +299,11 @@ export class Player implements WeaponOwner, Combatant {
       return;
     }
     this.iFrames -= dt;
-    this.repairCd -= dt;
+    this.lungeT -= dt;
+    this.stunT -= dt;
     this.spentThisStep = 0;
 
-    this.handleInteraction(input);
+    this.handleInteraction(input, dt);
 
     // --- aim (independent of movement) ---
     const aim = this.game.aimPoint;
@@ -222,31 +316,35 @@ export class Player implements WeaponOwner, Combatant {
       (input.down('KeyS') ? 1 : 0) - (input.down('KeyW') ? 1 : 0),
     );
     if (mv.lengthSq() > 0) mv.normalize();
-    if (this.action) mv.set(0, 0, 0);
+    if (this.action || this.stunT > 0) mv.set(0, 0, 0);
+    // moving cancels a wreck repair
+    if (this.repairing && mv.lengthSq() > 0) this.stopRepair();
+    if (this.repairing) mv.set(0, 0, 0);
     const legs = this.legs;
+    this.updateOverdrive(dt, input);
     const loco = stepLocomotion(legs, this.loco, this.pos, {
       move: mv,
-      ability: input.wasPressed('ShiftLeft') || input.wasPressed('ShiftRight'),
+      overdrive: this.overdrive,
       locked: !!this.action,
       speedMul: shieldMoveMul(this.loadout, this.arms, this.held),
       aimYaw: this.aimYaw,
+      load: this.mass(),
     }, {
       terrain: this.game.terrain,
       radius: this.radius,
       effects: this.game.effects,
       spend: (n) => this.drain(n),
       moveDrainMul: BALANCE.battery.playerMoveMul,
-      onRam: (dir) => this.ramContact(dir),
+      onPush: (dir, speed, od) => this.trackPush(dir, speed, od),
     }, dt);
     this.lastLoco = loco;
     if (loco.iFrames > 0) this.iFrames = Math.max(this.iFrames, loco.iFrames);
-    if (loco.abilityStarted) this.game.audio.play(legs.ability.kind === 'ram' ? 'crush' : legs.ability.kind === 'dash' ? 'shot' : 'boost');
 
     // knockback (separate from chassis velocity)
     if (this.knock.lengthSq() > 1e-4) {
       this.pos.addScaledVector(this.knock, dt);
       this.knock.multiplyScalar(Math.exp(-9 * dt));
-      if (this.loco.airborne <= 0) resolveCircle(this.pos, this.radius, this.game.obstacles, groundBlocks(legs));
+      resolveCircle(this.pos, this.radius, this.game.obstacles, groundBlocks(legs, this.overdrive));
     }
 
     // Phase 6: legs heading policy (backpedal / strafe twist limit) lives in the rig (anim/bodyPose.ts).
@@ -255,12 +353,19 @@ export class Player implements WeaponOwner, Combatant {
     // --- arms ---
     for (const slot of ['armL', 'armR'] as ArmSlot[]) this.updateArm(slot, dt, input);
 
-    // --- repair ---
-    if (input.wasPressed('KeyR')) this.tryRepair();
+    // --- Phase 6.1 back attachment ([Q] harpoon) ---
+    if (input.wasPressed('KeyQ') && !this.action) {
+      if (this.back.kind === 'harpoon') {
+        if (!this.back.fireHarpoon(this.game.aimPoint) && this.back.hState === 'idle') this.game.hud.toast(t('toast.harpoonCd'), 'warn');
+      }
+    }
+    this.back.working = !!this.repairing || (!!this.action && this.action.kind === 'install');
+    this.back.update(dt, this.overdrive);
+    this.updateRepair(dt);
 
     // --- battery drain (frame-rate independent: everything scaled by dt) ---
     this.drain(this.upkeep * dt);
-    if (this.game.debug.infiniteBattery) this.battery = BALANCE.battery.max;
+    if (this.game.debug.infiniteBattery) this.battery = this.batteryMax;
 
     // --- Phase 5: automatic battery absorption from nearby wrecks ---
     this.absorbWrecks(dt);
@@ -281,50 +386,87 @@ export class Player implements WeaponOwner, Combatant {
     if (!this.stepDebugClip(dt)) {
       this.rig.update(dt, {
         speed: loco.speed, speed01: clamp(loco.speed01, 0, 1.5), moveYaw: legYaw, aimYaw: this.aimYaw,
-        airborne: Math.max(this.loco.airborne, this.ride), ability: loco.abilityActive, instantLegs: loco.instantHeading,
+        airborne: legs.kind === 'thruster' ? this.loco.airborne + this.ride : Math.max(this.loco.airborne, this.ride), ability: this.overdrive, instantLegs: loco.instantHeading,
       });
     }
-    this.rig.setCoreLevel(this.battery / BALANCE.battery.max);
-    // blink during dash i-frames
-    this.rig.root.visible = !(legs.ability.kind === 'dash' && loco.abilityActive && Math.floor(this.loco.abilityT * 40) % 2 === 0);
+    this.rig.overdrive = damp(this.rig.overdrive, this.overdrive ? 1 : 0, 10, dt);
+    this.rig.setCoreLevel(this.battery01());
 
     // --- death ---
     if (this.battery <= 0) this.die('power');
     else if (this.durability <= 0) this.die('frame');
   }
 
-  /** Tracked ram: shove and lightly damage robots in front. */
-  private ramContact(dir: THREE.Vector3) {
+  /**
+   * Phase 6.1 tracked "moving fortress": light robots in front are shoved aside and lightly damaged
+   * (per-target cooldown, never repeated every frame). Heavy robots / bosses only stop the tracks.
+   */
+  private trackPush(dir: THREE.Vector3, speed: number, od: boolean) {
+    const push = this.legs.push;
+    if (!push || speed < 1.2) return;
+    const mul = od ? this.legs.overdrive.pushMul ?? 1 : 1;
+    const myMass = this.mass();
     for (const e of this.game.enemies) {
-      if (!e.alive) continue;
+      if (!e.alive || e.ramImmune > 0) continue;
       const dx = e.pos.x - this.pos.x, dz = e.pos.z - this.pos.z;
       const d = Math.hypot(dx, dz);
-      if (d > this.radius + e.radius + 0.4) continue;
-      if ((dx * dir.x + dz * dir.z) / Math.max(0.01, d) < 0.3) continue;
-      if (e.ramImmune > 0) continue;
-      e.ramImmune = 0.5;
-      e.takeDamage(8, new THREE.Vector3(dx, 0, dz).normalize(), 9, this);
-      this.game.effects.sparks(e.pos.clone().setY(1), 10, 0xffc060, 7);
-      this.game.audio.play('heavyHit');
-      this.game.camera.addShake(0.15);
+      if (d > this.radius + e.radius + 0.35) continue;
+      if ((dx * dir.x + dz * dir.z) / Math.max(0.01, d) < 0.35) continue;
+      e.ramImmune = push.cooldown;
+      const ratio = e.mass() / myMass;
+      if (ratio > 1.3) continue; // too heavy: the tracks just stall against it
+      const k = (1 - Math.min(1, ratio) * 0.5) * mul;
+      e.takeDamage(push.damage * mul * (speed / Math.max(1, this.legs.maxSpeed)), new THREE.Vector3(dx, 0, dz).normalize(), push.force * k, this, { kind: 'ram' });
+      this.game.effects.sparks(e.pos.clone().setY(0.8 * e.def.scale), 8, 0xffc060, 6);
+      this.game.audio.play('crush', 0.1);
+      this.game.camera.addShake(od ? 0.14 : 0.07);
     }
   }
 
-  private tryRepair() {
-    const S = BALANCE.steel;
-    if (this.repairCd > 0) return;
-    if (this.durability >= BALANCE.durability.max) { this.game.hud.toast(t('toast.repairFull')); return; }
-    if (this.steel < S.repairCost) { this.game.hud.toast(t('toast.repairNeed', { n: S.repairCost }), 'warn'); return; }
-    this.steel -= S.repairCost;
-    this.durability = Math.min(BALANCE.durability.max, this.durability + S.repairAmount);
-    this.repairCd = S.repairCooldown;
-    if (!this.action) this.posePulse = { kind: 'repair', t: 0, total: 0.6, lookYaw: null };
-    this.game.effects.sparks(this.pos.clone().setY(1.4), 14, 0xc0d0e0, 4);
-    this.game.hud.toast(t('toast.repaired', { n: S.repairAmount }), 'steel');
+  /**
+   * Phase 6.1 OVERDRIVE (hold Shift): faster legs / attacks / work for heavy battery drain and core
+   * heat. Ends at full core heat (forced cooldown) or low battery. No invulnerability.
+   */
+  private updateOverdrive(dt: number, input: Input) {
+    const OD = BALANCE.overdrive;
+    const want = input.down('ShiftLeft') || input.down('ShiftRight');
+    const cool = this.coolMul();
+    if (this.odLock && this.odHeat <= OD.restartBelow) this.odLock = false;
+    const can = !this.action && !this.repairing && !this.odLock && this.battery01() > OD.minBattery01;
+    const on = want && can;
+    if (on && !this.overdrive) { this.game.audio.play('odStart', 0.2); this.game.tutorial?.note('overdrive'); }
+    if (!on && this.overdrive) this.game.audio.play('odEnd', 0.2, 0.7);
+    this.overdrive = on;
+    if (on) {
+      this.drain((OD.drainFlat + this.upkeep * OD.upkeepMul) * dt);
+      this.odHeat += dt / (OD.maxTime * cool);
+      if (this.odHeat >= 1) {
+        this.odHeat = 1;
+        this.odLock = true;
+        this.overdrive = false;
+        this.game.audio.play('overheat', 0.3);
+        this.game.effects.smoke(this.pos.clone().setY(1.8), 8, 0.3, 0xb0aca4, 1.4, 0.8);
+        this.game.hud.toast(t('toast.odOverheat'), 'warn');
+      }
+    } else {
+      this.odHeat = Math.max(0, this.odHeat - OD.coolRate * cool * dt);
+      if (want && this.battery01() <= OD.minBattery01 && input.wasPressed('ShiftLeft')) this.game.hud.toast(t('toast.odLowPower'), 'warn');
+    }
+  }
+
+  /** Install / repair speed x (overdrive + maintenance arms). */
+  private get workMul() {
+    return this.overdrive ? BALANCE.overdrive.workMul : 1;
   }
 
   private weaponCtx(slot: ArmSlot, dt: number, trigger: boolean): WeaponCtx {
-    return { game: this.game, owner: this, slot, w: this.weaponOf(slot), arm: this.arms[slot], dt, trigger };
+    let w = this.weaponOf(slot);
+    if (this.overdrive) {
+      // Phase 6.1: overdrive drives the joints faster (bipeds swing melee even faster)
+      const rate = w.kind === 'melee' ? this.legs.overdrive.meleeRateMul ?? BALANCE.overdrive.attackRateMul : BALANCE.overdrive.attackRateMul;
+      w = { ...w, cooldown: w.cooldown / rate, windup: w.windup / rate };
+    }
+    return { game: this.game, owner: this, slot, w, arm: this.arms[slot], dt, trigger };
   }
 
   /** The arm slot currently being worked on (install / grab), if any. Detaching keeps both arms free. */
@@ -334,8 +476,10 @@ export class Player implements WeaponOwner, Combatant {
 
   private updateArm(slot: ArmSlot, dt: number, input: Input) {
     const busy = this.busySlot === slot;
-    const ctx = this.weaponCtx(slot, dt, !busy && input.mouseDown(ARM_BUTTON[slot]));
+    const ctx = this.weaponCtx(slot, dt, !busy && this.stunT <= 0 && input.mouseDown(ARM_BUTTON[slot]));
     const behavior = WEAPON_BEHAVIORS[ctx.w.kind];
+    heatTick(ctx.arm, ctx.w, dt, this.coolMul());
+    this.rig.setHeat(slot, ctx.w.heat ? { heat: ctx.arm.heat, overheated: ctx.arm.lock > 0 } : null);
     if (busy) {
       // Phase 6: the arm being worked on is posed by the graft / grab animation (rig.action).
       behavior.stop?.(ctx);
@@ -357,6 +501,7 @@ export class Player implements WeaponOwner, Combatant {
     if (!this.alive) return null;
     const pick = this.game.pickups.nearestPart(this.pos, BALANCE.player.interactRadius);
     const wreck = this.game.wrecks.nearest(this.pos, BALANCE.wreck.interactRadius, (w) => w.scrap > 0 || w.intactSlots().length > 0);
+    // (tap = salvage panel, hold = repair)
     if (pick && wreck) {
       const dp = pick.group.position.distanceToSquared(this.pos);
       const dw = wreck.pos.distanceToSquared(this.pos);
@@ -374,8 +519,23 @@ export class Player implements WeaponOwner, Combatant {
     return null;
   }
 
-  private handleInteraction(input: Input) {
-    const hud = this.game.hud;
+  private handleInteraction(input: Input, dt: number) {
+    // Phase 6.1 [E]: TAP (< holdTime) = interact / salvage panel, HOLD = weld repair from a wreck.
+    if (input.wasPressed('KeyE')) this.eHeld = 0;
+    let tapE = false;
+    if (this.eHeld >= 0) {
+      if (input.down('KeyE')) {
+        this.eHeld += dt;
+        if (!this.repairing && this.eHeld >= BALANCE.repair.holdTime && !this.action) {
+          this.eHeld = 99; // consumed by the hold
+          this.startRepair();
+        }
+      } else {
+        tapE = this.eHeld < BALANCE.repair.holdTime;
+        this.eHeld = -1;
+        if (this.repairing) this.stopRepair();
+      }
+    }
     // ESC: cancel action first, then close menu.
     if (input.wasPressed('Escape')) {
       if (this.menu) { this.menu = null; return; }
@@ -404,9 +564,8 @@ export class Player implements WeaponOwner, Combatant {
       }
     }
 
-    if (input.wasPressed('KeyE')) {
+    if (tapE) {
       if (this.menu) { this.menu = null; return; }
-      if (this.loco.airborne > 0) return;
       const target = this.interactTarget();
       if (target?.kind === 'part' && target.pickup.def.held) {
         const p = target.pickup;
@@ -430,13 +589,7 @@ export class Player implements WeaponOwner, Combatant {
     if (m.kind === 'wreck') {
       if (n > m.options.length) return;
       const wslot = m.options[n - 1];
-      const wp = m.wreck.parts[wslot];
-      if (!wp || !wp.intact) { this.menu = null; hud.toast(t('toast.partGone'), 'warn'); return; }
-      if (wp.reservedBy && wp.reservedBy !== this && wp.reservedBy.alive) { hud.toast(t('toast.partTaken'), 'warn'); return; }
-      this.menu = {
-        kind: 'install', source: { kind: 'wreck', wreck: m.wreck, slot: wslot }, partId: wp.partId,
-        options: slotsForType(PARTS[wp.partId].slotType), allowDetach: true,
-      };
+      this.pickWreckPart(m.wreck, wslot);
       return;
     }
     if (m.kind === 'grab') {
@@ -456,6 +609,19 @@ export class Player implements WeaponOwner, Combatant {
       this.eject(m.options[n - 1]);
       this.menu = null;
     }
+  }
+
+  /** Salvage panel pick (number key or click): opens the slot choice for that wreck part. */
+  pickWreckPart(w: Wreck, wslot: SlotId) {
+    const hud = this.game.hud;
+    const wp = w.parts[wslot];
+    if (!wp || !wp.intact) { this.menu = null; hud.toast(t('toast.partGone'), 'warn'); return; }
+    if (wp.reservedBy && wp.reservedBy !== this && wp.reservedBy.alive) { hud.toast(t('toast.partTaken'), 'warn'); return; }
+    const def = PARTS[wp.partId];
+    this.menu = {
+      kind: 'install', source: { kind: 'wreck', wreck: w, slot: wslot }, partId: wp.partId,
+      options: slotsForType(def.slotType), allowDetach: def.slotType !== 'core',
+    };
   }
 
   /** Eject menu: installed removable parts (legs: swap only) + held items. The slot being worked on is excluded. */
@@ -495,7 +661,7 @@ export class Player implements WeaponOwner, Combatant {
     const slot = opt.slot;
     if (this.busySlot === slot) return;
     const from = new THREE.Vector3();
-    if (slot === 'legs') return; // legs: swap only
+    if (slot === 'legs' || slot === 'core') return; // legs / core: swap only
     if (slot === 'extra') from.copy(this.pos).setY(1.6);
     else this.rig.socketWorld(slot, from);
     if (opt.kind === 'held') {
@@ -509,10 +675,12 @@ export class Player implements WeaponOwner, Combatant {
         this.stopArm(slot);
         if (this.held[slot]) this.dropHeld(slot, true); // the hand lets go of the plate too
       }
+      const skin = this.rig.partSkin(slot);
       this.loadout[slot] = null;
       this.rig.setPart(slot, null);
+      if (slot === 'extra') this.back.setPart(null);
       if (slot === 'armL' || slot === 'armR') this.arms[slot] = newArmRuntime(0.15);
-      g.pickups.addPart(id, from, true, this.ejectVelocity(slot), Math.max(0.6, from.y));
+      g.pickups.addPart(id, from, true, this.ejectVelocity(slot), Math.max(0.6, from.y), skin);
       g.hud.toast(t('toast.ejected', { part: partName(id), slot: slotLabel(slot) }));
     }
     // bolt-cutter burst at the socket
@@ -540,33 +708,106 @@ export class Player implements WeaponOwner, Combatant {
 
   private startGrab(pickup: PartPickup, slot: ArmSlot) {
     if (!this.game.pickups.reservePart(pickup, this)) { this.game.hud.toast(t('toast.partGone'), 'warn'); return; }
-    this.action = { kind: 'grab', slot, pickup, partId: pickup.partId, t: 0, total: PARTS[pickup.partId].installTime };
+    this.action = { kind: 'grab', slot, pickup, partId: pickup.partId, t: 0, total: PARTS[pickup.partId].installTime * this.back.installMul };
     this.loco.vel.set(0, 0, 0);
   }
 
   /**
-   * [E] on a wreck: battery and scrap are collected instantly (battery only up to max; the rest
-   * stays in the wreck), then the part list opens if salvageable parts remain.
+   * Phase 6.1 tap [E] on a wreck: opens the salvage panel (parts it still wears, with thumbnails and
+   * a comparison against what is installed). Battery flows in automatically; armour / frame repair
+   * is HOLD [E].
    */
   private openWreck(w: Wreck) {
     const g = this.game;
-    let got = false;
-    // Phase 5: battery is absorbed automatically by standing near the wreck (absorbWrecks).
-    if (w.scrap > 0) {
-      const n = w.takeScrap();
-      this.steel += n;
-      g.hud.toast(t('toast.wreckScrap', { n }), 'steel');
-      got = true;
-    }
-    if (got) {
-      this.posePulse = { kind: 'salvage', t: 0, total: 0.55, lookYaw: yawOf(w.pos.x - this.pos.x, w.pos.z - this.pos.z) };
-      g.effects.ringPulse(w.pos, 0x40e0ff, 1.6);
-      g.effects.sparks(w.pos.clone().setY(0.6), 8, 0x9ff0ff, 4);
-      g.audio.play('pickup', 0.05);
-    }
     const options = w.intactSlots();
-    if (options.length) this.menu = { kind: 'wreck', wreck: w, options };
-    else if (!got) g.hud.toast(t('toast.wreckEmpty'));
+    this.posePulse = { kind: 'salvage', t: 0, total: 0.55, lookYaw: yawOf(w.pos.x - this.pos.x, w.pos.z - this.pos.z) };
+    if (options.length) { this.menu = { kind: 'wreck', wreck: w, options }; g.tutorial?.note('inspect'); }
+    else if (w.scrap > 0) g.hud.toast(t('toast.holdToRepair', { n: w.scrap }));
+    else g.hud.toast(t('toast.wreckEmpty'));
+  }
+
+  // ------------------------------------------------------------------ Phase 6.1 hold-E wreck repair
+  /** Wreck in reach with repair scrap. */
+  private repairWreck(): Wreck | null {
+    return this.game.wrecks.nearest(this.pos, BALANCE.wreck.interactRadius, (w) => w.scrap > 0);
+  }
+
+  private needsRepair() {
+    return this.durability < BALANCE.durability.max - 0.5 || this.rig.armor.canWeld();
+  }
+
+  private startRepair() {
+    const g = this.game;
+    const w = this.repairWreck();
+    if (!w) {
+      if (this.game.wrecks.nearest(this.pos, BALANCE.wreck.interactRadius)) g.hud.toast(t('toast.repairNoScrap'), 'warn');
+      return;
+    }
+    if (!this.needsRepair()) { g.hud.toast(t('toast.repairFull')); return; }
+    this.menu = null;
+    this.repairing = w;
+    this.repairT = 0.15;
+    this.loco.vel.set(0, 0, 0);
+    this.game.tutorial?.note('repair');
+  }
+
+  stopRepair() {
+    this.repairing = null;
+    this.posePulse = null;
+  }
+
+  /** One weld every interval: frame first while badly damaged, else plates (donor colours), else frame. */
+  private updateRepair(dt: number) {
+    const w = this.repairing;
+    if (!w) return;
+    const g = this.game;
+    if (!this.alive || this.action || w.disposed || Math.hypot(w.pos.x - this.pos.x, w.pos.z - this.pos.z) > BALANCE.wreck.interactRadius + 0.6) {
+      this.stopRepair();
+      return;
+    }
+    const lookYaw = yawOf(w.pos.x - this.pos.x, w.pos.z - this.pos.z);
+    this.posePulse = { kind: 'repair', t: 0.2, total: 1, lookYaw };
+    this.repairT -= dt * this.back.repairMul * this.workMul;
+    if (this.repairT > 0) return;
+    this.repairT += BALANCE.repair.interval;
+    if (w.scrap < 1) { g.hud.toast(t('toast.repairWreckEmpty'), 'warn'); this.stopRepair(); return; }
+    if (!this.needsRepair()) { g.hud.toast(t('toast.repairFull'), 'good'); this.stopRepair(); return; }
+    const src = new THREE.Vector3();
+    const kind = this.weldUnit(w.donorLook);
+    if (!kind) { this.stopRepair(); return; }
+    if (kind === 'plate' && !w.takeArmorPlate(src)) w.corePoint(src);
+    else if (kind !== 'plate') w.corePoint(src);
+    w.takeScrap(1);
+    g.effects.energyMote(src, this.pos.clone().setY(1.3));
+    g.audio.play('weld', 0.05);
+  }
+
+  /**
+   * One unit of repair material: frame first while badly damaged (or when the armour is complete),
+   * else a plate (donor colours) / top-up. Returns what was done.
+   */
+  private weldUnit(donor: import('../robot/contract').RobotLook | null): 'frame' | 'plate' | 'topup' | null {
+    const g = this.game;
+    const R = BALANCE.repair;
+    const frameFirst = this.hp01() < R.frameFirstBelow || !this.rig.armor.canWeld();
+    if (frameFirst && this.durability < BALANCE.durability.max - 0.5) {
+      this.durability = Math.min(BALANCE.durability.max, this.durability + R.framePerScrap);
+      g.effects.sparks(this.pos.clone().setY(1.3), 8, 0x9fd8ff, 4);
+      return 'frame';
+    }
+    const res = this.rig.armor.weld(donor, this.rig.fx);
+    if (!res) return null;
+    g.effects.sparks(res.at, 10, 0xfff0b0, 4);
+    g.effects.flash(res.at, 0xfff0c0, 0.35, 0.06);
+    return res.kind;
+  }
+
+  /** Phase 6.1: loose scrap on the ground is welded on the spot (finite repair material, no stock). */
+  addSteel(n: number) {
+    let used = 0;
+    for (let i = 0; i < n; i++) if (this.weldUnit(null)) used++;
+    this.game.hud.toast(used ? t('toast.scrapWelded', { n: used }) : t('toast.repairFull'), 'steel');
+    this.game.audio.play(used ? 'weld' : 'pickup', 0.08);
   }
 
   // ------------------------------------------------------------------ Phase 5 auto absorb
@@ -597,9 +838,9 @@ export class Player implements WeaponOwner, Combatant {
       return Math.hypot(this._src.x - this.pos.x, this._src.z - this.pos.z) <= R;
     };
     let w: Wreck | null = null;
-    if (this.loco.airborne <= 0) w = g.wrecks.nearest(this.pos, R + 1.5, (x) => x.battery >= 0.5 && inRange(x));
+    w = g.wrecks.nearest(this.pos, R + 1.5, (x) => x.battery >= 0.5 && inRange(x));
     if (w) {
-      const room = BALANCE.battery.max - this.battery;
+      const room = this.batteryMax - this.battery;
       if (room >= 0.5) {
         const n = w.takeBattery(Math.min(room, BALANCE.wreck.absorbRate * dt), this);
         this.battery += n;
@@ -625,6 +866,7 @@ export class Player implements WeaponOwner, Combatant {
     }
     if (this.absorbAcc > 0 && (this.absorbIdle > 0.25 || !w)) {
       g.hud.toast(t('toast.absorbed', { n: Math.round(this.absorbAcc) }), 'battery');
+      g.tutorial?.note('absorb');
       g.hud.batteryGain(this.absorbAcc);
       g.effects.ringPulse(this.pos, 0x40e0ff, 1.4, 0.35);
       this.absorbAcc = 0;
@@ -653,7 +895,8 @@ export class Player implements WeaponOwner, Combatant {
 
   private startInstall(source: PartSource, partId: string, slot: SlotId) {
     if (!this.claimSource(source)) return;
-    this.action = { kind: 'install', slot, source, partId, t: 0, total: PARTS[partId].installTime };
+    this.action = { kind: 'install', slot, source, partId, t: 0, total: PARTS[partId].installTime * this.back.installMul };
+    if (this.repairing) this.stopRepair();
     this.loco.vel.set(0, 0, 0);
     this.game.hud.toast(t('toast.installing', { part: partName(partId), slot: slotLabel(slot) }));
   }
@@ -677,7 +920,7 @@ export class Player implements WeaponOwner, Combatant {
   private updateAction(dt: number) {
     const act = this.action;
     if (!act) return;
-    act.t += dt;
+    act.t += dt * this.workMul;
     // sparks at the socket being worked on
     this.sparkT -= dt;
     if (this.sparkT <= 0) {
@@ -712,12 +955,13 @@ export class Player implements WeaponOwner, Combatant {
 
     if (act.kind === 'detach') {
       this.action = null;
+      const dskin = act.source.wreck.skinOf(act.source.slot);
       if (!this.consumeSource(act.source)) { g.hud.toast(t('toast.partGone'), 'warn'); return; }
       const w = act.source.wreck;
       const away = new THREE.Vector3(this.pos.x - w.pos.x, 0, this.pos.z - w.pos.z);
       if (away.lengthSq() < 1e-4) away.set(0, 0, 1);
       away.normalize();
-      g.pickups.addPart(act.partId, w.pos.clone().addScaledVector(away, 1.3));
+      g.pickups.addPart(act.partId, w.pos.clone().addScaledVector(away, 1.3), true, undefined, 1.2, dskin ?? { look: w.donorLook });
       g.hud.toast(t('toast.detached', { part: partName(act.partId) }), 'good');
       fx(w.pos.clone().setY(0.6));
       return;
@@ -732,18 +976,38 @@ export class Player implements WeaponOwner, Combatant {
     };
     if (slot === 'armL' || slot === 'armR') this.stopArm(slot);
 
+    // Phase 6.1: the part keeps where it came from (donor colours, missing plates)
+    const newSkin: PartSkin | null = act.source.kind === 'ground'
+      ? act.source.pickup.skin
+      : act.source.wreck.skinOf(act.source.slot) ?? { look: act.source.wreck.donorLook };
     if (!this.consumeSource(act.source)) { this.action = null; g.hud.toast(t('toast.partGone'), 'warn'); return; }
     const newId = act.partId;
+    const oldSkin = old ? this.rig.partSkin(slot) : null;
     // the old arm can't keep holding a plate while it is swapped out
     if ((slot === 'armL' || slot === 'armR') && this.held[slot]) this.dropHeld(slot, false);
-    if (old && PARTS[old].droppable) g.pickups.addPart(old, dropPos());
+    if (old && PARTS[old].droppable) {
+      // Phase 6.1: a swapped core goes back into the wreck it came from (empty), else to the ground
+      if (slot === 'core' && act.source.kind === 'wreck' && act.source.wreck.storePart('core', old, oldSkin ?? undefined)) { /* stored */ }
+      else g.pickups.addPart(old, dropPos(), true, undefined, 1.2, oldSkin);
+    }
     this.loadout[slot] = newId;
     g.hud.toast(t('toast.installed', { part: partName(newId), slot: slotLabel(slot) }), 'good');
     if (slot === 'legs') {
       // fresh chassis state; keep heading
       this.loco = createLocoState(this.pos, this.loco.heading);
     }
-    this.rig.setPart(slot, this.loadout[slot]);
+    if (slot === 'core') {
+      // no free energy from swapping: charge is capped to the new capacity, the rest stays in the wreck
+      const excess = this.battery - this.batteryMax;
+      if (excess > 0) {
+        this.battery = this.batteryMax;
+        if (act.source.kind === 'wreck') act.source.wreck.battery += excess;
+      }
+      g.tutorial?.note('core');
+    }
+    if (slot === 'extra') this.back.setPart(newId);
+    if (slot === 'armL' || slot === 'armR') g.tutorial?.note('graft');
+    this.rig.setPart(slot, this.loadout[slot], newSkin);
     if (slot === 'armL' || slot === 'armR') this.arms[slot] = newArmRuntime(0.2);
     const p = new THREE.Vector3();
     if (slot === 'legs') p.copy(this.pos).setY(0.5);
@@ -757,6 +1021,7 @@ export class Player implements WeaponOwner, Combatant {
     const a = this.rigAction;
     const act = this.action;
     a.newPartId = null;
+    a.newPartLook = null;
     a.lookYaw = null;
     a.slot = undefined;
     if (act) {
@@ -766,6 +1031,7 @@ export class Player implements WeaponOwner, Combatant {
       if (act.kind === 'install') {
         a.kind = act.slot === 'legs' ? 'graftLegs' : act.slot === 'extra' ? 'graftExtra' : 'graftArm';
         a.newPartId = act.partId;
+        a.newPartLook = act.source.kind === 'ground' ? act.source.pickup.skin?.look ?? null : act.source.wreck.skinOf(act.source.slot)?.look ?? act.source.wreck.donorLook;
         const src = act.source.kind === 'ground' ? act.source.pickup.group.position : act.source.wreck.pos;
         a.lookYaw = yawOf(src.x - this.pos.x, src.z - this.pos.z);
       } else if (act.kind === 'grab') {
@@ -804,10 +1070,11 @@ export class Player implements WeaponOwner, Combatant {
         this.clipPlaying.reset?.(this.rig);
         this.rig.action = NO_ACTION;
         this.rig.armor.forceStage(this.game.debug.forceArmorStage);
-        for (const s of ALL_SLOTS) this.rig.setPart(s, this.loadout[s]);
+        for (const s of ALL_SLOTS) this.rig.setPart(s, this.loadout[s], this.clipSkins[s] ?? null);
         for (const s of ['armL', 'armR'] as ArmSlot[]) this.rig.setHeld(s, this.held[s]);
       }
       this.clipPlaying = clip;
+      if (clip) for (const s of ALL_SLOTS) this.clipSkins[s] = this.rig.partSkin(s);
       clip?.setup?.(this.rig);
     }
     if (!clip || !req) return false;
@@ -829,9 +1096,12 @@ export class Player implements WeaponOwner, Combatant {
       if (this.held[slot]) { this.held[slot] = null; this.rig.setHeld(slot, null); }
     }
     if (slot === 'legs' && !partId) partId = 'legs_biped';
+    if (slot === 'core' && !partId) partId = 'core_junk';
     this.loadout[slot] = partId;
     if (slot === 'legs') this.loco = createLocoState(this.pos, this.loco.heading);
+    if (slot === 'extra') this.back.setPart(partId);
     this.rig.setPart(slot, partId);
+    if (slot === 'core') this.battery = Math.min(this.battery, this.batteryMax);
     if (slot === 'armL' || slot === 'armR') this.arms[slot] = newArmRuntime(0.1);
   }
 
@@ -841,6 +1111,10 @@ export class Player implements WeaponOwner, Combatant {
     if (this.action) this.cancelAction(true);
     for (const s of ['armL', 'armR'] as ArmSlot[]) this.stopArm(s);
     this.menu = null;
+    this.repairing = null;
+    this.overdrive = false;
+    this.rig.overdrive = 0;
+    this.back.setPart(null);
     this.alive = false;
     this.deathReason = t(`death.${reason}`);
     this.battery = Math.max(0, this.battery);
@@ -866,6 +1140,7 @@ export class Player implements WeaponOwner, Combatant {
 
   dispose() {
     for (const s of ['armL', 'armR'] as ArmSlot[]) this.stopArm(s);
+    this.back.dispose();
     this.rig.dispose();
   }
 }
