@@ -103,7 +103,7 @@ const CINE = {
     setup: `campaign(true); F(3, 1/30); g.cine.skip(); F(3, 1/30); g.bosses.debugGoto('sovereign'); S(20); g.debugTeleport(0, -125);` },
   ending: { file: 'Ending_Cinematic', title: '엔딩 — 마지막 전리품 · 멈춤 · 정련 정지 · 무장 해제 · 맑아진 빈민가 · 처음과 같은 장면',
     // a fully armed late-game body (real parts) so the disarm has something to put down
-    setup: `campaign(true); F(3, 1/30); g.cine.skip(); F(3, 1/30); g.bosses.debugGoto('sovereign'); S(20); g.debugTeleport(0, -128); S(5);
+    setup: `campaign(true); F(3, 1/30); g.cine.skip(); F(3, 1/30); g.bosses.debugGoto('sovereign'); S(20); S(5);
       const p = g.player; p.debugEquip('armR', 'purge_hammer'); p.debugEquip('armL', 'purge_gun'); p.debugEquip('extra', 'back_purge'); p.debugEquip('legs', 'legs_tracked'); p.debugEquip('core', 'core_warlord');
       p.rig.armor.setCoverage(0.9); S(5); g.bosses.debugKill('sovereign');` },
 };
@@ -117,7 +117,7 @@ async function recordCine(id) {
   await fresh();
   await ev(`(() => { const { g, S, F, campaign } = window.__pd; ${C.setup} return 1; })()`);
   let started = false;
-  for (let i = 0; i < 900 && !started; i++) started = await ev(`(() => { const { g, S, F } = window.__pd; if (!g.cine.active) { S(1); F(1, 1/60); } return g.cine.active && g.cine.id === '${id}'; })()`);
+  for (let i = 0; i < 900 && !started; i++) started = await ev(`(() => { const { g, F } = window.__pd; F(1, 1/30); return g.cine.active && g.cine.id === '${id}'; })()`);
   if (!started) { log(`cutscene ${id} did not start`); return { ok: false }; }
   const frames = [];
   let n = 0, t = 0;
