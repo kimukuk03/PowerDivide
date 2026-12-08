@@ -424,7 +424,7 @@ export const PARTS: Record<string, PartDef> = {
     slotType: 'legs', upkeep: 0.1, installTime: 3.0, removeTime: 0,
     droppable: true, removable: false, weight: 3,
     legs: {
-      kind: 'biped', maxSpeed: 6.0, accel: 45, decel: 45, turnPenalty: 0, turnRate: 100,
+      kind: 'biped', maxSpeed: 6.8, accel: 50, decel: 45, turnPenalty: 0, turnRate: 100,
       moveDrain: 0.15, roughMul: 0.85, passes: [], crushes: false,
       knockbackMul: 1, loadRef: 24, loadSens: 0.35,
       overdrive: { speedMul: 1.28, accelMul: 1.3, turnMul: 1, meleeRateMul: 1.45 },
@@ -438,7 +438,7 @@ export const PARTS: Record<string, PartDef> = {
     slotType: 'legs', upkeep: 0.4, installTime: 4.0, removeTime: 0,
     droppable: true, removable: false, weight: 7,
     legs: {
-      kind: 'tracked', maxSpeed: 5.0, accel: 9, decel: 14, turnPenalty: 0.05, turnRate: 5,
+      kind: 'tracked', maxSpeed: 5.6, accel: 10, decel: 14, turnPenalty: 0.05, turnRate: 5,
       moveDrain: 0.15, roughMul: 1.0, passes: ['low', 'debris'], crushes: true,
       knockbackMul: 0.3, loadRef: 60, loadSens: 0.08,
       push: { damage: 5, force: 7, cooldown: 0.6 },
@@ -453,7 +453,7 @@ export const PARTS: Record<string, PartDef> = {
     slotType: 'legs', upkeep: 0.45, installTime: 3.5, removeTime: 0,
     droppable: true, removable: false, weight: 3.5,
     legs: {
-      kind: 'thruster', maxSpeed: 6.0, accel: 15, decel: 8, turnPenalty: 0, turnRate: 14,
+      kind: 'thruster', maxSpeed: 6.8, accel: 17, decel: 8, turnPenalty: 0, turnRate: 14,
       moveDrain: 0.35, roughMul: 1.0, passes: ['low', 'debris'], crushes: false,
       knockbackMul: 1.15, loadRef: 22, loadSens: 0.45,
       overdrive: { speedMul: 1.3, accelMul: 1.5, turnMul: 1.2, passes: ['gap'], hoverLift: 0.9 },
@@ -467,7 +467,7 @@ export const PARTS: Record<string, PartDef> = {
     slotType: 'legs', upkeep: 0.25, installTime: 3.5, removeTime: 0,
     droppable: true, removable: false, weight: 4,
     legs: {
-      kind: 'wheeled', maxSpeed: 10.0, accel: 18, decel: 10, turnPenalty: 0.6, turnRate: 6,
+      kind: 'wheeled', maxSpeed: 10.5, accel: 18, decel: 10, turnPenalty: 0.6, turnRate: 6,
       moveDrain: 0.25, roughMul: 0.5, passes: [], crushes: false,
       knockbackMul: 1.5, loadRef: 22, loadSens: 0.6,
       overdrive: { speedMul: 1.3, accelMul: 1.6, turnMul: 1.1 },

@@ -260,7 +260,9 @@ export class Game {
   // ------------------------------------------------------------------ loop
   private frame(timeMs: number) {
     const now = timeMs / 1000;
-    const dt = Math.min(0.1, this.lastTime ? now - this.lastTime : 0);
+    // Phase 6.2: up to 0.25 s per frame / 15 fixed steps, so game time keeps up with real time down to
+    // ~4 fps (was 0.1 s / 8 steps: below 10 fps the whole game ran in slow motion). One step is ~1 ms.
+    const dt = Math.min(0.25, this.lastTime ? Math.max(0, now - this.lastTime) : 0);
     this.lastTime = now;
 
     this.updateAim();
@@ -290,12 +292,12 @@ export class Game {
         const step = BALANCE.fixedStep;
         this.accumulator += dt;
         let steps = 0;
-        while (this.accumulator >= step && steps < 8) {
+        while (this.accumulator >= step && steps < 15) {
           this.step(step);
           this.accumulator -= step;
           steps++;
         }
-        if (steps === 8) this.accumulator = 0;
+        if (steps === 15) this.accumulator = 0;
       }
     }
 

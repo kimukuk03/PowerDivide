@@ -328,7 +328,7 @@ export class Player implements WeaponOwner, Combatant, BackOwner {
       locked: !!this.action,
       speedMul: shieldMoveMul(this.loadout, this.arms, this.held),
       aimYaw: this.aimYaw,
-      load: this.mass(),
+      mass: this.mass(),
     }, {
       terrain: this.game.terrain,
       radius: this.radius,

@@ -1858,7 +1858,7 @@ export class Enemy implements Combatant, BackOwner {
         this.battery -= (OD.drainFlat * 0.5 + this.combat.upkeep * OD.upkeepMul) * dt * NPC.locoDrainMul;
       } else { this.locoIn.overdrive = false; this.odT = 0; }
     } else this.locoIn.overdrive = false;
-    this.locoIn.load = this.mass();
+    this.locoIn.mass = this.mass();
     this.locoIn.speedMul = (this.combat.speed / legs.maxSpeed) * this.speedMul;
     this.locoIn.aimYaw = this.facing;
     const loco = stepLocomotion(legs, this.loco, this.pos, this.locoIn, this.locoEnv, dt);

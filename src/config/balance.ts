@@ -59,6 +59,14 @@ export const BALANCE = {
   /** Phase 6.1 mass (part weights + armour plates + frame x scale^3). */
   mass: {
     frame: 14,
+    /**
+     * Phase 6.2: weight never cripples movement. over = max(0, mass/loadRef - 1) x legs.loadSens;
+     * top speed loss = min(maxSpeedLoss, over x speedLossPerOver); accel = max(minAccel, 1/(1+over)).
+     * (Phase 6.1 bug: the raw mass was used as the ratio -> ~70-85 % slower for everyone.)
+     */
+    maxSpeedLoss: 0.18,
+    speedLossPerOver: 0.35,
+    minAccel: 0.55,
   },
   player: {
     radius: 0.55,
