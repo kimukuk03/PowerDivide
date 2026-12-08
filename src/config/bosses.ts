@@ -39,8 +39,8 @@ export const PURGE = {
   phaseArmor: { exposed: 0.55, berserk: 0.15 },
   /** Berserk (bare frame): speed / attack rate multipliers. */
   berserk: { speedMul: 1.25, rateMul: 1.3 },
-  slam: { wind: 0.95, hold: 0.15, strike: 0.22, recover: 1.0, damage: 42, knockback: 14, shockRadius: 6.5, shockMul: 0.45, pierce: 0.4, reach: 4.6 },
-  sweep: { wind: 0.8, hold: 0.1, strike: 0.38, recover: 0.8, damage: 30, knockback: 20, arcDeg: 200, reach: 5.2, pierce: 0.25 },
+  slam: { wind: 0.95, hold: 0.15, strike: 0.22, recover: 1.0, damage: 42, knockback: 14, shockRadius: 6.5, shockMul: 0.45, pierce: 0.4, reach: 3.9 },
+  sweep: { wind: 0.8, hold: 0.1, strike: 0.38, recover: 0.8, damage: 30, knockback: 20, arcDeg: 200, reach: 5.6, pierce: 0.25 },
   charge: { wind: 0.9, run: 1.3, speed: 11, recover: 1.1, damage: 26, knockback: 16, hitRadius: 1.6, turnRate: 0.6 },
   gun: { wind: 0.55, burst: 18, interval: 0.09, damage: 5, speed: 34, spreadDeg: 5, heatPerShot: 0.05, cool: 0.35, lockout: 3.2, range: 24 },
   /** Distances that pick hammer vs gun. */
