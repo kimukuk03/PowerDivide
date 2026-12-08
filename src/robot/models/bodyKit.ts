@@ -338,6 +338,134 @@ export function slab(profile: [number, number][], depth: number, bevel = 0.01) {
 
 export const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
+// ------------------------------------------------------------------ Phase 9 faceted / mechanical primitives
+/** Flat-shaded copy (non-indexed, one normal per triangle): low-poly shells read as cut plates, not balls. */
+export function flat(g: THREE.BufferGeometry): THREE.BufferGeometry {
+  const n = g.index ? g.toNonIndexed() : g;
+  if (n !== g) g.dispose();
+  n.deleteAttribute('normal');
+  n.computeVertexNormals();
+  return n;
+}
+
+/** Unit faceted ellipsoid (radius 1, scale per use): flat-shaded low-poly sphere. */
+export const fsph = (ws = 8, hs = 6) => flat(new THREE.SphereGeometry(1, ws, hs));
+
+/** Inward miter offset of a closed polygon (counter-clockwise or clockwise), clamped. */
+function insetPoly(pts: [number, number][], d: number): [number, number][] {
+  const n = pts.length;
+  let area = 0;
+  for (let i = 0; i < n; i++) { const a = pts[i], b = pts[(i + 1) % n]; area += a[0] * b[1] - b[0] * a[1]; }
+  const ccw = area > 0 ? 1 : -1;
+  const out: [number, number][] = [];
+  for (let i = 0; i < n; i++) {
+    const p = pts[(i + n - 1) % n], c = pts[i], q = pts[(i + 1) % n];
+    // inward normals of the two edges at c
+    let e1x = c[0] - p[0], e1y = c[1] - p[1];
+    let e2x = q[0] - c[0], e2y = q[1] - c[1];
+    const l1 = Math.hypot(e1x, e1y) || 1, l2 = Math.hypot(e2x, e2y) || 1;
+    e1x /= l1; e1y /= l1; e2x /= l2; e2y /= l2;
+    const n1x = -e1y * ccw, n1y = e1x * ccw, n2x = -e2y * ccw, n2y = e2x * ccw;
+    let mx = n1x + n2x, my = n1y + n2y;
+    const ml = Math.hypot(mx, my) || 1;
+    mx /= ml; my /= ml;
+    const cos = Math.max(0.35, mx * n1x + my * n1y);
+    const k = Math.min(d / cos, Math.min(l1, l2) * 0.45);
+    out.push([c[0] + mx * k, c[1] + my * k]);
+  }
+  return out;
+}
+
+/**
+ * Phase 9 faceted armour plate: a front profile [x, y] extruded `depth` along Z with SHARP 45°
+ * chamfer facets on the front edges (front face inset by `bevel`) and optionally on the back edges.
+ * Flat shaded: every facet catches the light separately (cut steel, not a rounded toy block).
+ * `bulge` pushes the front face forward in the middle (a shallow pyramid / keel), metres.
+ */
+export function facet(profile: [number, number][], depth: number, bevel = 0.02, opts: { back?: number; bulge?: number } = {}) {
+  const bf = Math.max(0, Math.min(bevel, depth * 0.45));
+  const bb = Math.max(0, Math.min(opts.back ?? 0, depth * 0.45));
+  const z0 = -depth / 2, z1 = depth / 2;
+  const outer = profile;
+  const front = bf > 0 ? insetPoly(outer, bf) : outer;
+  const back = bb > 0 ? insetPoly(outer, bb) : outer;
+  const pos: number[] = [];
+  const tri = (a: number[], b: number[], c: number[]) => pos.push(...a, ...b, ...c);
+  const quad = (a: number[], b: number[], c: number[], d: number[]) => { tri(a, b, c); tri(a, c, d); };
+  const n = outer.length;
+  let area = 0;
+  for (let i = 0; i < n; i++) { const a = outer[i], b = outer[(i + 1) % n]; area += a[0] * b[1] - b[0] * a[1]; }
+  const ccw = area > 0;
+  const zf = z1, zfo = z1 - bf, zbo = z0 + bb, zb = z0;
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    const [a, b] = ccw ? [i, j] : [j, i];
+    // side wall (outer ring) zbo -> zfo
+    quad([outer[a][0], outer[a][1], zbo], [outer[b][0], outer[b][1], zbo], [outer[b][0], outer[b][1], zfo], [outer[a][0], outer[a][1], zfo]);
+    // front chamfer facet
+    if (bf > 0) quad([outer[a][0], outer[a][1], zfo], [outer[b][0], outer[b][1], zfo], [front[b][0], front[b][1], zf], [front[a][0], front[a][1], zf]);
+    // back chamfer facet
+    if (bb > 0) quad([back[a][0], back[a][1], zb], [back[b][0], back[b][1], zb], [outer[b][0], outer[b][1], zbo], [outer[a][0], outer[a][1], zbo]);
+  }
+  // faces (front optionally bulged to a centre apex)
+  const cap = (ring: [number, number][], z: number, dir: 1 | -1, bulge: number) => {
+    if (bulge > 0 && dir > 0) {
+      let cx = 0, cy = 0;
+      for (const p of ring) { cx += p[0]; cy += p[1]; }
+      cx /= ring.length; cy /= ring.length;
+      for (let i = 0; i < ring.length; i++) {
+        const j = (i + 1) % ring.length;
+        const [a, b] = ccw ? [i, j] : [j, i];
+        tri([ring[a][0], ring[a][1], z], [ring[b][0], ring[b][1], z], [cx, cy, z + bulge]);
+      }
+      return;
+    }
+    const idx = THREE.ShapeUtils.triangulateShape(ring.map((p) => new THREE.Vector2(p[0], p[1])), []);
+    for (const [a, b, c] of idx) {
+      const A = [ring[a][0], ring[a][1], z], B = [ring[b][0], ring[b][1], z], C = [ring[c][0], ring[c][1], z];
+      // triangulateShape returns CCW triangles in the shape's own winding; orient to face `dir`
+      const cr = (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]);
+      if ((cr > 0) === (dir > 0)) tri(A, B, C); else tri(A, C, B);
+    }
+  };
+  cap(front, zf, 1, opts.bulge ?? 0);
+  cap(back, zb, -1, 0);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.computeVertexNormals();
+  return g;
+}
+
+/** Side profile [z, y] faceted plate extruded `width` along X, chamfered on BOTH sides (keels, fins, wedges). */
+export function facetX(profile: [number, number][], width: number, bevel = 0.015, bulge = 0) {
+  return facet(profile, width, bevel, { back: bevel, bulge }).rotateY(-Math.PI / 2);
+}
+
+/** Top profile [x, z] faceted plate extruded `height` along Y (z = forward), chamfered on the top edges. */
+export function facetY(profile: [number, number][], height: number, bevel = 0.015, bulge = 0) {
+  return facet(profile.map(([x, z]) => [x, -z] as [number, number]), height, bevel, { bulge }).rotateX(-Math.PI / 2);
+}
+
+/** Spur gear (teeth on the rim) facing +Z, radius r (tip), width w. Axis X: `.rotateY(Math.PI / 2)`. */
+export function gear(r: number, w: number, teeth = 10, hole = 0) {
+  const s = new THREE.Shape();
+  const ri = r * 0.8, n = teeth * 4;
+  for (let i = 0; i <= n; i++) {
+    const a = (i / n) * Math.PI * 2;
+    const rr = (i % 4 === 1 || i % 4 === 2) ? r : ri;
+    if (i === 0) s.moveTo(Math.cos(a) * rr, Math.sin(a) * rr); else s.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
+  }
+  if (hole > 0) {
+    const h = new THREE.Path();
+    h.absarc(0, 0, hole, 0, Math.PI * 2, true);
+    s.holes.push(h);
+  }
+  const geo = new THREE.ExtrudeGeometry(s, { depth: w, bevelEnabled: false, curveSegments: 6 });
+  geo.translate(0, 0, -w / 2);
+  return geo;
+}
+export const gearX = (r: number, w: number, teeth = 10, hole = 0) => gear(r, w, teeth, hole).rotateY(Math.PI / 2);
+
 // ------------------------------------------------------------------ bucket (one segment)
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
@@ -402,6 +530,60 @@ export class Bucket {
       else if (axis === 'x') geo.rotateZ(Math.PI / 2);
       this.add(mat, geo, x, y, z, 0, 0, 0, false);
     }
+    return this;
+  }
+
+  /**
+   * Phase 9 functional hydraulic ram a -> b: barrel with end gland + chrome rod, a clevis fork at the
+   * barrel end (two cheek plates + pin) and a rod-end eye with pin, plus a supply hose looping off the
+   * barrel base. Reads as a working actuator with real attachment points.
+   */
+  ram(a: THREE.Vector3, b: THREE.Vector3, r = 0.03, sleeve: MatKey = 'frame', hose: MatKey | null = 'rubber') {
+    const d = new THREE.Vector3().subVectors(b, a);
+    const len = d.length();
+    const dir = d.clone().normalize();
+    const m = new THREE.Vector3().lerpVectors(a, b, 0.56);
+    this.rod(sleeve, new THREE.Vector3().addScaledVector(dir, r * 1.4).add(a), m, r, 8);
+    this.rod(sleeve, new THREE.Vector3().addScaledVector(dir, -0.02).add(m), new THREE.Vector3().addScaledVector(dir, 0.015).add(m), r * 1.22, 8); // gland
+    this.rod('rod', m, new THREE.Vector3().addScaledVector(dir, -r * 1.2).add(b), r * 0.48, 6, false);
+    // pins perpendicular to the ram, in its bending plane (pins along X when the ram lies in YZ)
+    const side = Math.abs(dir.x) < 0.8 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 0, 1);
+    const ax = side.clone().sub(dir.clone().multiplyScalar(side.dot(dir))).normalize();
+    for (const [p, eye] of [[a, false], [b, true]] as [THREE.Vector3, boolean][]) {
+      this.rod('trim', p.clone().addScaledVector(ax, -r * 1.25), p.clone().addScaledVector(ax, r * 1.25), r * 0.42, 6, false); // pin
+      if (eye) this.rod(sleeve, p.clone().addScaledVector(ax, -r * 0.55), p.clone().addScaledVector(ax, r * 0.55), r * 0.85, 8);
+      else for (const s of [1, -1]) this.rod(sleeve, p.clone().addScaledVector(ax, s * r * 0.95).addScaledVector(dir, -r * 0.2), p.clone().addScaledVector(ax, s * r * 0.95).addScaledVector(dir, r * 1.5), r * 0.55, 4);
+    }
+    if (hose && len > 0.12) {
+      const h0 = new THREE.Vector3().copy(a).addScaledVector(dir, r * 2.2);
+      const off = new THREE.Vector3().crossVectors(dir, ax).normalize().multiplyScalar(r * 2.2);
+      this.hose(hose, [h0.clone().add(off.clone().multiplyScalar(0.5)), h0.clone().add(off).addScaledVector(dir, len * 0.15), m.clone().add(off.clone().multiplyScalar(0.55))], r * 0.32, 6);
+    }
+    return this;
+  }
+
+  /** Phase 9 power conduit through absolute points: hose + ribbed collars (cable bundle / armoured pipe). */
+  conduit(mat: MatKey, pts: THREE.Vector3[], r: number, collar: MatKey = 'trim', collars = 3, seg = 12) {
+    const curve = new THREE.CatmullRomCurve3(pts);
+    this.add(mat, new THREE.TubeGeometry(curve, seg, r, 6), 0, 0, 0, 0, 0, 0, false);
+    for (let i = 1; i <= collars; i++) {
+      const t = i / (collars + 1);
+      const p = curve.getPoint(t), tg = curve.getTangent(t);
+      const geo = new THREE.CylinderGeometry(r * 1.45, r * 1.45, r * 1.6, 8);
+      _q.setFromUnitVectors(UP, tg);
+      _m.makeRotationFromQuaternion(_q);
+      geo.applyMatrix4(_m);
+      this.add(collar, geo, p.x, p.y, p.z, 0, 0, 0, false);
+    }
+    return this;
+  }
+
+  /** Phase 9 geared joint along X: hub, toothed drive ring on the `side` face, bearing cap on the other. */
+  gearJoint(r: number, w: number, x: number, y: number, z: number, side: 1 | -1 = 1, body: MatKey = 'frame', ring: MatKey = 'trim') {
+    this.add(body, cylX(r, w, 12), x, y, z);
+    this.add(ring, gearX(r * 1.2, 0.03, 12), x + side * (w / 2 + 0.012), y, z, 0, 0, 0, false);
+    this.add('inner', cylX(r * 0.5, 0.03, 8), x + side * (w / 2 + 0.03), y, z, 0, 0, 0, false);
+    this.add(ring, cylX(r * 0.75, 0.025, 10), x - side * (w / 2 + 0.01), y, z, 0, 0, 0, false);
     return this;
   }
 

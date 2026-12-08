@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { SOCKET_LAYOUT } from '../layout';
 import type { Outfit, RobotLook, TorsoKind } from '../contract';
-import { Palette, V, bbox, box, cyl, cylX, cylZ, frameSeg, part, plate, prism, slab, sph, torus, type Bucket } from './bodyKit';
+import { Palette, V, bbox, box, cyl, cylX, cylZ, facet, facetX, frameSeg, fsph, gearX, part, plate, prism, sph, torus, type Bucket, type MatKey } from './bodyKit';
 import { buildHead } from './heads';
 
 /**
- * Torso + head models (body art; Phase 6.1 art pass).
+ * Torso + head models (body art; Phase 6.1 art pass, Phase 9 structural overhaul).
  *
  * Contract:
  * - torso origin = waist (the rig's `spine` node); sockets (SOCKET_LAYOUT) are joint CENTRES:
@@ -16,19 +16,27 @@ import { buildHead } from './heads';
  * - manipulator: small maintenance arm folded on the back (A animates it while grafting). Root is
  *   positioned in torso space; joints rotate about X; tip = welding point.
  *
- * Phase 6.1 design: skinny skeleton vs bulky armour, and a different construction per tier.
- * - INNER FRAME (never tagged, always stays): vertebra spine, elliptic rib hoops + twin sternum bars,
- *   shoulder yoke with actuator housings at the arm sockets, neck column, core housing, waist bearing,
- *   back mount bracket, pistons. Lower = pipes, cables, junk battery; mid = gearbox waist, roll bar
- *   with work lights; upper = slim waist, tidy spine, glow strips.
- * - OUTER ARMOUR (tagArmor, one group per plate): collar (chestOuter), chest.L / chest.R (chest),
- *   back (back), shoulder.L / shoulder.R (shoulder), abdomen + skirt (pelvis).
- *   lower: scrap sheets bolted at odd angles over a crude block, half oil-drum pauldron vs stacked
- *          bent sheets, strapped gas bottle on the back, weld beads, rust (asymmetric).
- *   mid:   thick chamfered work-machine blocks, hazard stripes, grille, work lamps, power pack with
- *          radiator + exhaust stacks.
- *   upper: curved pectoral / dome shells (ellipsoids), segmented abdomen lames over a slim waist,
- *          graphite inlays, role-colour accents, eye-colour glow slits.
+ * Phase 9 structure (all tiers): a V-shaped chest that tapers into a long segmented abdomen and a
+ * narrow waist; the shoulder housings are geared joints carried by a clavicle yoke; working hydraulic
+ * rams (clevis + pin + hose) between waist, cage and yoke; sharp faceted plates (bodyKit facet) in
+ * place of rounded boxes / spheres.
+ *
+ * CORE PROTECTION (real armour, zone 'chest', ids guard.L / guard.R — salvage / damage / paint like
+ * every other plate; no gameplay rule attached to the core):
+ * - lower: the core sits in an open scrap cradle with bare energy conduits; guard.L is a crooked bent
+ *   sheet tacked beside it, guard.R a small riveted patch + strap (incomplete, asymmetric). Both slots
+ *   exist on every lower body, so the PLAYER (lower, starts nearly bare) fills them with salvaged chest
+ *   plates (shape + donor colour kept) and gains real core cover. (The ids guard.L / guard.R sort
+ *   first among the stage-3 plates in ArmorDamage.setCoverage, so a robot spawned with partial armour
+ *   - the player starts at 15 % - has these slots EMPTY.)
+ * - mid: an industrial protective frame (thick octagonal rim, mounting lugs, flanged power pipes) is
+ *   part of the inner frame; guard.L / guard.R are heavy blast shutters with a slit between them, so
+ *   the core light shows between the plates.
+ * - upper: the housing is deep; guard.L / guard.R are thick two-layer plastron halves meeting at a
+ *   narrow seam with a small protective window: only light leaking through the seam / window is seen.
+ * Damage: stage 1 strips the collar (chestOuter) -> inner frame / pipes visible through the gaps;
+ * stage 3 strips chest + core guards (one side first in real play) -> core + pipes exposed in the
+ * housing; stage 4 -> bare skeleton with the core directly visible.
  */
 export interface Manipulator {
   root: THREE.Object3D;
@@ -57,12 +65,15 @@ interface TorsoDims {
   /** Frame thickness multiplier. */
   k: number;
   skirt: boolean;
+  /** Phase 9: width / depth multipliers of the armour silhouette (std = 1). */
+  w: number;
+  d: number;
 }
 
 export const TORSO_DIMS: Record<TorsoKind, TorsoDims> = {
-  light: { cw: 0.4, chestW: 0.86, chestH: 0.36, chestD: 0.52, padW: 0.38, padH: 0.22, padD: 0.5, padX: 0.74, padY: 0.95, k: 0.9, skirt: false },
-  std: { cw: 0.46, chestW: 1.02, chestH: 0.42, chestD: 0.62, padW: 0.48, padH: 0.28, padD: 0.62, padX: 0.78, padY: 0.97, k: 1, skirt: true },
-  heavy: { cw: 0.54, chestW: 1.24, chestH: 0.5, chestD: 0.76, padW: 0.62, padH: 0.36, padD: 0.8, padX: 0.88, padY: 1.0, k: 1.15, skirt: true },
+  light: { cw: 0.4, chestW: 0.86, chestH: 0.36, chestD: 0.52, padW: 0.38, padH: 0.22, padD: 0.5, padX: 0.74, padY: 0.95, k: 0.9, skirt: false, w: 0.9, d: 0.9 },
+  std: { cw: 0.46, chestW: 1.02, chestH: 0.42, chestD: 0.62, padW: 0.48, padH: 0.28, padD: 0.62, padX: 0.78, padY: 0.97, k: 1, skirt: true, w: 1, d: 1 },
+  heavy: { cw: 0.54, chestW: 1.24, chestH: 0.5, chestD: 0.76, padW: 0.62, padH: 0.36, padD: 0.8, padX: 0.88, padY: 1.0, k: 1.15, skirt: true, w: 1.16, d: 1.12 },
 };
 
 /** Folded manipulator joint angles (rotation.x of joints[0..2]); A unfolds from these. */
@@ -76,17 +87,20 @@ type TK = 'l' | 'm' | 'u';
 function dims(kind: TorsoKind, t: TK): TorsoDims {
   const D = { ...TORSO_DIMS[kind] };
   if (t === 'm') {
-    D.chestW *= 1.06; D.chestD *= 1.05; D.padW *= 1.1; D.padH *= 1.08; D.padD *= 1.05; D.padX += 0.03;
+    D.chestW *= 1.06; D.chestD *= 1.05; D.padW *= 1.1; D.padH *= 1.08; D.padD *= 1.05; D.padX += 0.03; D.w *= 1.06; D.d *= 1.05;
   }
   return D;
 }
+
+/** Core cavity depth (core part models sit recessed in the chest, see cores.ts). */
+export const CORE_RECESS = 0.06;
 
 export function buildBody(look: RobotLook): BodyModel {
   const pal = new Palette(look);
   const t = pal.tk;
   const kind: TorsoKind = look.torso in TORSO_DIMS ? look.torso : 'std';
   const D = dims(kind, t);
-  const key = `torso:${kind}:${t}`;
+  const key = `torso9:${kind}:${t}`;
 
   const torso = new THREE.Group();
   torso.userData.pdTorso = true;
@@ -94,8 +108,9 @@ export function buildBody(look: RobotLook): BodyModel {
   // ---------------------------------------------------------------- inner frame
   frameSeg(torso, pal, key + ':frame', (b) => torsoFrame(b, D, t));
   const coreMat = new THREE.MeshStandardMaterial({ color: 0x103040, emissive: 0x40e0ff, emissiveIntensity: t === 'u' ? 1.4 : 1, roughness: 0.35, metalness: 0.1 });
-  const core = new THREE.Mesh(cylZ(t === 'u' ? 0.1 : 0.085, 0.07, 16), coreMat);
-  core.position.copy(SOCKET_LAYOUT.core);
+  // built-in core cell at the back of the cavity (a mounted core part sits in front of it)
+  const core = new THREE.Mesh(cylZ(0.075, 0.05, 14), coreMat);
+  core.position.copy(SOCKET_LAYOUT.core).add(V(0, 0, -CORE_RECESS - 0.02));
   core.userData.pdCore = true;
   torso.add(core);
 
@@ -121,90 +136,142 @@ function arcPts(rIn: number, rOut: number, a0: number, a1: number, n = 8): [numb
   for (let i = n; i >= 0; i--) { const a = a0 + (a1 - a0) * (i / n); pts.push([Math.cos(a) * rIn, Math.sin(a) * rIn]); }
   return pts;
 }
-/** Thick curved shell in the front (XY) plane, extruded along Z (half drum, arch). */
-const arcZ = (rIn: number, rOut: number, a0: number, a1: number, depth: number, n = 8) => slab(arcPts(rIn, rOut, a0, a1, n), depth, 0.008);
+/** Thick curved shell in the front (XY) plane, extruded along Z (half drum, arch): faceted edges. */
+const arcZ = (rIn: number, rOut: number, a0: number, a1: number, depth: number, n = 8) => facet(arcPts(rIn, rOut, a0, a1, n), depth, 0.01, { back: 0.01 });
 /** Thick curved shell in the top (XZ) plane (angle from +X toward +Z), extruded along Y. */
-const arcY = (rIn: number, rOut: number, a0: number, a1: number, h: number, n = 8) => slab(arcPts(rIn, rOut, a0, a1, n), h, 0.008).rotateX(Math.PI / 2);
-/** Unit sphere, scaled per use (ellipsoid shells). */
-const ell = (ws = 14, hs = 9) => sph(1, ws, hs);
+const arcY = (rIn: number, rOut: number, a0: number, a1: number, h: number, n = 8) => facet(arcPts(rIn, rOut, a0, a1, n), h, 0.008, { back: 0.008 }).rotateX(Math.PI / 2);
+
+type P2 = [number, number];
+const centre = (pts: P2[]): P2 => {
+  let cx = 0, cy = 0;
+  for (const p of pts) { cx += p[0]; cy += p[1]; }
+  return [cx / pts.length, cy / pts.length];
+};
+/** Mirror a profile drawn for the robot's LEFT side (+X) to side sx. */
+const mx = (pts: P2[], sx: number): P2[] => pts.map(([x, y]) => [x * sx, y]);
+/** Scale a profile in x (width class). */
+const sw = (pts: P2[], w: number): P2[] => pts.map(([x, y]) => [x * w, y]);
+
+/**
+ * Faceted plate from an ABSOLUTE front profile [x, y] (torso space): re-centred so rx / ry / rz pivot
+ * on the plate's own centre. Front face at z + depth / 2.
+ */
+function fplate(b: Bucket, mk: MatKey, pts: P2[], depth: number, z: number, bevel = 0.02, rx = 0, ry = 0, rz = 0, bulge = 0, back = 0) {
+  const [cx, cy] = centre(pts);
+  b.add(mk, facet(pts.map(([x, y]) => [x - cx, y - cy] as P2), depth, bevel, { bulge, back }), cx, cy, z, rx, ry, rz);
+}
+/** Faceted side plate from an ABSOLUTE side profile [z, y] at x (width along X). */
+function fside(b: Bucket, mk: MatKey, pts: P2[], width: number, x: number, bevel = 0.012, rx = 0, ry = 0, rz = 0) {
+  const [cz, cy] = centre(pts);
+  b.add(mk, facetX(pts.map(([z, y]) => [z - cz, y - cy] as P2), width, bevel), x, cy, cz, rx, ry, rz);
+}
 
 // ------------------------------------------------------------------ frame
+/**
+ * Inner frame (never tagged): vertebra column, V-tapered rib hoops, sternum keel, clavicle yoke with
+ * geared shoulder housings, neck column, core cradle (per tier), waist joint (per tier), back bracket,
+ * hydraulic rams. Lower = pipes / cables / bare energy conduits, mid = industrial core frame + flanged
+ * power pipes + gearbox waist + roll bar, upper = slim spine, deep core housing, glow strips.
+ */
 function torsoFrame(b: Bucket, D: TorsoDims, t: TK) {
-  const { cw, k } = D;
+  const { cw, k, w } = D;
   const L = SOCKET_LAYOUT;
-  const tr = t === 'u' ? 'trim' : 'rod';
-  const rx = cw / 2, rz = 0.15;
-  // waist bearing
+  const tr: MatKey = t === 'u' ? 'trim' : 'rod';
+  const C = L.core;
+  // ---- waist joint (low, narrow: the torso reads long)
   if (t === 'u') {
-    b.add('frame', cyl(0.1 * k, 0.13 * k, 0.16, 14), 0, 0.08, 0);
-    b.add('trim', torus(0.12 * k, 0.016, 5, 16), 0, 0.15, 0, Math.PI / 2, 0, 0, false);
+    b.add('frame', cyl(0.085 * k, 0.11 * k, 0.14, 12), 0, 0.07, 0);
+    b.add('trim', torus(0.1 * k, 0.014, 4, 16), 0, 0.14, 0, Math.PI / 2, 0, 0, false);
+    for (let i = 0; i < 3; i++) b.add('inner', cyl(0.07 * k, 0.075 * k, 0.04, 10), 0, 0.19 + i * 0.06, -0.02, 0, 0, 0, false);
   } else if (t === 'm') {
-    b.add('frame', bbox(0.36 * k, 0.16, 0.28 * k, 0.03), 0, 0.08, 0);
-    b.add('inner', cylX(0.07, 0.42 * k, 10), 0, 0.08, -0.02);
-    b.add('rod', cylX(0.04, 0.46 * k, 8), 0, 0.08, -0.02);
+    // gearbox: housing + drive gear + output shaft
+    b.add('frame', bbox(0.32 * k, 0.15, 0.26 * k, 0.02), 0, 0.075, 0);
+    b.add('trim', gearX(0.1 * k, 0.04, 12), 0.17 * k, 0.09, 0, 0, 0, 0, false);
+    b.add('rod', cylX(0.035, 0.42 * k, 8), 0, 0.09, 0, 0, 0, 0, false);
+    b.add('inner', cyl(0.09 * k, 0.1 * k, 0.12, 8), 0, 0.2, -0.02);
   } else {
-    b.add('frame', cyl(0.15 * k, 0.17 * k, 0.14, 9), 0, 0.07, 0);
-    b.add('inner', torus(0.165 * k, 0.022, 5, 12), 0, 0.14, 0, Math.PI / 2, 0, 0, false);
+    // exposed universal joint: ring bearing + cross + gear ring
+    b.add('frame', cyl(0.13 * k, 0.15 * k, 0.12, 9), 0, 0.06, 0);
+    b.add('trim', gearX(0.12 * k, 0.03, 10), 0, 0.15, 0, 0, Math.PI / 2, Math.PI / 2, false);
+    b.add('inner', cyl(0.08 * k, 0.09 * k, 0.14, 7), 0, 0.22, -0.02);
   }
-  // spine: core rod + vertebra discs
-  b.add('frame', box(0.06 * k, 0.76, 0.06 * k), 0, 0.5, -0.1);
-  for (let y = 0.18; y < 0.88; y += 0.075) b.add(t === 'u' ? 'frame' : 'inner', cyl(0.07 * k, 0.07 * k, 0.03, 8), 0, y, -0.1, 0, 0, 0, false);
-  // rib hoops (open at the front) + twin sternum bars
-  const ribs = D.k > 1 ? [0.52, 0.6, 0.68, 0.76] : [0.54, 0.63, 0.72];
+  // ---- spine: column + vertebra discs
+  b.add('frame', box(0.06 * k, 0.78, 0.06 * k), 0, 0.5, -0.11);
+  for (let y = 0.2; y < 0.9; y += 0.07) b.add(t === 'u' ? 'frame' : 'inner', cyl(0.062 * k, 0.062 * k, 0.03, 8), 0, y, -0.11, 0, 0, 0, false);
+  // ---- V-tapered rib hoops (narrow at the bottom), open at the front
+  const ribs = D.k > 1 ? [0.5, 0.58, 0.66, 0.74, 0.82] : [0.52, 0.61, 0.7, 0.79];
   ribs.forEach((y, i) => {
-    const r = rx * (1 - 0.06 * Math.abs(i - (ribs.length - 1) / 2));
-    b.add('frame', torus(r, 0.018 * k, 5, 16, Math.PI * 2 * 0.8), 0, y, -0.02, Math.PI / 2, 0, 2.2, true, 1, 1, rz / r);
+    const f = i / (ribs.length - 1);
+    const r = (cw / 2) * (0.72 + 0.32 * f);
+    b.add('frame', torus(r, 0.016 * k, 4, 14, Math.PI * 2 * 0.78), 0, y, -0.03, Math.PI / 2, 0, 2.3, true, 1, 1, 0.17 / r);
   });
-  for (const sx of [1, -1]) b.add('frame', box(0.035 * k, 0.36, 0.035 * k), sx * 0.1, 0.66, 0.12);
-  // rib cage top / bottom frames
-  b.add('frame', bbox(cw + 0.04, 0.05, 0.26, 0.012), 0, 0.85, -0.02);
-  b.add('frame', bbox(cw, 0.05, 0.24, 0.012), 0, 0.46, -0.02);
-  // core housing (the core disc itself is a separate mesh with coreMat)
-  b.add('frame', bbox(0.24, 0.24, 0.16, 0.03), L.core.x, L.core.y, 0.2);
-  b.add(tr, torus(t === 'u' ? 0.115 : 0.1, 0.02, 5, 16), L.core.x, L.core.y, 0.285, 0, 0, 0, false);
-  // shoulder yoke + actuators at the arm sockets + braces from the cage
-  b.add('frame', box(1.0, 0.06, 0.09 * k), 0, 0.79, -0.02);
+  // sternum keel: twin bars from the core cradle up to the collar
+  for (const sx of [1, -1]) b.rod('frame', V(sx * 0.07, C.y + 0.1, 0.17), V(sx * 0.05, 0.88, 0.12), 0.018 * k, 5);
+  // cage top / bottom frames (faceted)
+  fplate(b, 'frame', sw([[-0.26, 0.84], [0.26, 0.84], [0.22, 0.89], [-0.22, 0.89]], w), 0.26, -0.03, 0.01);
+  fplate(b, 'frame', sw([[-0.17, 0.47], [0.17, 0.47], [0.14, 0.51], [-0.14, 0.51]], w), 0.22, -0.03, 0.01);
+  // ---- clavicle yoke (neck base -> shoulder housings, rising slightly) + geared shoulder housings
   for (const s of [L.armL, L.armR]) {
     const sx = Math.sign(s.x);
-    b.hinge(0.085 * k, 0.14, sx * 0.5, s.y, 0, 'frame', tr);
-    b.rod('frame', V(sx * cw / 2, 0.5, 0), V(sx * 0.44, s.y - 0.02, 0), 0.022 * k, 6);
+    b.rod('frame', V(sx * 0.08, 0.86, -0.03), V(sx * 0.44, s.y + 0.04, -0.02), 0.032 * k, 6);
+    fplate(b, 'frame', mx([[0.1, 0.83], [0.42, s.y - 0.01], [0.44, s.y + 0.07], [0.12, 0.9]], sx), 0.06 * k, -0.03, 0.01);
+    b.gearJoint(0.082 * k, 0.12, sx * 0.5, s.y, 0, sx > 0 ? 1 : -1, 'frame', tr);
+    b.rod('frame', V(sx * cw * 0.36, 0.5, 0), V(sx * 0.44, s.y - 0.03, 0), 0.02 * k, 6);
   }
-  // neck column + ring + neck pistons
+  // ---- neck column + ring
   b.add('frame', cyl(0.055 * k, 0.075 * k, 0.2, 8), 0, L.head.y - 0.06, 0);
-  b.add('inner', torus(0.085 * k, 0.018, 5, 12), 0, 0.9, 0, Math.PI / 2, 0, 0, false);
-  if (t !== 'u') for (const sx of [1, -1]) b.piston(V(sx * 0.12, 0.84, -0.06), V(sx * 0.06, 0.97, -0.03), 0.018);
-  // back mount bracket (back socket) + connector to the spine
+  b.add('inner', torus(0.085 * k, 0.018, 4, 12), 0, 0.9, 0, Math.PI / 2, 0, 0, false);
+  if (t !== 'u') for (const sx of [1, -1]) b.piston(V(sx * 0.12, 0.84, -0.06), V(sx * 0.06, 0.97, -0.03), 0.016);
+  // ---- back mount bracket (back socket) + connector to the spine
   b.add('frame', bbox(0.22, 0.22, 0.05, 0.01), L.back.x, L.back.y, -0.27);
   b.add('frame', box(0.06, 0.06, 0.14), L.back.x, L.back.y, -0.18);
-  // waist -> cage pistons
-  for (const sx of [1, -1]) b.piston(V(sx * 0.1, 0.12, 0.05), V(sx * (cw / 2 - 0.02), 0.5, 0.06), 0.03 * k);
+  // ---- hydraulic rams: waist -> cage flanks (all tiers keep the waist working)
+  for (const sx of [1, -1]) b.ram(V(sx * 0.11, 0.1, 0.05), V(sx * (cw * 0.33), 0.5, 0.08), 0.026 * k, t === 'm' ? 'trim' : 'frame', t === 'u' ? null : 'rubber');
+  // shoulder lift rams (lower / mid): cage flank -> yoke above the arm socket
+  if (t !== 'u') for (const sx of [1, -1]) b.ram(V(sx * (cw * 0.38), 0.52, 0.1), V(sx * 0.45, 0.84, 0.07), 0.024 * k, t === 'm' ? 'trim' : 'frame', null);
   if (D.k > 1) for (const sx of [1, -1]) b.piston(V(sx * cw / 2, 0.55, -0.12), V(sx * 0.5, 0.72, -0.1), 0.03);
-  // Phase 7: exposed shoulder lift actuators (lower / mid): cage flank -> yoke above the arm socket
-  if (t !== 'u') for (const sx of [1, -1]) b.piston(V(sx * (cw / 2 + 0.01), 0.5, 0.09), V(sx * 0.47, 0.83, 0.07), 0.026 * k, t === 'm' ? 'trim' : 'frame');
 
+  // ---- core cradle + tier detail
+  const cz = C.z - CORE_RECESS;
   if (t === 'u') {
-    // tidy: glow strips on the cage sides, sensor LED, spine cover strip
-    for (const sx of [1, -1]) b.add('glow', box(0.02, 0.24, 0.02), sx * (rx + 0.02), 0.64, 0.06, 0, 0, 0, false);
-    b.add('trim', box(cw + 0.06, 0.02, 0.28), 0, 0.875, -0.02, 0, 0, 0, false);
-    b.add('glow', box(0.02, 0.5, 0.02), 0, 0.55, -0.135, 0, 0, 0, false);
-    b.add('glow', sph(0.022, 6, 4), 0.14, 0.8, 0.05, 0, 0, 0, false);
+    // deep housing (cup) + thin collar ring + glow strips; spine cover strip
+    b.add('inner', cyl(0.17, 0.15, 0.12, 12), C.x, C.y, cz - 0.12, Math.PI / 2, 0, 0); // housing back
+    b.add('trim', torus(0.16, 0.014, 4, 16), C.x, C.y, cz + 0.04, 0, 0, 0, false);
+    for (const sx of [1, -1]) {
+      b.add('glow', box(0.018, 0.22, 0.02), sx * (cw / 2 + 0.01), 0.66, 0.05, 0, 0, 0, false);
+      b.rod('trim', V(sx * 0.15, C.y, cz), V(sx * cw * 0.4, C.y + 0.18, 0.02), 0.022, 6); // housing mounts
+    }
+    b.add('glow', box(0.02, 0.5, 0.02), 0, 0.55, -0.145, 0, 0, 0, false);
   } else if (t === 'm') {
+    // industrial protective frame: thick octagonal rim, four bolted mounting lugs, flanged power pipes
+    b.add('trim', torus(0.165, 0.035, 4, 8), C.x, C.y, cz + 0.03, 0, 0, Math.PI / 8);
+    b.add('inner', cyl(0.16, 0.16, 0.1, 8), C.x, C.y, cz - 0.1, Math.PI / 2, Math.PI / 8, 0);
+    for (let i = 0; i < 4; i++) {
+      const a = Math.PI / 4 + (i * Math.PI) / 2;
+      b.add('frame', bbox(0.07, 0.07, 0.09, 0.012), C.x + Math.cos(a) * 0.2, C.y + Math.sin(a) * 0.2, cz + 0.0, 0, 0, a);
+      b.bolts('rod', [[C.x + Math.cos(a) * 0.2, C.y + Math.sin(a) * 0.2, cz + 0.05]], 'z', 0.014);
+    }
+    for (const sx of [1, -1]) {
+      b.conduit('frame', [V(sx * 0.17, C.y - 0.04, cz), V(sx * 0.26, C.y - 0.02, 0.1), V(sx * cw * 0.42, C.y + 0.16, 0.0), V(sx * 0.44, 0.7, -0.02)], 0.028, 'trim', 3);
+      b.conduit('rubber', [V(sx * 0.1, C.y - 0.15, cz - 0.02), V(sx * 0.12, 0.22, 0.06), V(sx * 0.08, 0.12, 0.02)], 0.02, 'trim', 1, 8);
+    }
     // roll bar over the shoulders with two work lamps, hydraulic lines
     b.hose('frame', [V(-0.3, 0.5, -0.17), V(-0.34, 0.95, -0.2), V(-0.18, 1.08, -0.2), V(0.18, 1.08, -0.2), V(0.34, 0.95, -0.2), V(0.3, 0.5, -0.17)], 0.028, 16);
     for (const sx of [1, -1]) {
       b.add('frame', bbox(0.09, 0.07, 0.08, 0.012), sx * 0.24, 1.07, -0.15);
       b.add('lamp', cylZ(0.028, 0.02, 8), sx * 0.24, 1.07, -0.105, 0, 0, 0, false);
     }
-    b.hose('rubber', [V(0.12, 0.16, -0.12), V(cw / 2 + 0.05, 0.45, -0.06), V(0.44, 0.74, 0.04)], 0.02);
-    b.hose('rubber', [V(-0.12, 0.16, -0.12), V(-cw / 2 - 0.05, 0.45, -0.06), V(-0.44, 0.74, 0.04)], 0.02);
   } else {
-    // salvage: cables, a strapped junk battery, a mismatched brace pipe
-    b.hose('rubber', [V(0.1, 0.22, -0.12), V(cw / 2 + 0.06, 0.5, -0.04), V(0.42, 0.76, 0.06)], 0.022);
-    b.hose('rubber', [V(-0.05, 0.3, 0.12), V(-0.2, 0.4, 0.18), V(-cw / 2 - 0.02, 0.62, 0.13)], 0.018);
+    // open scrap cradle: clamp ring + strap struts to the cage, bare energy conduits + loose cables
+    b.add('frame', torus(0.13, 0.02, 4, 10), C.x, C.y, cz + 0.02, 0, 0, 0.2);
+    for (const a of [0.5, 2.4, 4.3]) b.rod('frame', V(C.x + Math.cos(a) * 0.13, C.y + Math.sin(a) * 0.13, cz + 0.02), V(Math.cos(a) * cw * 0.36, C.y + Math.sin(a) * 0.2 + 0.08, 0.02), 0.014, 4);
+    b.hose('glow', [V(0.05, C.y + 0.1, cz), V(0.12, C.y + 0.24, 0.08), V(0.3, 0.7, 0.02), V(0.44, 0.76, 0.0)], 0.011, 10);
+    b.hose('glow', [V(-0.06, C.y - 0.1, cz), V(-0.1, 0.24, 0.05), V(-0.04, 0.12, -0.04)], 0.01, 8);
+    b.hose('rubber', [V(0.1, 0.22, -0.12), V(cw / 2 + 0.06, 0.5, -0.04), V(0.42, 0.76, 0.06)], 0.02);
+    b.hose('rubber', [V(-0.09, C.y + 0.02, cz), V(-0.2, C.y + 0.1, 0.15), V(-cw / 2 - 0.02, 0.66, 0.1)], 0.017);
     b.hose('inner', [V(0.04, 0.86, -0.12), V(0.18, 0.7, -0.2), V(0.12, 0.3, -0.16)], 0.014);
     b.add('rust', bbox(0.14, 0.18, 0.1, 0.01), -0.12, 0.62, -0.17, 0, 0.2, 0.1);
-    b.add('rod', box(0.16, 0.015, 0.11), -0.12, 0.66, -0.17, 0, 0.2, 0.1, false);
-    b.rod('trim', V(-cw / 2, 0.47, 0.1), V(0.06, 0.84, 0.12), 0.016, 5);
+    b.rod('trim', V(-cw / 2, 0.47, 0.1), V(0.06, 0.84, 0.12), 0.015, 5);
   }
 }
 
@@ -223,19 +290,18 @@ const outfitKey = (o: Outfit | undefined) => (o ? ':' + o : '');
 /** Outfit marks painted / bolted onto a chest plate (part of the plate: they leave with it). */
 function chestMarks(b: Bucket, o: Outfit | undefined, sx: number, half: number, y0: number, H: number, zf: number) {
   if (o === 'thug') {
-    // red war-paint slash across the breastplate + a row of rivet spikes along the top edge
     b.add('paint', box(0.07, H * 1.05, 0.02), sx * half * 0.5, y0 + H * 0.5, zf + 0.025, 0, 0, sx * 0.55, false);
     for (let i = 0; i < 3; i++) b.add('rod', new THREE.ConeGeometry(0.022, 0.07, 5), sx * (0.1 + i * half * 0.3), y0 + H - 0.02, zf - 0.02, 0.9, 0, 0, false);
   } else if (o === 'vigilante' && sx > 0) {
-    b.add('paint', box(0.06, H * 0.95, 0.02), sx * half * 0.42, y0 + H * 0.5, zf + 0.025, 0, 0, 0, false); // white vertical stripe
+    b.add('paint', box(0.06, H * 0.95, 0.02), sx * half * 0.42, y0 + H * 0.5, zf + 0.025, 0, 0, 0, false);
   } else if (o === 'laborer') {
     b.add('paint', box(half * 0.9, 0.07, 0.02), sx * half * 0.5, y0 + H * 0.35, zf + 0.03, 0, 0, 0, false);
-    b.add('rod', box(half * 0.9, 0.022, 0.024), sx * half * 0.5, y0 + H * 0.35, zf + 0.035, 0, 0, 0, false); // reflective band
+    b.add('rod', box(half * 0.9, 0.022, 0.024), sx * half * 0.5, y0 + H * 0.35, zf + 0.035, 0, 0, 0, false);
   } else if (o === 'citizen') {
     b.add('gold', box(0.02, H * 0.8, 0.02), sx * (half - 0.08), y0 + H * 0.5, zf - 0.02, 0, 0, 0, false);
   } else if (o === 'resident' && sx < 0) {
-    b.add('cloth', bbox(half * 0.55, H * 0.5, 0.02, 0.006), sx * half * 0.45, y0 + H * 0.45, zf + 0.03, 0.05, 0, 0.12); // patched rag
-    b.add('rubber', box(half * 0.75, 0.025, 0.03), sx * half * 0.45, y0 + H * 0.62, zf + 0.04, 0, 0, 0.12, false); // strap
+    b.add('cloth', bbox(half * 0.55, H * 0.5, 0.02, 0.006), sx * half * 0.45, y0 + H * 0.45, zf + 0.03, 0.05, 0, 0.12);
+    b.add('rubber', box(half * 0.75, 0.025, 0.03), sx * half * 0.45, y0 + H * 0.62, zf + 0.04, 0, 0, 0.12, false);
   }
 }
 
@@ -253,62 +319,77 @@ function padMarks(b: Bucket, o: Outfit | undefined, sx: number, top: THREE.Vecto
   }
 }
 
+/** Chest silhouette (robot's left half, std width): V-taper from the shoulder line to the sternum. */
+const PEC: P2[] = [[0.06, 0.6], [0.06, 0.9], [0.3, 0.935], [0.43, 0.87], [0.46, 0.73], [0.36, 0.59], [0.2, 0.555]];
+/** Pectoral plate centre z (front surface ≈ z + depth / 2). */
+const PEC_Z = (D: TorsoDims) => 0.25 * D.d;
+
 // ------------------------------------------------------------------ LOWER: layered scrap sheets over an exposed frame
 function lowerArmor(torso: THREE.Group, pal: Palette, key: string, D: TorsoDims, kind: TorsoKind, o: Outfit | undefined) {
   const half = D.chestW / 2;
   const H = D.chestH;
-  const y0 = 0.48, y1 = y0 + H, ym = (y0 + y1) / 2;
-  const zf = D.chestD / 2;
+  const y0 = 0.5, y1 = 0.92, ym = (y0 + y1) / 2;
+  const zf = PEC_Z(D) + 0.05;
   const ps = padK(D);
   const ok = key + outfitKey(o);
+  const W = D.w;
+  const C = SOCKET_LAYOUT.core;
 
   plate(torso, pal, ok + ':collar', V(0, y1 + 0.03, 0), { id: 'collar', region: 'torso', zone: 'chestOuter', order: 1 }, (b) => {
     // bent gorget sheets around the neck + pipe ring, bolted to the yoke
-    b.add('armor2', prism([[-0.17, 0], [0.13, 0], [0.18, 0.06], [-0.17, 0.09]], D.chestW * 0.44, 0.01), 0.02, y1 - 0.02, -0.02, 0, 0.05, 0.04);
-    b.add('trim', torus(0.16, 0.032, 6, 14), 0, y1 + 0.07, -0.01, Math.PI / 2, 0, 0);
-    b.add('armor', prism([[0, 0], [0.1, -0.02], [0.12, 0.06], [0, 0.09]], D.chestW * 0.46), -0.06, y1 - 0.07, zf - 0.04, 0, 0, -0.05);
+    fside(b, 'armor2', [[-0.17, 0], [0.13, 0], [0.18, 0.06], [-0.17, 0.09]].map(([z, y]) => [z - 0.02, y + y1 - 0.02] as P2), 0.44 * W, 0.02, 0.012, 0, 0.05, 0.04);
+    b.add('trim', torus(0.16, 0.03, 5, 12), 0, y1 + 0.07, -0.01, Math.PI / 2, 0, 0);
+    fplate(b, 'armor', [[-0.2, y1 - 0.06], [0.16, y1 - 0.08], [0.2, y1 + 0.02], [-0.14, y1 + 0.04]], 0.04, zf - 0.04, 0.012, -0.5, 0, -0.05);
     b.bolts('trim', [[-0.26, y1 + 0.07, 0.08], [0.28, y1 + 0.07, 0.06], [0.26, y1 + 0.07, -0.16]], 'y', 0.017);
     if (o === 'thug') for (const sx of [1, -1]) b.add('rod', new THREE.ConeGeometry(0.025, 0.1, 5), sx * 0.2, y1 + 0.1, -0.06, -0.3, 0, -sx * 0.4, false);
   });
 
   for (const sx of [1, -1] as const) {
     const id = sx > 0 ? 'chest.L' : 'chest.R';
-    plate(torso, pal, `${ok}:${id}`, V(sx * half * 0.55, ym, zf * 0.5), { id, region: 'torso', zone: 'chest', order: 0 }, (b) => {
-      const x = sx * (half / 2 + 0.03), w = half - 0.07;
-      // pec plate (upper half, leans forward, angled a little outward) over a recessed rib plate;
-      // the dark gap between them shows the rib cage behind
-      b.add('armor', prism([[-0.12, H * 0.46], [zf - 0.04, H * 0.42], [zf, H * 0.72], [zf - 0.07, H - 0.01], [-0.02, H + 0.03], [-0.12, H - 0.03]], w, 0.012), x, y0, 0, 0, -sx * 0.1, sx * 0.03);
-      b.add('armor2', bbox(w * 0.84, H * 0.32, zf * 1.1, 0.012), x - sx * 0.02, y0 + H * 0.2, zf * 0.38, 0.08, 0, 0);
-      b.add('inner', box(w * 0.9, 0.05, 0.03), x, y0 + H * 0.4, zf - 0.08, 0, 0, 0, false);
-      for (let i = 0; i < 3; i++) b.add('frame', box(0.018, H * 0.28, 0.02), x + sx * (i - 1) * w * 0.28, y0 + H * 0.2, zf * 0.93 + 0.012, 0.08, 0, 0, false); // rib ridges
+    plate(torso, pal, `${ok}:${id}`, V(sx * 0.26 * W, 0.75, zf), { id, region: 'torso', zone: 'chest', order: 0 }, (b) => {
       if (sx > 0) {
-        // two overlapping scrap sheets bolted at odd angles + weld bead
-        b.add('armor2', bbox(w * 0.95, H * 0.62, 0.035, 0.006), sx * (half * 0.52), y0 + H * 0.6, zf + 0.0, -0.12, -sx * 0.14, sx * 0.05);
-        b.add('rust', bbox(w * 0.6, H * 0.34, 0.03, 0.005), sx * (half * 0.66), y0 + H * 0.22, zf - 0.04, 0.12, -sx * 0.1, -sx * 0.12);
-        b.add('trim', box(w * 0.9, 0.012, 0.014), sx * (half * 0.52), y0 + H * 0.31, zf + 0.012, -0.12, -sx * 0.14, sx * 0.05, false);
-        b.bolts('trim', [[sx * 0.12, y1 - 0.06, zf + 0.0], [sx * (half - 0.08), y1 - 0.1, zf - 0.04], [sx * 0.14, y0 + H * 0.36, zf + 0.02]]);
+        // two overlapping bent sheets (a big pec sheet + a skewed lower sheet) with a weld seam
+        fplate(b, 'armor', mx(sw(PEC, W), sx), 0.05, zf - 0.02, 0.018, -0.1, -sx * 0.12, 0, 0.02);
+        fplate(b, 'armor2', mx(sw([[0.12, 0.56], [0.4, 0.62], [0.42, 0.72], [0.16, 0.7]], W), sx), 0.03, zf + 0.03, 0.01, 0.12, -sx * 0.18, sx * 0.06);
+        b.add('trim', box(0.28 * W, 0.014, 0.016), sx * 0.27 * W, 0.705, zf + 0.05, 0.12, -sx * 0.18, sx * 0.06, false); // weld bead
+        b.bolts('trim', [[sx * 0.1, 0.88, zf + 0.02], [sx * 0.4 * W, 0.84, zf - 0.02], [sx * 0.3 * W, 0.6, zf + 0.04]]);
       } else {
-        // curved fender shell wrapped around the outer front corner + a riveted patch
-        b.add('rust', arcY(half * 0.62, half * 0.62 + 0.04, 0.15, 1.4, H * 0.85), sx * 0.1, ym + 0.02, -0.06, 0, Math.PI, 0);
-        b.add('armor2', bbox(0.2, 0.15, 0.03, 0.006), sx * half * 0.36, ym + 0.1, zf + 0.0, -0.1, 0.2, 0.14);
-        b.bolts('trim', [[sx * half * 0.3, ym + 0.16, zf + 0.02], [sx * half * 0.45, ym + 0.05, zf + 0.02]]);
+        // curved fender shell wrapped round the outer front corner + a riveted patch
+        b.add('rust', arcY(0.36 * W, 0.4 * W, 0.2, 1.35, 0.34, 7), sx * 0.06, ym + 0.04, -0.08, 0, Math.PI, 0);
+        fplate(b, 'armor', mx(sw([[0.06, 0.66], [0.06, 0.9], [0.26, 0.93], [0.3, 0.7]], W), sx), 0.04, zf - 0.01, 0.015, -0.08, -sx * 0.1, 0);
+        fplate(b, 'armor2', mx([[0.1, 0.72], [0.24, 0.7], [0.25, 0.84], [0.12, 0.85]], sx), 0.025, zf + 0.03, 0.008, -0.1, 0.2, 0.14);
+        b.bolts('trim', [[sx * 0.12, 0.83, zf + 0.04], [sx * 0.22, 0.74, zf + 0.04]]);
       }
       // side rib plate: open frame visible between it and the breastplate
-      b.add(sx > 0 ? 'armor2' : 'armor', bbox(0.05, H * 0.8, D.chestD * 0.55, 0.01), sx * (half + 0.0), ym - 0.02, -0.06, 0, 0, sx * 0.08);
-      chestMarks(b, o, sx, half, y0, H, zf);
+      fside(b, sx > 0 ? 'armor2' : 'armor', [[-0.18, 0.56], [0.12, 0.58], [0.16, 0.86], [-0.16, 0.88]], 0.05, sx * (half - 0.02) * 0.92, 0.01, 0, 0, sx * 0.08);
+      chestMarks(b, o, sx, half * 0.8, y0 + 0.05, H * 0.9, zf + 0.02);
     });
   }
 
+  // ---- core guards: improvised scrap tacked BESIDE the exposed core (incomplete, asymmetric)
+  const czf = C.z + 0.06;
+  plate(torso, pal, ok + ':guard.L', V(0.13, C.y, czf), { id: 'guard.L', region: 'torso', zone: 'chest', order: 1 }, (b) => {
+    // crooked bent sheet with a notch: the core still shows through the gap next to it
+    fplate(b, 'rust', [[0.03, 0.49], [0.07, 0.58], [0.23, 0.57], [0.25, 0.36], [0.18, 0.27], [0.1, 0.29], [0.115, 0.43]], 0.022, czf, 0.006, 0.05, -0.3, 0.06);
+    fplate(b, 'armor2', [[0.2, 0.3], [0.26, 0.33], [0.26, 0.52], [0.21, 0.55]], 0.02, czf - 0.04, 0.005, 0, -0.9, 0); // folded edge
+    for (const [x, y] of [[0.08, 0.56], [0.22, 0.54], [0.2, 0.3]] as P2[]) b.add('trim', sph(0.016, 5, 4), x, y, czf + 0.02, 0, 0, 0, false); // tack welds
+  });
+  plate(torso, pal, ok + ':guard.R', V(-0.13, C.y + 0.04, czf), { id: 'guard.R', region: 'torso', zone: 'chest', order: 2 }, (b) => {
+    // small riveted patch high on the right + a bent strap bar running down past the core
+    fplate(b, 'armor', [[-0.05, 0.47], [-0.06, 0.58], [-0.21, 0.57], [-0.2, 0.45]], 0.022, czf, 0.006, -0.1, 0.25, -0.08);
+    b.rod('trim', V(-0.1, 0.55, czf + 0.01), V(-0.17, 0.27, czf - 0.02), 0.012, 4);
+    b.bolts('trim', [[-0.08, 0.55, czf + 0.02], [-0.18, 0.55, czf + 0.02], [-0.18, 0.48, czf + 0.02], [-0.17, 0.28, czf]], 'z', 0.013);
+  });
+
   const zb = -D.chestD / 2;
   plate(torso, pal, ok + ':back', V(0, ym, zb), { id: 'back', region: 'back', zone: 'back', order: 0 }, (b) => {
-    b.add('armor', bbox(D.chestW - 0.24, H + 0.04, 0.1, 0.015), 0, ym + 0.02, zb + 0.07, 0, 0, 0.03);
-    b.add('armor2', bbox(D.chestW * 0.4, H * 0.55, 0.04, 0.008), -half * 0.3, ym + 0.08, zb + 0.0, 0.05, 0, -0.08);
+    fplate(b, 'armor', sw([[-0.3, 0.52], [0.3, 0.52], [0.38, 0.8], [0.3, 0.93], [-0.3, 0.93], [-0.38, 0.8]], W), 0.09, zb + 0.07, 0.02, 0, 0, 0.03, 0, 0.02);
+    fplate(b, 'armor2', [[-0.34, 0.62], [-0.06, 0.6], [-0.04, 0.84], [-0.3, 0.86]], 0.04, zb + 0.0, 0.01, 0.05, Math.PI, -0.08);
     // strapped gas bottle, vents, exhaust pipe
     b.add('rust', cyl(0.08, 0.08, H * 0.95, 9), half * 0.45, ym, zb - 0.05);
     b.add('rust', sph(0.08, 9, 5), half * 0.45, ym + H * 0.47, zb - 0.05, 0, 0, 0, true, 1, 0.6, 1);
     for (const dy of [-0.1, 0.1]) b.add('trim', box(0.19, 0.022, 0.19), half * 0.45, ym + dy, zb - 0.04, 0, 0, 0, false);
-    for (let i = 0; i < 3; i++) b.add('inner', box(0.15, 0.022, 0.02), -half * 0.32, ym - 0.04 - i * 0.05, zb + 0.015, 0, 0, 0, false);
-    b.hose('trim', [V(-half * 0.3, ym - 0.12, zb - 0.0), V(-half * 0.44, ym + 0.12, zb - 0.08), V(-half * 0.42, y1 + 0.18, zb - 0.06)], 0.032, 8);
+    b.hose('trim', [V(-half * 0.3, ym - 0.12, zb - 0.0), V(-half * 0.44, ym + 0.12, zb - 0.08), V(-half * 0.42, y1 + 0.18, zb - 0.06)], 0.03, 8);
   });
 
   for (const sx of [1, -1] as const) {
@@ -322,19 +403,19 @@ function lowerArmor(torso: THREE.Group, pal: Palette, key: string, D: TorsoDims,
         // half oil drum riding over the shoulder joint, rolled bands, a lower lame, yoke bracket
         const r = 0.23 * ps, cx = j.x + sx * 0.05, cy = j.y + 0.03;
         const [a0, a1] = shArc(sx, 0.55, 2.45);
-        b.add('rust', arcZ(r - 0.03, r, a0, a1, d, 10), cx, cy, 0);
-        for (const z of [-d * 0.38, d * 0.38]) b.add('trim', arcZ(r, r + 0.018, a0, a1, 0.03, 10), cx, cy, z);
+        b.add('rust', arcZ(r - 0.03, r, a0, a1, d, 9), cx, cy, 0);
+        for (const z of [-d * 0.38, d * 0.38]) b.add('trim', arcZ(r, r + 0.018, a0, a1, 0.03, 9), cx, cy, z);
         const [c0, c1] = shArc(sx, 1.15, 0.45);
-        b.add('armor', arcZ(r * 0.92 - 0.025, r * 0.92, c0, c1, d * 0.86, 6), cx + sx * 0.04, cy - 0.11, 0);
-        b.add('frame', bbox(0.12, 0.05, 0.16, 0.01), j.x - sx * 0.12, j.y + r * 0.7, 0);
-        b.add('paint', box(0.07, 0.012, d * 0.5), cx + sx * r * 0.42, cy + r * 0.92, 0, 0, 0, -sx * 0.42, false);
+        b.add('armor', arcZ(r * 0.92 - 0.025, r * 0.92, c0, c1, d * 0.86, 5), cx + sx * 0.04, cy - 0.11, 0);
+        b.add('trim', bbox(0.12, 0.05, 0.16, 0.01), j.x - sx * 0.12, j.y + r * 0.7, 0);
         top = V(cx, cy + r, 0);
       } else {
-        // stacked bent sheets cascading down the outside like lames, each a bit askew
-        const L: [number, number, number, number][] = [[0.0, 0.2, 0.22, 1.0], [0.12, 0.09, 0.7, 0.88], [0.19, -0.05, 1.1, 0.74]];
-        L.forEach(([dx, dy, rz, s], i) => b.add(i === 1 ? 'armor2' : 'armor', bbox(0.36 * ps * s, 0.045, d * s, 0.012), j.x + sx * dx * ps, j.y + dy * ps, (i - 1) * 0.02, 0.04 * (i - 1), 0.05 * i, -sx * rz));
+        // stacked bent sheets cascading down the outside like lames, each a bit askew (faceted)
+        const LM: [number, number, number, number][] = [[0.0, 0.2, 0.22, 1.0], [0.12, 0.09, 0.7, 0.88], [0.19, -0.05, 1.1, 0.74]];
+        LM.forEach(([dx, dy, rz, s], i) => b.add(i === 1 ? 'armor2' : 'armor',
+          facet([[-0.18 * ps * s, -0.022], [0.18 * ps * s, -0.022], [0.15 * ps * s, 0.022], [-0.15 * ps * s, 0.022]], d * s, 0.01, { back: 0.01 }),
+          j.x + sx * dx * ps, j.y + dy * ps, (i - 1) * 0.02, 0.04 * (i - 1), 0.05 * i, -sx * rz));
         b.bolts('trim', [[j.x + sx * 0.02, j.y + 0.235 * ps, 0.12], [j.x - sx * 0.06, j.y + 0.22 * ps, -0.14]], 'y', 0.018);
-        b.add('rust', box(0.16 * ps, 0.05, 0.02), j.x + sx * 0.12 * ps, j.y + 0.08 * ps, d * 0.45, 0, 0, -sx * 0.7, false);
         top = V(j.x, j.y + 0.23 * ps, 0);
       }
       if (kind === 'heavy') b.add('armor2', bbox(0.3 * ps, 0.05, d * 0.8, 0.012), j.x + sx * 0.24 * ps, j.y - 0.14 * ps, 0, 0, 0, -sx * 1.35);
@@ -342,19 +423,19 @@ function lowerArmor(torso: THREE.Group, pal: Palette, key: string, D: TorsoDims,
     });
   }
 
-  // segmented scrap lames over the waist (waist pistons stay visible at the sides)
-  plate(torso, pal, ok + ':abdomen', V(0, 0.33, 0.02), { id: 'abdomen', region: 'torso', zone: 'pelvis', order: 1 }, (b) => {
-    b.add('armor2', bbox(D.chestW * 0.42, 0.1, D.chestD * 0.56, 0.015), 0.02, 0.41, -0.02, -0.06, 0.05, 0);
-    b.add('armor', bbox(D.chestW * 0.36, 0.09, D.chestD * 0.5, 0.015), -0.01, 0.31, 0.0, -0.1, -0.04, 0.03);
-    b.add('rust', bbox(0.08, 0.15, D.chestD * 0.45, 0.01), -D.chestW * 0.22, 0.34, -0.02, 0, 0, -0.12);
-    b.bolts('trim', [[0.14, 0.42, D.chestD * 0.28], [-0.12, 0.32, D.chestD * 0.25]], 'z', 0.014);
+  // segmented scrap lames down the long abdomen (waist rams stay visible at the sides)
+  plate(torso, pal, ok + ':abdomen', V(0, 0.28, 0.06), { id: 'abdomen', region: 'torso', zone: 'pelvis', order: 1 }, (b) => {
+    fplate(b, 'armor2', sw([[-0.15, 0.3], [0.17, 0.29], [0.15, 0.37], [-0.13, 0.38]], W), 0.05, 0.2 * D.d, 0.012, -0.08, 0.05, 0);
+    fplate(b, 'armor', sw([[-0.14, 0.2], [0.14, 0.21], [0.12, 0.28], [-0.12, 0.28]], W), 0.05, 0.19 * D.d, 0.012, -0.12, -0.04, 0.03);
+    fplate(b, 'armor2', [[-0.11, 0.12], [0.1, 0.12], [0.08, 0.18], [-0.09, 0.19]], 0.04, 0.17 * D.d, 0.01, -0.15, 0, -0.04);
+    b.add('rust', bbox(0.06, 0.2, 0.24, 0.01), -0.17 * W, 0.28, 0.0, 0, 0, -0.1);
+    b.bolts('trim', [[0.14, 0.34, 0.22 * D.d], [-0.12, 0.24, 0.21 * D.d]], 'z', 0.014);
   });
   if (D.skirt) {
-    plate(torso, pal, ok + ':skirt', V(0, 0.08, 0.14), { id: 'skirt', region: 'torso', zone: 'pelvis', order: 0 }, (b) => {
-      b.add('armor', bbox(0.22, 0.24, 0.04, 0.008), 0.1, 0.07, D.chestD * 0.38, -0.25, 0.1, 0.06);
-      b.add('rust', bbox(0.18, 0.2, 0.04, 0.008), -0.12, 0.09, D.chestD * 0.36, -0.2, -0.15, -0.1);
-      for (const sx of [1, -1]) b.rod('rod', V(sx * 0.11, 0.2, D.chestD * 0.38), V(sx * 0.11, 0.3, D.chestD * 0.33), 0.008, 4);
-      b.add('armor2', bbox(0.045, 0.22, 0.28, 0.01), D.chestW * 0.28, 0.08, 0, 0, 0, 0.22);
+    plate(torso, pal, ok + ':skirt', V(0, 0.04, 0.14), { id: 'skirt', region: 'torso', zone: 'pelvis', order: 0 }, (b) => {
+      fplate(b, 'armor', [[0.0, -0.06], [0.2, -0.05], [0.21, 0.13], [0.01, 0.14]], 0.035, D.chestD * 0.36, 0.01, -0.25, 0.1, 0.06);
+      fplate(b, 'rust', [[-0.03, -0.02], [-0.21, -0.03], [-0.2, 0.13], [-0.02, 0.14]], 0.035, D.chestD * 0.35, 0.01, -0.2, -0.15, -0.1);
+      for (const sx of [1, -1]) b.rod('trim', V(sx * 0.11, 0.16, D.chestD * 0.37), V(sx * 0.11, 0.22, D.chestD * 0.33), 0.008, 4);
     });
   }
 }
@@ -363,46 +444,56 @@ function lowerArmor(torso: THREE.Group, pal: Palette, key: string, D: TorsoDims,
 function midArmor(torso: THREE.Group, pal: Palette, key: string, D: TorsoDims, kind: TorsoKind, o: Outfit | undefined) {
   const half = D.chestW / 2;
   const H = D.chestH;
-  const y0 = 0.48, y1 = y0 + H, ym = (y0 + y1) / 2;
-  const zf = D.chestD / 2;
+  const y0 = 0.5, y1 = 0.92, ym = (y0 + y1) / 2;
+  const zf = PEC_Z(D) + 0.06;
   const ok = key + outfitKey(o);
+  const W = D.w;
+  const C = SOCKET_LAYOUT.core;
 
   plate(torso, pal, ok + ':collar', V(0, y1 + 0.05, 0), { id: 'collar', region: 'torso', zone: 'chestOuter', order: 1 }, (b) => {
-    // sloped engine-hood collar (top face catches the light from the 45° camera)
-    b.add('armor', prism([[-zf * 0.7, 0], [zf - 0.04, 0], [zf * 0.5, 0.1], [-zf * 0.55, 0.13]], D.chestW * 0.56, 0.02), 0, y1 - 0.02, -0.02);
-    b.add('armor2', bbox(D.chestW * 0.78, 0.05, D.chestD * 0.7, 0.015), 0, y1 - 0.02, -0.04);
-    b.add('hazard', box(D.chestW * 0.5, 0.045, 0.02), 0, y1 + 0.02, zf - 0.03, 0, 0, 0, false);
+    // sloped engine-hood collar (top facets catch the light from the 45° camera)
+    fside(b, 'armor', [[-0.24, y1 - 0.02], [0.26, y1 - 0.02], [0.17, y1 + 0.08], [-0.2, y1 + 0.11]], 0.62 * W, 0, 0.025);
+    b.add('hazard', box(0.5 * W, 0.04, 0.02), 0, y1 + 0.03, 0.25, -0.75, 0, 0, false);
     b.add('inner', cyl(0.13, 0.15, 0.05, 12), 0, y1 + 0.12, -0.03);
     for (const sx of [1, -1]) {
-      b.add('trim', bbox(0.1, 0.08, 0.08, 0.015), sx * half * 0.6, y1 + 0.1, zf - 0.12);
-      b.add('lamp', cylZ(0.032, 0.02, 10), sx * half * 0.6, y1 + 0.1, zf - 0.075, 0, 0, 0, false);
+      b.add('armor', bbox(0.1, 0.08, 0.08, 0.015), sx * 0.3 * W, y1 + 0.08, 0.16);
+      b.add('lamp', cylZ(0.032, 0.02, 10), sx * 0.3 * W, y1 + 0.08, 0.205, 0, 0, 0, false);
     }
-    if (o === 'thug') for (const sx of [1, -1]) b.add('rod', new THREE.ConeGeometry(0.03, 0.12, 5), sx * 0.24, y1 + 0.14, -0.08, -0.3, 0, -sx * 0.4, false);
+    if (o === 'thug') for (const sx of [1, -1]) b.add('inner', new THREE.ConeGeometry(0.03, 0.12, 5), sx * 0.24, y1 + 0.14, -0.08, -0.3, 0, -sx * 0.4, false);
   });
 
   for (const sx of [1, -1] as const) {
     const id = sx > 0 ? 'chest.L' : 'chest.R';
-    plate(torso, pal, `${ok}:${id}`, V(sx * half * 0.55, ym, zf * 0.5), { id, region: 'torso', zone: 'chest', order: 0 }, (b) => {
-      // V-tapered block (front profile: wide at the shoulders, narrower at the waist)
-      b.add('armor', slab([[sx * 0.02, 0], [sx * (half - 0.1), 0], [sx * half, H * 0.55], [sx * (half - 0.02), H], [sx * 0.02, H]], D.chestD - 0.06, 0.03), 0, y0, -0.02);
-      // sloped upper chest plate
-      b.add('armor2', bbox(half - 0.06, 0.05, D.chestD * 0.5, 0.015), sx * (half / 2 + 0.02), y1 - 0.02, zf * 0.45, -0.45, 0, 0);
+    plate(torso, pal, `${ok}:${id}`, V(sx * 0.27 * W, 0.76, zf), { id, region: 'torso', zone: 'chest', order: 0 }, (b) => {
+      // partial chest armour: thick chamfered pec block (the core frame below stays open)
+      fplate(b, 'armor', mx(sw([[0.07, 0.62], [0.07, 0.91], [0.32, 0.94], [0.47, 0.86], [0.49, 0.7], [0.38, 0.6]], W), sx), 0.11, zf - 0.03, 0.035, -0.06, 0, 0, 0.015);
       if (sx > 0) {
-        b.add('inner', box(half * 0.6, H * 0.45, 0.02), sx * half * 0.52, y0 + H * 0.45, zf - 0.02, 0, 0, 0, false);
-        for (let i = 0; i < 4; i++) b.add('trim', box(half * 0.64, 0.022, 0.04), sx * half * 0.52, y0 + H * 0.27 + i * H * 0.12, zf, -0.4, 0, 0, false);
+        // intake grille: louvres across the block
+        for (let i = 0; i < 4; i++) b.add('trim', box(0.24 * W, 0.022, 0.035), sx * 0.26 * W, 0.66 + i * 0.055, zf + 0.04, -0.4, 0, 0, false);
       } else {
-        b.add('armor2', bbox(half * 0.62, H * 0.5, 0.04, 0.01), sx * half * 0.52, y0 + H * 0.45, zf - 0.01);
-        b.bolts('trim', [[sx * half * 0.26, y0 + H * 0.66, zf + 0.012], [sx * half * 0.78, y0 + H * 0.66, zf + 0.012], [sx * half * 0.26, y0 + H * 0.24, zf + 0.012], [sx * half * 0.78, y0 + H * 0.24, zf + 0.012]]);
+        fplate(b, 'armor2', mx(sw([[0.14, 0.66], [0.38, 0.66], [0.38, 0.84], [0.14, 0.84]], W), sx), 0.03, zf + 0.04, 0.01);
+        b.bolts('trim', [[sx * 0.17 * W, 0.82, zf + 0.06], [sx * 0.35 * W, 0.82, zf + 0.06], [sx * 0.17 * W, 0.68, zf + 0.06], [sx * 0.35 * W, 0.68, zf + 0.06]]);
       }
-      b.add('hazard', box(half - 0.12, 0.045, 0.02), sx * (half / 2 - 0.02), y0 + 0.05, zf - 0.02, 0, 0, 0, false);
-      b.add('armor2', bbox(0.07, H * 0.75, D.chestD * 0.62, 0.015), sx * (half + 0.02), ym + 0.02, -0.03, 0, 0, sx * 0.06);
-      chestMarks(b, o, sx, half, y0, H, zf);
+      b.add('hazard', box(0.3 * W, 0.04, 0.02), sx * 0.26 * W, 0.625, zf + 0.025, 0, 0, sx * 0.05, false);
+      fside(b, 'armor', [[-0.22, 0.58], [0.14, 0.6], [0.16, 0.88], [-0.2, 0.9]], 0.07, sx * (half + 0.01), 0.015, 0, 0, sx * 0.06);
+      chestMarks(b, o, sx, half * 0.8, y0 + 0.08, H * 0.85, zf + 0.03);
+    });
+  }
+
+  // ---- core guards: heavy blast shutters; the slit between them shows the core light
+  const czf = C.z + 0.07;
+  for (const sx of [1, -1] as const) {
+    const id = sx > 0 ? 'guard.L' : 'guard.R';
+    plate(torso, pal, `${ok}:${id}`, V(sx * 0.14, C.y, czf), { id, region: 'torso', zone: 'chest', order: sx > 0 ? 1 : 2 }, (b) => {
+      fplate(b, 'armor2', mx([[0.036, 0.27], [0.036, 0.58], [0.19, 0.61], [0.25, 0.53], [0.25, 0.32], [0.19, 0.25]], sx), 0.09, czf, 0.025, 0, 0, 0, 0, 0.01);
+      for (let i = 0; i < 3; i++) b.add('trim', box(0.16, 0.018, 0.02), sx * 0.15, 0.33 + i * 0.1, czf + 0.046, 0, 0, 0, false); // armour ribs
+      b.bolts('trim', [[sx * 0.065, 0.29, czf + 0.046], [sx * 0.065, 0.56, czf + 0.046], [sx * 0.22, 0.34, czf + 0.046], [sx * 0.22, 0.51, czf + 0.046]], 'z', 0.014);
     });
   }
 
   const zb = -D.chestD / 2;
   plate(torso, pal, ok + ':back', V(0, ym, zb), { id: 'back', region: 'back', zone: 'back', order: 0 }, (b) => {
-    b.add('armor', bbox(D.chestW - 0.14, H + 0.14, 0.2, 0.04), 0, ym + 0.02, zb + 0.06);
+    fplate(b, 'armor', sw([[-0.38, 0.5], [0.38, 0.5], [0.44, 0.84], [0.36, 0.97], [-0.36, 0.97], [-0.44, 0.84]], W), 0.2, zb + 0.06, 0.04, 0, Math.PI, 0);
     for (let i = 0; i < 6; i++) b.add('trim', box(0.022, H * 0.7, 0.07), -half * 0.5 + i * half * 0.2, ym, zb - 0.06, 0, 0, 0, false);
     for (const sx of [1, -1]) {
       b.add('trim', cyl(0.045, 0.055, H + 0.34, 8), sx * half * 0.7, ym + 0.17, zb - 0.02);
@@ -419,72 +510,86 @@ function midArmor(torso: THREE.Group, pal: Palette, key: string, D: TorsoDims, k
       const d = D.padD;
       // heavy block pauldron seated on the joint: sloped top (front profile), deep outer face, lower lame
       const ps = Math.min(padK(D), 1.12);
-      const P = (x: number, y: number): [number, number] => [j.x + sx * x * ps, j.y + y * ps];
-      b.add('armor', slab([P(-0.08, 0.17), P(0.08, 0.24), P(0.22, 0.2), P(0.27, 0.08), P(0.26, -0.1), P(0.1, -0.05), P(-0.06, 0.06)], d, 0.04), 0, 0, 0);
-      b.add('armor2', slab([P(0.12, -0.07), P(0.28, -0.12), P(0.27, -0.27), P(0.15, -0.25)], d * 0.84, 0.02), 0, 0, 0);
-      b.add('inner', box(0.02, 0.1 * ps, d * 0.7), j.x + sx * 0.272 * ps, j.y - 0.01 * ps, 0, 0, 0, 0, false); // seam
+      const P = (x: number, y: number): P2 => [j.x + sx * x * ps, j.y + y * ps];
+      b.add('armor', facet([P(-0.08, 0.17), P(0.08, 0.24), P(0.22, 0.2), P(0.27, 0.08), P(0.26, -0.1), P(0.1, -0.05), P(-0.06, 0.06)], d, 0.045, { back: 0.03 }), 0, 0, 0);
+      b.add('armor2', facet([P(0.12, -0.07), P(0.28, -0.12), P(0.27, -0.27), P(0.15, -0.25)], d * 0.84, 0.02, { back: 0.02 }), 0, 0, 0);
       b.add('hazard', box(0.03, 0.1 * ps, d * 0.82), j.x + sx * 0.27 * ps, j.y + 0.12 * ps, 0, 0, 0, -sx * 0.3, false);
       b.bolts('trim', [[j.x + sx * 0.04 * ps, j.y + 0.225 * ps, d * 0.3], [j.x + sx * 0.04 * ps, j.y + 0.225 * ps, -d * 0.3], [j.x + sx * 0.16 * ps, j.y + 0.235 * ps, d * 0.3], [j.x + sx * 0.16 * ps, j.y + 0.235 * ps, -d * 0.3]], 'y', 0.02);
       if (sx > 0 && o !== 'vigilante') {
         b.add('trim', bbox(0.12, 0.09, 0.1, 0.015), j.x + sx * 0.1 * ps, j.y + 0.29 * ps, d * 0.25);
         b.add('lamp', cylZ(0.035, 0.02, 10), j.x + sx * 0.1 * ps, j.y + 0.29 * ps, d * 0.25 + 0.055, 0, 0, 0, false);
-      } else if (sx < 0) b.add('paint', box(0.09, 0.012, d * 0.7), j.x + sx * 0.1 * ps, j.y + 0.235 * ps, 0, 0, 0, sx * 0.25, false);
+      }
       if (kind === 'heavy') b.add('armor2', bbox(0.26 * ps, 0.06, d * 0.8, 0.02), j.x + sx * 0.26 * ps, j.y - 0.32 * ps, 0, 0, 0, -sx * 1.4);
       padMarks(b, o, sx, V(j.x + sx * 0.1 * ps, j.y + 0.24 * ps, 0), d);
     });
   }
 
-  plate(torso, pal, ok + ':abdomen', V(0, 0.3, 0.02), { id: 'abdomen', region: 'torso', zone: 'pelvis', order: 1 }, (b) => {
-    b.add('armor', bbox(D.chestW * 0.6, 0.12, D.chestD * 0.62, 0.03), 0, 0.39, -0.02);
-    b.add('armor2', bbox(D.chestW * 0.5, 0.1, D.chestD * 0.56, 0.03), 0, 0.27, -0.02);
-    for (const sx of [1, -1]) b.add('rust', bbox(0.07, 0.2, D.chestD * 0.36, 0.015), sx * D.chestW * 0.31, 0.32, -0.02);
+  plate(torso, pal, ok + ':abdomen', V(0, 0.26, 0.04), { id: 'abdomen', region: 'torso', zone: 'pelvis', order: 1 }, (b) => {
+    // stacked work-machine lames over the long abdomen + side guards
+    fplate(b, 'armor', sw([[-0.2, 0.25], [0.2, 0.25], [0.18, 0.33], [-0.18, 0.33]], W), 0.36 * D.d, 0.0, 0.03, 0, 0, 0, 0, 0.02);
+    fplate(b, 'armor2', sw([[-0.17, 0.15], [0.17, 0.15], [0.16, 0.23], [-0.16, 0.23]], W), 0.32 * D.d, 0.0, 0.025, 0, 0, 0, 0, 0.02);
+    for (const sx of [1, -1]) b.add('armor2', bbox(0.06, 0.2, 0.26 * D.d, 0.015), sx * 0.24 * W, 0.26, -0.02);
   });
   if (D.skirt) {
-    plate(torso, pal, ok + ':skirt', V(0, 0.06, 0.14), { id: 'skirt', region: 'torso', zone: 'pelvis', order: 0 }, (b) => {
-      b.add('armor', bbox(0.42, 0.22, 0.07, 0.02), 0, 0.05, D.chestD * 0.4, -0.18, 0, 0);
-      b.add('hazard', box(0.36, 0.05, 0.02), 0, 0.1, D.chestD * 0.4 + 0.04, -0.18, 0, 0, false);
-      for (const sx of [1, -1]) b.add('armor2', bbox(0.07, 0.22, 0.34, 0.02), sx * (D.chestW * 0.33), 0.06, 0, 0, 0, sx * 0.16);
+    plate(torso, pal, ok + ':skirt', V(0, 0.04, 0.14), { id: 'skirt', region: 'torso', zone: 'pelvis', order: 0 }, (b) => {
+      fplate(b, 'armor', [[-0.2, -0.06], [0.2, -0.06], [0.22, 0.14], [-0.22, 0.14]], 0.07, D.chestD * 0.4, 0.025, -0.18, 0, 0);
+      b.add('hazard', box(0.36, 0.045, 0.02), 0, 0.09, D.chestD * 0.4 + 0.045, -0.18, 0, 0, false);
+      for (const sx of [1, -1]) b.add('armor', bbox(0.07, 0.22, 0.34, 0.02), sx * (D.chestW * 0.3), 0.04, 0, 0, 0, sx * 0.16);
     });
   }
 }
 
-// ------------------------------------------------------------------ UPPER: refined humanoid shells
+// ------------------------------------------------------------------ UPPER: refined humanoid layered shells
 function upperArmor(torso: THREE.Group, pal: Palette, key: string, D: TorsoDims, kind: TorsoKind, o: Outfit | undefined) {
   const half = D.chestW / 2;
   const H = D.chestH;
-  const y0 = 0.48, y1 = y0 + H, ym = (y0 + y1) / 2;
-  const zf = D.chestD / 2;
+  const y0 = 0.5, y1 = 0.92, ym = (y0 + y1) / 2;
+  const zf = PEC_Z(D) + 0.05;
   const ps = padK(D);
   const ok = key + outfitKey(o);
+  const W = D.w;
+  const C = SOCKET_LAYOUT.core;
 
   plate(torso, pal, ok + ':collar', V(0, y1 + 0.03, -0.02), { id: 'collar', region: 'torso', zone: 'chestOuter', order: 1 }, (b) => {
-    b.add('armor2', cyl(0.17, 0.24, 0.08, 16), 0, y1 + 0.01, -0.02);
-    b.add('armor', arcY(0.15, 0.21, Math.PI * 1.1, Math.PI * 1.9, 0.15, 10), 0, y1 + 0.08, -0.02); // high rear collar
-    b.add(o === 'citizen' ? 'gold' : 'rust', torus(0.18, 0.013, 5, 18), 0, y1 + 0.05, -0.02, Math.PI / 2, 0, 0, false);
-    b.add('paint', box(0.045, 0.012, D.chestD * 0.5), 0, y1 + 0.05, -0.26, 0, 0, 0, false);
+    b.add('armor2', cyl(0.17, 0.24, 0.08, 12), 0, y1 + 0.01, -0.02);
+    b.add('armor', arcY(0.15, 0.21, Math.PI * 1.1, Math.PI * 1.9, 0.15, 8), 0, y1 + 0.08, -0.02); // high rear collar
+    b.add(o === 'citizen' ? 'gold' : 'rust', torus(0.18, 0.013, 4, 16), 0, y1 + 0.05, -0.02, Math.PI / 2, 0, 0, false);
   });
 
   for (const sx of [1, -1] as const) {
     const id = sx > 0 ? 'chest.L' : 'chest.R';
-    plate(torso, pal, `${ok}:${id}`, V(sx * half * 0.5, ym, zf * 0.3), { id, region: 'torso', zone: 'chest', order: 0 }, (b) => {
-      // sculpted pectoral shell (higher, narrower at the bottom) + flank shell + keel half + glow line
-      b.add('armor', ell(), sx * half * 0.46, ym + 0.07, 0.0, 0.28, -sx * 0.15, -sx * 0.18, true, half * 0.55, H * 0.52, zf * 0.88);
-      // silver collar-bone ridge along the top edge of the pectoral (bold read from the game camera)
-      b.add('armor2', bbox(half * 0.7, 0.045, 0.07, 0.015), sx * half * 0.46, y1 - 0.04, zf * 0.55, 0.35, 0, -sx * 0.12);
-      b.add('armor2', ell(12, 8), sx * (half - 0.1), ym - 0.06, -0.06, 0, 0, sx * 0.16, true, 0.11, H * 0.46, zf * 0.7);
-      b.add('rust', box(half * 0.6, 0.014, 0.03), sx * half * 0.44, ym - H * 0.06, zf * 0.72, 0.28, -sx * 0.3, -sx * 0.1, false); // pec edge inlay
-      b.add('rust', prism([[-0.02, 0], [0.06, 0.02], [0.06, H * 0.72], [-0.02, H * 0.82]], 0.045), sx * 0.03, y0 + 0.0, zf * 0.62);
-      b.add('glow', box(half * 0.4, 0.016, 0.02), sx * half * 0.5, ym - H * 0.16, zf * 0.92, 0.3, -sx * 0.35, 0, false);
-      chestMarks(b, o, sx, half * 0.9, y0 + 0.04, H * 0.85, zf * 0.86);
+    plate(torso, pal, `${ok}:${id}`, V(sx * 0.26 * W, 0.76, zf), { id, region: 'torso', zone: 'chest', order: 0 }, (b) => {
+      // layered pectoral: silver under-layer edge + white faceted top shell with a keel bulge, graphite
+      // inlay along the lower edge, flank shell flowing back under the arm
+      fplate(b, 'armor2', mx(sw(PEC, W), sx), 0.05, zf - 0.035, 0.012);
+      fplate(b, 'armor', mx(sw([[0.075, 0.62], [0.075, 0.9], [0.29, 0.925], [0.41, 0.86], [0.43, 0.74], [0.34, 0.61], [0.2, 0.585]], W), sx), 0.07, zf + 0.01, 0.035, -0.05, -sx * 0.06, 0, 0.04);
+      b.add('rust', box(0.24 * W, 0.016, 0.03), sx * 0.27 * W, 0.6, zf + 0.04, 0.1, -sx * 0.35, sx * 0.28, false);
+      b.add('glow', box(0.16 * W, 0.012, 0.02), sx * 0.27 * W, 0.625, zf + 0.05, 0.1, -sx * 0.35, sx * 0.28, false);
+      fside(b, 'armor2', [[-0.2, 0.56], [0.14, 0.6], [0.16, 0.86], [-0.18, 0.9]], 0.06, sx * (half - 0.03) * 0.95, 0.02, 0, 0, sx * 0.1);
+      chestMarks(b, o, sx, half * 0.8, y0 + 0.08, H * 0.8, zf + 0.03);
+    });
+  }
+
+  // ---- core guards: thick two-layer plastron halves; narrow seam + protective window (light leaks)
+  const czf = C.z + 0.07;
+  for (const sx of [1, -1] as const) {
+    const id = sx > 0 ? 'guard.L' : 'guard.R';
+    plate(torso, pal, `${ok}:${id}`, V(sx * 0.13, C.y, czf), { id, region: 'torso', zone: 'chest', order: sx > 0 ? 1 : 2 }, (b) => {
+      // under-layer (silver) and the outer white shell with a narrow window notch at the core
+      fplate(b, 'armor2', mx([[0.02, 0.26], [0.02, 0.6], [0.2, 0.63], [0.28, 0.52], [0.26, 0.33], [0.14, 0.23]], sx), 0.06, czf - 0.03, 0.012);
+      fplate(b, 'armor', mx([[0.013, 0.27], [0.013, 0.38], [0.034, 0.395], [0.034, 0.465], [0.013, 0.48], [0.013, 0.59], [0.18, 0.615], [0.255, 0.51], [0.24, 0.34], [0.13, 0.25]], sx),
+        0.08, czf + 0.02, 0.03, 0, 0, 0, 0.025);
+      b.add('rust', box(0.012, 0.3, 0.025), sx * 0.025, 0.43, czf + 0.05, 0, 0, 0, false); // graphite seam edge
+      b.add('rust', box(0.17, 0.012, 0.025), sx * 0.14, 0.27, czf + 0.05, 0, 0, sx * 0.55, false);
     });
   }
 
   const zb = -D.chestD / 2;
   plate(torso, pal, ok + ':back', V(0, ym, zb + 0.1), { id: 'back', region: 'back', zone: 'back', order: 0 }, (b) => {
-    b.add('armor', ell(16, 10), 0, ym + 0.04, zb + 0.14, 0, 0, 0, true, D.chestW * 0.42, H * 0.6, 0.19);
+    b.add('armor', fsph(10, 7), 0, ym + 0.04, zb + 0.14, 0, 0, 0, true, D.chestW * 0.4, H * 0.62, 0.19);
     for (const sx of [1, -1]) {
-      b.add('rust', bbox(0.13, H * 0.66, 0.09, 0.03), sx * half * 0.4, ym + 0.03, zb - 0.0);
-      b.add('glow', box(0.05, H * 0.46, 0.02), sx * half * 0.4, ym + 0.03, zb - 0.05, 0, 0, 0, false);
+      fplate(b, 'rust', mx([[0.1, 0.56], [0.22, 0.6], [0.24, 0.86], [0.12, 0.9]], sx), 0.09, zb - 0.0, 0.025);
+      b.add('glow', box(0.04, H * 0.46, 0.02), sx * 0.17, ym + 0.03, zb - 0.05, 0, 0, 0, false);
     }
     b.add('armor2', bbox(0.09, H * 0.78, 0.05, 0.02), 0, ym + 0.03, zb - 0.02);
   });
@@ -495,35 +600,33 @@ function upperArmor(torso: THREE.Group, pal: Palette, key: string, D: TorsoDims,
     const at = V(j.x + sx * 0.06, j.y + 0.1, 0);
     plate(torso, pal, `${ok}:${id}`, at, { id, region: 'torso', zone: 'shoulder', order: sx > 0 ? 0 : 1 }, (b) => {
       const d = D.padD;
-      // bold layered pauldron (Phase 8): broad white dome over the joint with a silver flange rim and
-      // raised crest, two silver / white lames cascading down the outside
+      // layered faceted pauldron: broad white cap with a silver flange and crest, two lames below
       const cx = j.x + sx * 0.06 * ps, cy = j.y + 0.1 * ps;
-      b.add('armor', ell(16, 10), cx, cy, 0, 0, 0, -sx * 0.3, true, 0.27 * ps, 0.16 * ps, d * 0.56);
-      b.add('armor2', torus(1, 0.022, 4, 22), cx, cy - 0.01 * ps, 0, Math.PI / 2, -sx * 0.3, 0, false, 0.272 * ps, d * 0.565, 1);
-      b.add('armor2', bbox(0.06 * ps, 0.05 * ps, d * 0.92, 0.015), cx - sx * 0.045 * ps, cy + 0.15 * ps, 0, 0, 0, -sx * 0.3); // crest
-      b.add('rust', box(0.025, 0.02, d * 0.96), cx - sx * 0.045 * ps, cy + 0.18 * ps, 0, 0, 0, -sx * 0.3, false); // graphite ridge line
-      b.add('armor2', ell(14, 8), j.x + sx * 0.23 * ps, j.y - 0.04 * ps, 0, 0, 0, -sx * 0.85, true, 0.2 * ps, 0.06 * ps, d * 0.52);
-      b.add('armor', ell(14, 8), j.x + sx * 0.29 * ps, j.y - 0.17 * ps, 0, 0, 0, -sx * 1.15, true, 0.15 * ps, 0.05 * ps, d * 0.47);
-      b.add('rust', torus(1, 0.014, 4, 20), j.x + sx * 0.23 * ps, j.y - 0.04 * ps, 0, Math.PI / 2, -sx * 0.85, 0, false, 0.2 * ps, d * 0.52, 1);
-      if (kind === 'heavy') b.add('armor2', ell(14, 8), j.x + sx * 0.33 * ps, j.y - 0.29 * ps, 0, 0, 0, -sx * 1.35, true, 0.13 * ps, 0.045 * ps, d * 0.43);
+      b.add('armor', fsph(10, 6), cx, cy, 0, 0, 0, -sx * 0.3, true, 0.27 * ps, 0.16 * ps, d * 0.56);
+      b.add('armor2', torus(1, 0.022, 4, 12), cx, cy - 0.01 * ps, 0, Math.PI / 2, -sx * 0.3, 0, false, 0.272 * ps, d * 0.565, 1);
+      b.add('armor2', facetX([[-d * 0.46, -0.025], [d * 0.46, -0.025], [d * 0.4, 0.03], [-d * 0.4, 0.03]], 0.06 * ps, 0.012), cx - sx * 0.045 * ps, cy + 0.15 * ps, 0, 0, 0, -sx * 0.3); // crest
+      b.add('rust', box(0.025, 0.02, d * 0.96), cx - sx * 0.045 * ps, cy + 0.18 * ps, 0, 0, 0, -sx * 0.3, false);
+      b.add('armor2', fsph(10, 5), j.x + sx * 0.23 * ps, j.y - 0.04 * ps, 0, 0, 0, -sx * 0.85, true, 0.2 * ps, 0.06 * ps, d * 0.52);
+      b.add('armor', fsph(10, 5), j.x + sx * 0.29 * ps, j.y - 0.17 * ps, 0, 0, 0, -sx * 1.15, true, 0.15 * ps, 0.05 * ps, d * 0.47);
+      if (kind === 'heavy') b.add('armor2', fsph(10, 5), j.x + sx * 0.33 * ps, j.y - 0.29 * ps, 0, 0, 0, -sx * 1.35, true, 0.13 * ps, 0.045 * ps, d * 0.43);
       b.add('paint', box(0.05, 0.012, d * 0.7), cx + sx * 0.07 * ps, cy + 0.13 * ps, 0, 0, 0, -sx * 0.3, false);
       padMarks(b, o, sx, V(cx - sx * 0.04 * ps, cy + 0.17 * ps, 0), d);
     });
   }
 
-  // segmented abdomen lames tapering into the slim waist
-  plate(torso, pal, ok + ':abdomen', V(0, 0.3, 0), { id: 'abdomen', region: 'torso', zone: 'pelvis', order: 1 }, (b) => {
-    const s = D.chestW / 1.02;
-    ([[0.42, 0.23, 'armor'], [0.33, 0.195, 'armor2'], [0.24, 0.165, 'armor']] as [number, number, 'armor' | 'armor2'][]).forEach(([y, r, mk]) => {
-      b.add(mk, cyl(r * s, r * s * 0.9, 0.08, 14), 0, y, -0.01, 0, 0, 0, true, 1, 1, 0.72);
+  // segmented abdomen lames tapering into the slim waist (long, layered)
+  plate(torso, pal, ok + ':abdomen', V(0, 0.24, 0), { id: 'abdomen', region: 'torso', zone: 'pelvis', order: 1 }, (b) => {
+    const s = W;
+    ([[0.3, 0.17, 'armor'], [0.23, 0.15, 'armor2'], [0.16, 0.13, 'armor']] as [number, number, 'armor' | 'armor2'][]).forEach(([y, r, mk]) => {
+      b.add(mk, cyl(r * s, r * s * 0.88, 0.07, 10), 0, y, 0.0, -0.06, 0, 0, true, 1, 1, 0.78);
     });
-    b.add('rust', box(0.05, 0.24, 0.03), 0, 0.33, 0.16 * s, -0.08, 0, 0, false);
+    b.add('rust', box(0.05, 0.22, 0.03), 0, 0.23, 0.14 * s, -0.08, 0, 0, false);
   });
   if (D.skirt) {
-    plate(torso, pal, ok + ':skirt', V(0, 0.06, 0.12), { id: 'skirt', region: 'torso', zone: 'pelvis', order: 0 }, (b) => {
-      b.add('armor', prism([[0, 0.14], [0.05, 0.12], [0.07, -0.12], [0, -0.14]], 0.28), 0, 0.06, D.chestD * 0.34, -0.12, 0, 0);
-      b.add('paint', box(0.04, 0.2, 0.02), 0, 0.06, D.chestD * 0.34 + 0.07, -0.12, 0, 0, false);
-      for (const sx of [1, -1]) b.add('armor2', ell(10, 6), sx * (D.chestW * 0.29), 0.06, 0.02, 0, 0, sx * 0.25, true, 0.045, 0.15, 0.19);
+    plate(torso, pal, ok + ':skirt', V(0, 0.04, 0.12), { id: 'skirt', region: 'torso', zone: 'pelvis', order: 0 }, (b) => {
+      fside(b, 'armor', ([[0, 0.16], [0.05, 0.14], [0.07, -0.1], [0, -0.12]] as P2[]).map(([z, y]) => [z + D.chestD * 0.34, y + 0.06] as P2), 0.26, 0, 0.012);
+      b.add('paint', box(0.04, 0.18, 0.02), 0, 0.04, D.chestD * 0.3 + 0.07, -0.12, 0, 0, false);
+      for (const sx of [1, -1]) b.add('armor2', fsph(8, 5), sx * (D.chestW * 0.27), 0.04, 0.02, 0, 0, sx * 0.25, true, 0.045, 0.15, 0.19);
     });
   }
 }

@@ -792,6 +792,94 @@ const PRESETS: Preset[] = [
       })),
     ]),
   },
+  // ---- Phase 9 A presets (general robot art overhaul: tiers, core protection, heads, lower bodies)
+  ...(() => {
+    const TIER_SET: [string, string][] = [['player', '플레이어'], ['scrapper', '하층 고철꾼'], ['mechanic', '하층 정비공'], ['resident', '하층 주민'],
+      ['worker', '중층 작업'], ['laborer', '중층 노동자'], ['warden', '상층 경비'], ['sentinel', '상층 감시']];
+    const tierBots = (over: Partial<RobotCfg> = {}) => TIER_SET.filter(([id]) => id === 'player' || ENEMIES[id]).map(([id, name], i) => (id === 'player'
+      ? P({ title: name, note: '×1', live: posed(0), ...over })
+      : enemyCfg(id, { legs: 'legs_biped', extra: null, stage: 0, title: name, note: '×' + ENEMIES[id].scale, gap: i > 0 ? 0.25 : 0, live: posed(0), ...over })));
+    const STG = ['0 완전', '1 외판 손실', '2 팔다리 손실', '3 가슴 손실', '4 골격'];
+    const coreRow = (id: string, name: string): RobotCfg[] => [0, 1, 2, 3, 4].map((s) => (id === 'player'
+      ? P({ stage: s, title: `${name} · ${STG[s]}`, gap: s ? 0.25 : 0, live: posed(0) })
+      : enemyCfg(id, { legs: 'legs_biped', extra: null, stage: s, title: `${name} · ${STG[s]}`, gap: s ? 0.25 : 0, live: posed(0) })));
+    // player growth: real plate mode (game start coverage), then real chest modules salvaged from donor rigs are attached
+    const grown = new WeakSet<RobotRig>();
+    const grow = (donors: string[]) => (rig: RobotRig, _t: number, dt: number) => {
+      if (!grown.has(rig)) {
+        grown.add(rig);
+        rig.armor.armorBudget = 80;
+        rig.armor.enablePlates();
+        rig.armor.setCoverage(0.15);
+        for (const id of donors) {
+          const c = colorsOf(id);
+          const d = new RobotRig({ bodyColor: c.bodyColor, eyeColor: c.eyeColor, look: lookOf(id) });
+          d.armor.armorBudget = 60;
+          d.armor.enablePlates();
+          const at: THREE.Vector3[] = [];
+          for (const info of d.armor.salvageModule((z) => (z === 'chest' ? 1 : 0), at)) rig.armor.attach(info, null, null, false);
+          d.dispose();
+        }
+      }
+      rig.update(dt, IDLE);
+    };
+    const smile = (k: number, roll: number) => (rig: RobotRig, _t: number, dt: number) => { rig.expr.smile = k; rig.expr.headRoll = roll; rig.update(dt, IDLE); };
+    const HEAD_SET: [string, string][] = [['scrapper', '고철꾼'], ['player', '플레이어'], ['resident', '주민'], ['mechanic', '정비공'], ['thug', '불량배'], ['raider', '레이더'],
+      ['scavenger', '스캐빈저'], ['worker', '중층 작업'], ['laborer', '노동자'], ['juggernaut', '중장'], ['warden', '상층 경비'], ['sentinel', '상층 감시'], ['citizen', '상층 시민']];
+    const presets: Preset[] = [
+      { id: 'preset-p9a-tiers', label: '[캡처] Phase 9 티어 대표 (정면)', capture: true, settle: 2,
+        apply: () => custom('Phase 9 티어 대표 모델 — 하층(노출 코어·고철) / 중층(산업 프레임) / 상층(층진 장갑) · 정면', 'front', tierBots()) },
+      { id: 'preset-p9a-tiers-q', label: '[캡처] Phase 9 티어 대표 (45°)', capture: true, settle: 2,
+        apply: () => custom('Phase 9 티어 대표 모델 — 게임 45° 시점', 'game', tierBots()) },
+      { id: 'preset-p9a-tiers-side', label: '[캡처] Phase 9 티어 대표 (측면)', capture: true, settle: 2,
+        apply: () => custom('Phase 9 티어 대표 모델 — 측면', 'side', tierBots()) },
+      { id: 'preset-p9a-core-l', label: '[캡처] Phase 9 코어 보호 · 하층', capture: true, settle: 2,
+        apply: () => custom('코어 보호 — 하층 고철꾼: 손상 단계 0~4 (코어 노출 + 임시 고철판)', 'front', coreRow('scrapper', '하층'), [0.3, 1]) },
+      { id: 'preset-p9a-core-m', label: '[캡처] Phase 9 코어 보호 · 중층', capture: true, settle: 2,
+        apply: () => custom('코어 보호 — 중층 작업 로봇: 손상 단계 0~4 (산업 프레임 · 판 사이 빛)', 'front', coreRow('worker', '중층'), [0.3, 1]) },
+      { id: 'preset-p9a-core-u', label: '[캡처] Phase 9 코어 보호 · 상층', capture: true, settle: 2,
+        apply: () => custom('코어 보호 — 상층 경비: 손상 단계 0~4 (층진 흉갑 · 이음새 빛)', 'front', coreRow('warden', '상층'), [0.3, 1]) },
+      { id: 'preset-p9a-growth', label: '[캡처] Phase 9 플레이어 코어 보호 성장', capture: true, settle: 2,
+        apply: () => custom('플레이어 성장 — 시작(코어 노출) → 하층/중층/상층 잔해의 가슴 모듈을 실제로 회수·용접 (기증자 색 유지)', 'front', [
+          P({ title: '시작', note: '장갑 15%', live: grow([]) }),
+          P({ title: '+ 고철꾼 가슴', gap: 0.3, live: grow(['scrapper']) }),
+          P({ title: '+ 작업 로봇 가슴', gap: 0.3, live: grow(['worker']) }),
+          P({ title: '+ 경비 가슴', gap: 0.3, live: grow(['warden']) }),
+        ], [0.3, 1]) },
+      { id: 'preset-p9a-heads', label: '[캡처] Phase 9 역할 머리', capture: true, settle: 2,
+        apply: () => custom('Phase 9 역할 머리 — 하층 / 중층 / 상층 역할별 다른 머리·시각 센서', 'front',
+          HEAD_SET.filter(([id]) => id === 'player' || ENEMIES[id]).map(([id, name], i) => (id === 'player' ? P({ title: name, gap: 0.15, live: posed(0) })
+            : enemyCfg(id, { legs: 'legs_biped', extra: null, armL: 'basic_arm', armR: 'basic_arm', stage: 0, title: name, gap: i ? 0.15 : 0, live: posed(0) }))), [0.6, 1]) },
+      { id: 'preset-p9a-heads-q', label: '[캡처] Phase 9 역할 머리 (45°)', capture: true, settle: 2,
+        apply: () => custom('Phase 9 역할 머리 — 게임 45° 시점', 'quarter',
+          HEAD_SET.filter(([id]) => id === 'player' || ENEMIES[id]).map(([id, name], i) => (id === 'player' ? P({ title: name, gap: 0.15, live: posed(0) })
+            : enemyCfg(id, { legs: 'legs_biped', extra: null, armL: 'basic_arm', armR: 'basic_arm', stage: 0, title: name, gap: i ? 0.15 : 0, live: posed(0) }))), [0.55, 1]) },
+      { id: 'preset-p9a-smile', label: '[캡처] Phase 9 표정 (미소·기울임)', capture: true, settle: 2,
+        apply: () => custom('컷신 표정 — rig.expr.smile (눈 노드 찌푸림) + 머리 기울임: 기본 / 미소', 'front', ([['player', '플레이어'], ['scrapper', '고철꾼'], ['mechanic', '정비공'], ['resident', '주민']] as [string, string][])
+          .filter(([id]) => id === 'player' || ENEMIES[id]).flatMap(([id, name], i) => [0, 1].map((k) => (id === 'player'
+            ? P({ title: `${name} · ${k ? '미소' : '기본'}`, gap: i || k ? 0.2 : 0, live: smile(k, k ? 0.22 : 0) })
+            : enemyCfg(id, { legs: 'legs_biped', extra: null, armL: 'basic_arm', armR: 'basic_arm', stage: 0, title: `${name} · ${k ? '미소' : '기본'}`, gap: i || k ? 0.2 : 0, live: smile(k, k ? 0.22 : 0) })))), [0.6, 1]) },
+      { id: 'preset-p9a-legs', label: '[캡처] Phase 9 하체 (45°)', capture: true, settle: 2,
+        apply: () => custom('Phase 9 하체 — 보행 / 캐터필러 / 추진기 / 바퀴 · 기계 구조', 'quarter',
+          ['legs_biped', 'legs_tracked', 'legs_thruster', 'legs_wheeled'].filter(has).map((l, i) => P({ legs: l, title: partName(l), gap: i ? 0.3 : 0 }))) },
+      { id: 'preset-p9a-legs-side', label: '[캡처] Phase 9 하체 (측면)', capture: true, settle: 2,
+        apply: () => custom('Phase 9 하체 — 측면', 'side',
+          ['legs_biped', 'legs_tracked', 'legs_thruster', 'legs_wheeled'].filter(has).map((l, i) => P({ legs: l, title: partName(l), gap: i ? 0.3 : 0 }))) },
+      { id: 'preset-p9a-lineup', label: '[캡처] Phase 9 일반 로봇 전체', capture: true, settle: 2,
+        apply: () => custom('Phase 9 일반 로봇 전체 — 하층 / 중층 / 상층 (게임 45°)', 'game',
+          TIERS.flatMap(([tier, ids], gi) => ids.filter((id) => ENEMIES[id]).map((id, i) => enemyCfg(id, { stage: 0, title: `${tier} · ${enemyName(id)}`, note: `×${ENEMIES[id].scale}`, row: gi, gap: i > 0 ? 0.3 : 0 })))) },
+    ];
+    // per-model sheets: front / 45° / side / back at full armour + front with the chest stripped (stage 3)
+    for (const [id, name] of [['player', '플레이어'], ['scrapper', '하층 고철꾼'], ['mechanic', '하층 정비공'], ['worker', '중층 작업'], ['warden', '상층 경비'], ['sentinel', '상층 감시']] as [string, string][]) {
+      const cfg = (deg: number, stage: number, title: string, gap: number): RobotCfg => (id === 'player'
+        ? P({ stage, title, gap, live: posed(deg) })
+        : enemyCfg(id, { legs: 'legs_biped', extra: null, stage, title, gap, live: posed(deg) }));
+      presets.push({ id: `preset-p9a-sheet-${id}`, label: `[캡처] Phase 9 모델 시트 · ${name}`, capture: true, settle: 2,
+        apply: () => custom(`${name} — 정면 / 45° / 측면 / 후면 / 가슴 장갑 손실(3단계)`, 'front', [
+          cfg(0, 0, '정면', 0), cfg(45, 0, '45°', 0.2), cfg(-90, 0, '측면', 0.2), cfg(180, 0, '후면', 0.2), cfg(0, 3, '3단계 · 코어 노출', 0.3)]) });
+    }
+    return presets;
+  })(),
 ];
 
 /** Phase 8 view set for the 4-view sheets (degrees added to the page view yaw). */
