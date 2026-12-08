@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { PartDef } from '../config/parts';
-import { tagArmor, tagFrame, type ArmorTag, type RobotLook } from './contract';
+import type { RobotLook } from './contract';
 import { Palette, V, bbox as kbbox, box as kbox, cyl as kcyl, cylX as kcylX, frameSeg, plate as kplate, prism as kprism, sph as ksph } from './models/bodyKit';
 import { clamp, damp, lerp } from '../core/utils';
 import type { LegsAnim, LegsOut, PartModel } from './partModels';
@@ -50,16 +50,10 @@ function keepMaterials(root: THREE.Object3D, mats: THREE.Material[]) {
   }
 }
 
-function plate(tag: ArmorTag, ...meshes: THREE.Object3D[]): THREE.Group {
-  const g = new THREE.Group();
-  for (const m of meshes) g.add(m);
-  return tagArmor(g, tag);
-}
 
 const box = (w: number, h: number, d: number) => geo(`box:${w}:${h}:${d}`, () => new THREE.BoxGeometry(w, h, d));
 /** Cylinder whose axis runs along X (wheels, rollers, hinge pins). Spin it with rotation.x. */
 const cylX = (r: number, w: number, seg = 12) => geo(`cylX:${r}:${w}:${seg}`, () => new THREE.CylinderGeometry(r, r, w, seg).rotateZ(Math.PI / 2));
-const cyl = (rt: number, rb: number, h: number, seg = 10) => geo(`cyl:${rt}:${rb}:${h}:${seg}`, () => new THREE.CylinderGeometry(rt, rb, h, seg));
 
 /** Cone with its base at the origin and its tip along `axis` (length 1; scale that axis to stretch). */
 function flameGeo(r: number, axis: 'down' | 'back') {
@@ -120,10 +114,6 @@ function mergeGeos(list: THREE.BufferGeometry[]): THREE.BufferGeometry {
   return out;
 }
 
-/** Several boxes / cylinders at fixed offsets merged into one shared geometry. */
-function mergedGeo(key: string, make: () => THREE.BufferGeometry[]) {
-  return geo(key, () => mergeGeos(make().map((g) => g.index ? g.toNonIndexed() : g)));
-}
 
 /** Per-robot material set for legs. */
 function legMats(def: PartDef, look: RobotLook) {
@@ -502,7 +492,6 @@ function biped(def: PartDef, look: RobotLook): PartModel {
 function tracked(def: PartDef, look: RobotLook): PartModel {
   const M = legMats(def, look);
   const g = new THREE.Group();
-  const rubber = new THREE.MeshStandardMaterial({ color: def.visual.color, roughness: 0.95, metalness: 0.1 });
   const treadMat = new THREE.MeshStandardMaterial({ color: 0x1b1c1f, roughness: 0.8, metalness: 0.5 });
   const accent = new THREE.MeshStandardMaterial({ color: def.visual.accent, metalness: 0.5, roughness: 0.5 });
   const h = 0.75;
@@ -511,66 +500,112 @@ function tracked(def: PartDef, look: RobotLook): PartModel {
   const N = 13;
 
   // hull (suspended: pitches on accel / brake)
+  const pal = new Palette(look, { part: def.visual.color, accent: def.visual.accent });
+  const tk = pal.tk;
   const hull = new THREE.Group();
   g.add(hull);
-  hull.add(tagFrame(sm(box(0.6, 0.3, 1.15), M.frame, 0, 0.48, 0)));
-  hull.add(tagFrame(sm(box(0.42, 0.12, 0.5), M.strut, 0, h - 0.06, 0)));
-  hull.add(plate({ id: 'deck', region: 'legs', zone: 'chassis' }, sm(box(0.82, 0.07, 1.0), M.armor, 0, h - 0.07, -0.05)));
-  const glacis = sm(box(0.7, 0.32, 0.08), accent, 0, 0.5, 0.7);
-  glacis.rotation.x = -0.45;
-  hull.add(plate({ id: 'glacis', region: 'legs', zone: 'chassis', order: 1 }, glacis));
-  hull.add(sm(mergedGeo('trkExhaust', () => [
-    new THREE.CylinderGeometry(0.045, 0.055, 0.34, 8).translate(0.17, 0.82, -0.52),
-    new THREE.CylinderGeometry(0.045, 0.055, 0.34, 8).translate(-0.17, 0.82, -0.52),
-  ]), M.frame, 0, 0, 0, false));
+  frameSeg(hull, pal, `trk:${tk}:hull`, (b) => {
+    b.add('frame', kbbox(0.6, 0.3, 1.15, 0.03), 0, 0.48, 0);
+    b.add('frame', kbbox(0.42, 0.12, 0.5, 0.02), 0, h - 0.06, 0);
+    b.add('inner', kcyl(0.17, 0.17, 0.05, 14), 0, h + 0.005, 0);           // slew ring under the hips
+    for (const sx of [1, -1]) {
+      b.add('frame', kcyl(0.045, 0.055, 0.34, 8), sx * 0.17, 0.82, -0.52);  // exhaust stacks
+      b.add('inner', kcyl(0.05, 0.05, 0.03, 8), sx * 0.17, 0.99, -0.52);
+    }
+    b.add('rubber', kcylX(0.06, 0.5, 8), 0, 0.42, 0.55);                  // hydraulic line bundle
+    if (tk === 'l') b.hose('rubber', [V(0.2, 0.6, -0.4), V(0.32, 0.66, -0.1), V(0.25, 0.7, 0.2)], 0.02, 8);
+  });
+  kplate(hull, pal, `trk:${tk}:deck`, V(0, h - 0.07, -0.05), { id: 'deck', region: 'legs', zone: 'chassis' }, (b) => {
+    b.add('armor', kbbox(0.82, 0.07, 1.0, tk === 'u' ? 0.03 : 0.012), 0, h - 0.07, -0.05);
+    if (tk === 'm') b.add('hazard', kbox(0.84, 0.04, 0.06), 0, h - 0.06, 0.45, 0, 0, 0, false);
+    else if (tk === 'l') b.add('rust', kbbox(0.3, 0.02, 0.3, 0.005), 0.18, h - 0.025, -0.2, 0, 0.3, 0, false);
+    else for (const sx of [1, -1]) b.add('glow', kbox(0.02, 0.012, 0.6), sx * 0.36, h - 0.03, -0.05, 0, 0, 0, false);
+    b.bolts('trim', [[-0.36, h - 0.03, 0.38], [0.36, h - 0.03, 0.38], [-0.36, h - 0.03, -0.48], [0.36, h - 0.03, -0.48]], 'y', 0.018);
+  });
+  kplate(hull, pal, `trk:${tk}:glacis`, V(0, 0.5, 0.7), { id: 'glacis', region: 'legs', zone: 'chassis', order: 1 }, (b) => {
+    b.add('accent', kbbox(0.7, 0.32, 0.08, 0.015), 0, 0.5, 0.7, -0.45, 0, 0);
+    if (tk === 'm') b.add('hazard', kbox(0.6, 0.08, 0.02), 0, 0.52, 0.745, -0.45, 0, 0, false);
+    for (const sx of [1, -1]) {
+      b.add('trim', kbbox(0.1, 0.07, 0.08, 0.015), sx * 0.26, 0.64, 0.66);
+      b.add('lamp', kcyl(0.028, 0.028, 0.02, 8), sx * 0.26, 0.64, 0.705, Math.PI / 2, 0, 0, false);
+    }
+  });
 
+  // treads: one instanced mesh per side (N plates, matrices written by layout())
   const plateGeo = box(W + 0.04, 0.05, (P / N) * 0.6);
-  const sides: { plates: THREE.Mesh[]; spin: THREE.Mesh[]; off: number }[] = [];
+  const sides: { plates: THREE.InstancedMesh; spin: THREE.Object3D[]; off: number }[] = [];
   for (const sx of [1, -1] as const) {
     const t = new THREE.Group();
     t.position.x = sx * X;
     g.add(t);
-    t.add(tagFrame(sm(box(W - 0.06, 2 * R - 0.08, L), rubber, 0, C, 0)));
-    // road wheels + return rollers (static, merged)
-    t.add(sm(mergedGeo('trkRoad', () => [-0.42, -0.14, 0.14, 0.42].map((z) => new THREE.CylinderGeometry(0.11, 0.11, W - 0.02, 10).rotateZ(Math.PI / 2).translate(0, 0.13, z))), M.strut, 0, 0, 0, false));
-    t.add(sm(mergedGeo('trkRet', () => [-0.3, 0.3].map((z) => new THREE.CylinderGeometry(0.05, 0.05, W - 0.06, 8).rotateZ(Math.PI / 2).translate(0, C + R - 0.04, z))), M.rod, 0, 0, 0, false));
-    // big toothed drive sprocket (rear) + idler (front)
+    frameSeg(t, pal, `trk:${tk}:run`, (b) => {
+      b.add('rubber', kbox(W - 0.06, 2 * R - 0.08, L), 0, C, 0);
+      for (const z of [-0.42, -0.14, 0.14, 0.42]) {                         // road wheels with hubs
+        b.add('frame', kcylX(0.11, W - 0.02, 10), 0, 0.13, z);
+        b.add('trim', kcylX(0.05, W + 0.01, 8), 0, 0.13, z);
+      }
+      for (const z of [-0.3, 0.3]) b.add('rod', kcylX(0.05, W - 0.06, 8), 0, C + R - 0.04, z);
+    });
     const sprocket = sm(sprocketGeo(R - 0.01, W - 0.02, 10), accent, 0, C, -L / 2);
     const idler = sm(geo('trkIdler', () => mergeGeos([
       new THREE.CylinderGeometry(R - 0.04, R - 0.04, W - 0.04, 14).rotateZ(Math.PI / 2).toNonIndexed(),
       new THREE.BoxGeometry(W, R * 1.3, 0.05).toNonIndexed(),
     ])), M.strut, 0, C, L / 2);
     t.add(sprocket, idler);
-    const plates: THREE.Mesh[] = [];
-    for (let i = 0; i < N; i++) {
-      const m = sm(plateGeo, treadMat, 0, 0, 0, false);
-      t.add(m);
-      plates.push(m);
-    }
-    // armoured side skirt over the upper run
-    t.add(plate({ id: 'skirt' + (sx > 0 ? 'L' : 'R'), region: 'legs', zone: 'chassisOuter' },
-      sm(box(0.05, 0.24, L + 0.3), M.armor, sx * (W / 2 + 0.04), C + 0.12, 0)));
+    const plates = new THREE.InstancedMesh(plateGeo, treadMat, N);
+    plates.userData.sharedResources = true; // shared geometry; treadMat released by the keeper
+    plates.frustumCulled = false;
+    t.add(plates);
+    // armoured side skirt over the upper run (tier: scrap sheets / hazard panel / sleek fairing)
+    kplate(t, pal, `trk:${tk}:skirt:${sx}`, V(sx * (W / 2 + 0.04), C + 0.12, 0), { id: 'skirt' + (sx > 0 ? 'L' : 'R'), region: 'legs', zone: 'chassisOuter' }, (b) => {
+      const x = sx * (W / 2 + 0.04), y = C + 0.12;
+      if (tk === 'l') {
+        b.add('armor', kbbox(0.05, 0.24, L * 0.6, 0.008), x, y, 0.28, 0.03, 0, 0);
+        b.add('rust', kbbox(0.05, 0.22, L * 0.55, 0.008), x + sx * 0.01, y - 0.01, -0.36, -0.04, 0, 0);
+        b.bolts('trim', [[x + sx * 0.03, y + 0.08, 0.5], [x + sx * 0.03, y + 0.08, 0.05], [x + sx * 0.04, y + 0.07, -0.25], [x + sx * 0.04, y + 0.07, -0.6]], 'x', 0.016);
+      } else {
+        b.add('armor', kbbox(0.06, 0.26, L + 0.3, tk === 'u' ? 0.025 : 0.012), x, y, 0);
+        if (tk === 'm') b.add('hazard', kbox(0.02, 0.07, L * 0.8), x + sx * 0.035, y + 0.05, 0, 0, 0, 0, false);
+        else b.add('rust', kbox(0.02, 0.03, L), x + sx * 0.035, y - 0.04, 0, 0, 0, 0, false);
+      }
+    });
     sides.push({ plates, spin: [sprocket, idler], off: 0 });
   }
-  keepMaterials(g, [...M.all, rubber, treadMat, accent]);
+  // overdrive: exhaust flames out of the stacks
+  const flame = flameMat(0xff8a30);
+  const flames: THREE.Mesh[] = [];
+  for (const sx of [1, -1]) {
+    const f = sm(flameGeo(0.06, 'down'), flame, sx * 0.17, 1.0, -0.52, false);
+    f.rotation.x = Math.PI; // point up
+    f.visible = false;
+    hull.add(f);
+    flames.push(f);
+  }
+  keepMaterials(g, [...M.all, treadMat, accent, flame]);
 
-  /** Places a plate at arc-length s on the loop (bottom run moves backward as s grows). */
-  const place = (m: THREE.Mesh, s: number) => {
+  /** Places plate i at arc-length s on the loop (bottom run moves backward as s grows). */
+  const dummy = new THREE.Object3D();
+  const place = (m: THREE.InstancedMesh, i: number, s: number) => {
     s = ((s % P) + P) % P;
-    if (s < L) { m.position.set(0, C - R, L / 2 - s); m.rotation.x = 0; return; }
-    s -= L;
-    if (s < Math.PI * R) { const a = s / R; m.position.set(0, C - R * Math.cos(a), -L / 2 - R * Math.sin(a)); m.rotation.x = a; return; }
-    s -= Math.PI * R;
-    if (s < L) { m.position.set(0, C + R, -L / 2 + s); m.rotation.x = Math.PI; return; }
-    s -= L;
-    const a = s / R;
-    m.position.set(0, C + R * Math.cos(a), L / 2 + R * Math.sin(a));
-    m.rotation.x = Math.PI + a;
+    if (s < L) { dummy.position.set(0, C - R, L / 2 - s); dummy.rotation.x = 0; }
+    else if ((s -= L) < Math.PI * R) { const a = s / R; dummy.position.set(0, C - R * Math.cos(a), -L / 2 - R * Math.sin(a)); dummy.rotation.x = a; }
+    else if ((s -= Math.PI * R) < L) { dummy.position.set(0, C + R, -L / 2 + s); dummy.rotation.x = Math.PI; }
+    else {
+      const a = (s - L) / R;
+      dummy.position.set(0, C + R * Math.cos(a), L / 2 + R * Math.sin(a));
+      dummy.rotation.x = Math.PI + a;
+    }
+    dummy.updateMatrix();
+    m.setMatrixAt(i, dummy.matrix);
   };
   const layout = () => {
-    for (const side of sides) for (let i = 0; i < N; i++) place(side.plates[i], side.off + (i / N) * P);
+    for (const side of sides) {
+      for (let i = 0; i < N; i++) place(side.plates, i, side.off + (i / N) * P);
+      side.plates.instanceMatrix.needsUpdate = true;
+    }
   };
   layout();
+  let od = 0;
 
   let t = 0, sv = 0, acc = 0, pitch = 0, pv = 0, lastAir = 0, rough = 0;
   const out: LegsOut = { bob: 0, pitch: 0, roll: 0 };
@@ -605,6 +640,13 @@ function tracked(def: PartDef, look: RobotLook): PartModel {
       pv += ((target - pitch) * 90 - pv * 12) * dt;
       pitch += pv * dt;
       hull.rotation.x = pitch * 0.6;
+      // overdrive: stack flames + heavier tread chatter
+      od = damp(od, a.abilityActive ? 1 : 0, a.abilityActive ? 18 : 6, dt);
+      for (const f of flames) {
+        f.visible = od > 0.05;
+        const fl = od * (0.5 + Math.random() * 0.45);
+        f.scale.set(1 + od * 0.4, fl, 1 + od * 0.4);
+      }
       const work = Math.min(1, Math.abs(sv) / 5 + Math.abs(w) * 0.15);
       rough = air > 0.02 ? Math.sin(t * 23) * 0.012 : 0;
       out.bob = Math.sin(t * 38) * 0.01 * work + rough + (a.abilityActive ? 0.02 : 0);
@@ -625,29 +667,40 @@ function wheeled(def: PartDef, look: RobotLook): PartModel {
   const M = legMats(def, look);
   const g = new THREE.Group();
   const tireMat = new THREE.MeshStandardMaterial({ color: 0x18191b, roughness: 0.95, metalness: 0.05 });
-  const chassisMat = new THREE.MeshStandardMaterial({ color: def.visual.color, metalness: 0.5, roughness: 0.5 });
   const accent = new THREE.MeshStandardMaterial({ color: def.visual.accent, metalness: 0.4, roughness: 0.45 });
   const flame = flameMat(0xff7a30);
   const flameCore = flameMat(0xffe0a0, 0.9);
   const h = 0.86;
   const R = 0.36, Wd = 0.26, X = 0.64, Zf = 0.56, Zb = -0.56;
 
+  const pal = new Palette(look, { part: def.visual.color, accent: def.visual.accent });
+  const tk = pal.tk;
   const chassis = new THREE.Group();
   g.add(chassis);
-  chassis.add(tagFrame(sm(box(0.34, 0.2, 1.36), chassisMat, 0, 0.6, 0)));
-  chassis.add(tagFrame(sm(box(0.4, 0.14, 0.42), M.strut, 0, h - 0.07, 0)));
-  chassis.add(plate({ id: 'deck', region: 'legs', zone: 'chassis' }, sm(box(0.6, 0.07, 0.72), M.armor, 0, h - 0.06, -0.04)));
-  chassis.add(plate({ id: 'nose', region: 'legs', zone: 'chassis', order: 1 }, sm(box(0.44, 0.14, 0.3), accent, 0, 0.6, 0.78)));
-  chassis.add(plate({ id: 'spoiler', region: 'legs', zone: 'chassisOuter', order: 1 },
-    sm(mergedGeo('whlSpoiler', () => [
-      new THREE.BoxGeometry(0.9, 0.05, 0.22).translate(0, 0.98, -0.78),
-      new THREE.BoxGeometry(0.05, 0.26, 0.07).translate(0.26, 0.84, -0.76),
-      new THREE.BoxGeometry(0.05, 0.26, 0.07).translate(-0.26, 0.84, -0.76),
-    ]), accent, 0, 0, 0)));
-  chassis.add(sm(mergedGeo('whlPipes', () => [
-    new THREE.CylinderGeometry(0.06, 0.06, 0.26, 8).rotateX(Math.PI / 2).translate(0.12, 0.55, -0.78),
-    new THREE.CylinderGeometry(0.06, 0.06, 0.26, 8).rotateX(Math.PI / 2).translate(-0.12, 0.55, -0.78),
-  ]), M.frame, 0, 0, 0, false));
+  frameSeg(chassis, pal, `whl:${tk}:frame`, (b) => {
+    b.add('part', kbbox(0.34, 0.2, 1.36, 0.03), 0, 0.6, 0);
+    b.add('frame', kbbox(0.4, 0.14, 0.42, 0.02), 0, h - 0.07, 0);
+    b.add('inner', kcyl(0.16, 0.16, 0.05, 14), 0, h + 0.005, 0);
+    for (const sx of [1, -1]) b.add('frame', kcylX(0.06, 0.26, 8), sx * 0.12, 0.55, -0.78, 0, Math.PI / 2, 0); // exhaust pipes (along Z)
+    b.add('frame', kbbox(0.2, 0.12, 0.16, 0.02), 0, 0.72, -0.5);           // engine block
+    for (let i = 0; i < 3; i++) b.add('trim', kbox(0.22, 0.012, 0.15), 0, 0.79 + i * 0.012, -0.5, 0, 0, 0, false);
+  });
+  kplate(chassis, pal, `whl:${tk}:deck`, V(0, h - 0.06, -0.04), { id: 'deck', region: 'legs', zone: 'chassis' }, (b) => {
+    b.add('armor', kbbox(0.6, 0.07, 0.72, tk === 'u' ? 0.03 : 0.012), 0, h - 0.06, -0.04);
+    if (tk === 'l') b.add('rust', kbbox(0.24, 0.02, 0.26, 0.005), -0.12, h - 0.015, 0.1, 0, 0.25, 0, false);
+    else if (tk === 'm') b.add('hazard', kbox(0.6, 0.03, 0.06), 0, h - 0.02, 0.3, 0, 0, 0, false);
+    else b.add('glow', kbox(0.5, 0.012, 0.02), 0, h - 0.02, 0.33, 0, 0, 0, false);
+  });
+  kplate(chassis, pal, `whl:${tk}:nose`, V(0, 0.6, 0.78), { id: 'nose', region: 'legs', zone: 'chassis', order: 1 }, (b) => {
+    b.add('accent', kbbox(0.44, 0.14, 0.3, 0.03), 0, 0.6, 0.78);
+    b.add('frame', kbox(0.5, 0.05, 0.06), 0, 0.55, 0.95);                    // bumper bar
+    for (const sx of [1, -1]) b.add('lamp', kcyl(0.03, 0.03, 0.02, 8), sx * 0.15, 0.63, 0.935, Math.PI / 2, 0, 0, false);
+  });
+  kplate(chassis, pal, `whl:${tk}:spoiler`, V(0, 0.9, -0.77), { id: 'spoiler', region: 'legs', zone: 'chassisOuter', order: 1 }, (b) => {
+    b.add('accent', kbbox(0.9, 0.05, 0.22, 0.012), 0, 0.98, -0.78);
+    for (const sx of [1, -1]) b.add('frame', kbox(0.05, 0.26, 0.07), sx * 0.26, 0.84, -0.76);
+    b.add('glow', kbox(0.7, 0.02, 0.02), 0, 0.96, -0.895, 0, 0, 0, false);  // tail light bar
+  });
 
   const tireGeo = cylX(R, Wd, 18);
   const hubGeo = geo('whlHub', () => mergeGeos([
@@ -675,9 +728,11 @@ function wheeled(def: PartDef, look: RobotLook): PartModel {
       arm.rotation.order = 'YZX';
       const shock = sm(shockGeo, M.rod, 0, 0, 0, false);
       g.add(arm, shock);
-      // fender (armour)
-      const fender = sm(geo('whlFender', () => new THREE.CylinderGeometry(R + 0.08, R + 0.08, Wd + 0.06, 12, 1, true, -Math.PI / 2.4, Math.PI / 1.2).rotateZ(Math.PI / 2)), M.armor, sx * X, R, z, false);
-      g.add(plate({ id: `fender${z > 0 ? 'F' : 'B'}${sx > 0 ? 'L' : 'R'}`, region: 'legs', zone: 'chassisOuter' }, fender));
+      // fender (armour): curved mudguard + tier detail
+      kplate(g, pal, `whl:${tk}:fender:${z > 0 ? 'F' : 'B'}:${sx}`, V(sx * X, R, z), { id: `fender${z > 0 ? 'F' : 'B'}${sx > 0 ? 'L' : 'R'}`, region: 'legs', zone: 'chassisOuter' }, (b) => {
+        b.add('armor', new THREE.CylinderGeometry(R + 0.08, R + 0.08, Wd + 0.06, 12, 1, true, -Math.PI / 2.4, Math.PI / 1.2).rotateZ(Math.PI / 2), sx * X, R, z);
+        b.add(tk === 'm' ? 'hazard' : tk === 'l' ? 'rust' : 'trim', new THREE.CylinderGeometry(R + 0.09, R + 0.09, 0.04, 12, 1, true, -Math.PI / 2.4, Math.PI / 1.2).rotateZ(Math.PI / 2), sx * (X + Wd / 2 + 0.01), R, z);
+      });
       corners.push({
         steer, spin, arm, shock, front: z > 0, sx,
         pivot: new THREE.Vector3(sx * 0.17, 0.56, z), top: new THREE.Vector3(sx * 0.15, 0.74, z - Math.sign(z) * 0.12), hub,
@@ -692,7 +747,7 @@ function wheeled(def: PartDef, look: RobotLook): PartModel {
     chassis.add(f, fc);
     flames.push(f, fc);
   }
-  keepMaterials(g, [...M.all, tireMat, chassisMat, accent, flame, flameCore]);
+  keepMaterials(g, [...M.all, tireMat, accent, flame, flameCore]);
 
   const _p = new THREE.Vector3(), _q = new THREE.Vector3();
   let roll = 0, steerA = 0, t = 0, sv = 0, acc = 0, pitch = 0, pv = 0, bank = 0, nitro = 0;
@@ -737,12 +792,12 @@ function wheeled(def: PartDef, look: RobotLook): PartModel {
         c.shock.quaternion.setFromUnitVectors(UP, _p.set(ex / len, ey / len, ez / len));
       }
       nitro = damp(nitro, a.abilityActive ? 1 : 0, a.abilityActive ? 20 : 8, dt);
-      const len = nitro * (1.1 + Math.random() * 0.6);
+      const len = nitro * (1.6 + Math.random() * 0.9);
       for (let i = 0; i < flames.length; i++) {
         const f = flames[i];
         f.visible = len > 0.05;
         const core = i % 2 === 1;
-        f.scale.set(1 + nitro * 0.6, 1 + nitro * 0.6, core ? len * 0.6 : len);
+        f.scale.set(1 + nitro * 0.9, 1 + nitro * 0.9, core ? len * 0.65 : len);
       }
       out.bob = Math.sin(t * 30) * 0.007 * Math.min(1, Math.abs(sv) / 6);
       out.pitch = pitch;
@@ -764,16 +819,37 @@ function thruster(def: PartDef, look: RobotLook): PartModel {
   const g = new THREE.Group();
   const pod = new THREE.Group();
   g.add(pod);
-  const shell = new THREE.MeshStandardMaterial({ color: def.visual.color, metalness: 0.6, roughness: 0.4 });
   const ringMat = new THREE.MeshBasicMaterial({ color: def.visual.accent });
   const flame = flameMat(def.visual.accent);
   const h = 1.0;
 
-  pod.add(tagFrame(sm(cyl(0.42, 0.3, 0.3, 14), M.frame, 0, 0.6, 0)));
-  pod.add(tagFrame(sm(cyl(0.36, 0.4, 0.14, 14), M.strut, 0, h - 0.07, 0)));
-  pod.add(plate({ id: 'skirt', region: 'legs', zone: 'chassisOuter' }, sm(cyl(0.64, 0.46, 0.26, 16), M.armor, 0, 0.64, 0)));
-  pod.add(plate({ id: 'collar', region: 'legs', zone: 'chassis' }, sm(cyl(0.5, 0.56, 0.1, 16), M.armor2, 0, h - 0.15, 0)));
-  pod.add(sm(cyl(0.3, 0.2, 0.2, 12), M.frame, 0, 0.36, 0, false));
+  const pal = new Palette(look, { part: def.visual.color, accent: def.visual.accent });
+  const tk = pal.tk;
+  frameSeg(pod, pal, `thr:${tk}:frame`, (b) => {
+    b.add('frame', kcyl(0.42, 0.3, 0.3, 14), 0, 0.6, 0);
+    b.add('frame', kcyl(0.36, 0.4, 0.14, 14), 0, h - 0.07, 0);
+    b.add('frame', kcyl(0.3, 0.2, 0.2, 12), 0, 0.36, 0);
+    for (let i = 0; i < 8; i++) {                                             // intake vanes under the skirt
+      const a = (i / 8) * Math.PI * 2;
+      b.add('inner', kbox(0.03, 0.14, 0.2), Math.cos(a) * 0.3, 0.42, Math.sin(a) * 0.3, 0, -a, 0);
+    }
+    for (const sx of [1, -1]) b.add('frame', kbbox(0.24, 0.1, 0.34, 0.02), sx * 0.56, 0.66, -0.05); // nacelle pylons
+  });
+  kplate(pod, pal, `thr:${tk}:skirt`, V(0, 0.64, 0), { id: 'skirt', region: 'legs', zone: 'chassisOuter' }, (b) => {
+    b.add('armor', kcyl(0.64, 0.46, 0.26, tk === 'l' ? 9 : 16), 0, 0.64, 0, 0, tk === 'l' ? 0.2 : 0, 0);
+    if (tk === 'm') b.add('hazard', kcyl(0.645, 0.6, 0.06, 16), 0, 0.73, 0);
+    else if (tk === 'l') {
+      b.add('rust', kbbox(0.3, 0.2, 0.05, 0.008), 0.3, 0.64, 0.5, -0.1, 0.55, 0, false);
+      b.bolts('trim', [[0.5, 0.74, 0.32], [-0.48, 0.74, 0.34], [0, 0.74, -0.58]], 'y', 0.02);
+    } else b.add('rust', kcyl(0.655, 0.655, 0.025, 16), 0, 0.76, 0);
+  });
+  kplate(pod, pal, `thr:${tk}:collar`, V(0, h - 0.15, 0), { id: 'collar', region: 'legs', zone: 'chassis' }, (b) => {
+    b.add('armor2', kcyl(0.5, 0.56, 0.1, 16), 0, h - 0.15, 0);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + 0.3;
+      b.add('trim', kbox(0.06, 0.03, 0.1), Math.cos(a) * 0.5, h - 0.09, Math.sin(a) * 0.5, 0, -a, 0, false);
+    }
+  });
   const ring = sm(geo('thrRing', () => new THREE.TorusGeometry(0.62, 0.04, 6, 28).rotateX(Math.PI / 2)), ringMat, 0, 0.62, 0, false);
   pod.add(ring);
 
@@ -786,10 +862,15 @@ function thruster(def: PartDef, look: RobotLook): PartModel {
     const n = new THREE.Group();
     n.position.set(sx * 0.74, 0.62, -0.05);
     pod.add(n);
-    pod.add(tagFrame(sm(box(0.24, 0.1, 0.34), M.strut, sx * 0.56, 0.66, -0.05, false)));
-    n.add(plate({ id: 'nacelle' + (sx > 0 ? 'L' : 'R'), region: 'legs', zone: 'chassisOuter', order: 1 },
-      sm(geo('thrNacelle', () => new THREE.CylinderGeometry(0.15, 0.17, 0.78, 10).rotateX(Math.PI / 2)), shell, 0, 0, 0)));
-    n.add(tagFrame(sm(geo('thrNozzle', () => new THREE.CylinderGeometry(0.17, 0.12, 0.12, 10).rotateX(Math.PI / 2)), M.frame, 0, 0, -0.44, false)));
+    kplate(n, pal, `thr:${tk}:nacelle`, V(0, 0, 0), { id: 'nacelle' + (sx > 0 ? 'L' : 'R'), region: 'legs', zone: 'chassisOuter', order: 1 }, (b) => {
+      b.add('part', kcyl(0.15, 0.17, 0.78, tk === 'l' ? 8 : 12), 0, 0, 0, Math.PI / 2, 0, 0);
+      b.add('accent', kcyl(0.155, 0.155, 0.06, 12), 0, 0, 0.18, Math.PI / 2, 0, 0);
+      b.add(tk === 'u' ? 'glow' : 'trim', kbox(0.02, 0.02, 0.5), 0, 0.16, 0, 0, 0, 0, false);
+    });
+    frameSeg(n, pal, `thr:${tk}:nozzle`, (b) => {
+      b.add('frame', kcyl(0.17, 0.12, 0.12, 10), 0, 0, -0.44, Math.PI / 2, 0, 0);
+      b.add('inner', kcyl(0.11, 0.11, 0.02, 10), 0, 0, -0.5, Math.PI / 2, 0, 0);
+    });
     const rf = sm(flameGeo(0.11, 'back'), flame, 0, 0, -0.5, false);
     n.add(rf);
     rearFlames.push(rf);
@@ -802,7 +883,7 @@ function thruster(def: PartDef, look: RobotLook): PartModel {
   const glowMat = new THREE.MeshBasicMaterial({ color: def.visual.accent, transparent: true, opacity: 0.3, depthWrite: false, blending: THREE.AdditiveBlending });
   const groundGlow = sm(geo('thrGlow', () => new THREE.CircleGeometry(0.72, 24).rotateX(-Math.PI / 2)), glowMat, 0, 0.03, 0, false);
   g.add(groundGlow);
-  keepMaterials(g, [...M.all, shell, ringMat, flame, glowMat]);
+  keepMaterials(g, [...M.all, ringMat, flame, glowMat]);
 
   let t = Math.random() * 10;
   let tiltX = 0, tiltZ = 0, bank = 0, boost = 0, lift = 0, liftV = 0, lastAir = 0, sv = 0, acc = 0;
@@ -836,10 +917,11 @@ function thruster(def: PartDef, look: RobotLook): PartModel {
       pod.rotation.set(tiltX, 0, tiltZ + bank);
       const sp = Math.min(1, Math.hypot(vx, vz) / 5.5);
       const flick = 0.85 + Math.random() * 0.3;
-      const down = (0.3 + 0.2 * sp + boost * 0.55 + Math.max(0, liftV) * 0.3) * flick;
-      for (const f of downFlames) f.scale.set(1 + boost * 0.25, down, 1 + boost * 0.25);
-      const rear = (0.12 + 0.35 * sp + boost * 0.8) * flick;
-      for (const f of rearFlames) f.scale.set(1 + boost * 0.3, 1 + boost * 0.3, rear);
+      const down = (0.3 + 0.2 * sp + boost * 0.95 + Math.max(0, liftV) * 0.3) * flick;
+      for (const f of downFlames) f.scale.set(1 + boost * 0.45, down, 1 + boost * 0.45);
+      const rear = (0.12 + 0.35 * sp + boost * 1.5) * flick;
+      for (const f of rearFlames) f.scale.set(1 + boost * 0.55, 1 + boost * 0.55, rear);
+      ring.scale.setScalar(1 + boost * 0.06 * flick);
       groundGlow.position.y = 0.03 - a.airborne;
       groundGlow.scale.setScalar(1 + boost * 0.15);
       glowMat.opacity = (0.16 + boost * 0.14) * (1 - Math.min(0.7, a.airborne * 0.4)) * flick;
