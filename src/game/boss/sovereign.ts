@@ -36,6 +36,8 @@ const GOLD = 0xffc060;
 export class SovereignBrain implements BossBrain {
   readonly sealedWreck = true;
   intro: IntroStep = 'wait';
+  /** Ranged decisions since the last charged beam. */
+  private sinceCharge = 0;
   private introT = 0;
   private move: MoveName = 'none';
   private mphase: ClipPhase = 'wind';
@@ -234,7 +236,9 @@ export class SovereignBrain implements BossBrain {
     const r = Math.random();
     const opts: MoveName[] = ['palm', 'volley', 'palm', 'volley'];
     if (p2) opts.push('sweepBeam', 'sweepBeam');
-    if (this.last !== 'charge' && dist > 7 && r < (p2 ? 0.28 : 0.18)) { this.start('charge'); return; }
+    // the charged beam is her signature: random, but never more than 5 ranged moves without it
+    this.sinceCharge++;
+    if (this.last !== 'charge' && dist > 7 && (r < (p2 ? 0.28 : 0.18) || this.sinceCharge > 5)) { this.sinceCharge = 0; this.start('charge'); return; }
     let m = opts[(Math.random() * opts.length) | 0];
     if (m === this.last && Math.random() < 0.6) m = opts[(Math.random() * opts.length) | 0];
     this.start(m);

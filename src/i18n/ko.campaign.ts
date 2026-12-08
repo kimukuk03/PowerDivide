@@ -31,7 +31,7 @@ export const KO_CAMPAIGN: Record<string, string> = {
   // sanctum
   'zone.c_royal': '친위대 회랑',
   'zone.c_arena': '정련로 대전 — 수호자',
-  'zone.c_console': '중앙 제어 장치',
+  'zone.c_console': '정련 제단 (최종 결전장)',
   // legacy labels (Phase 5-6 layout; kept for older saves / tests)
   'zone.c_grave': '잔해 무덤',
   'zone.c_nest': '사수 둥지',
