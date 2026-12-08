@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { PartDef } from '../config/parts';
 import type { RobotLook } from './contract';
-import { Palette, V, bbox as kbbox, box as kbox, cyl as kcyl, cylX as kcylX, frameSeg, livePiston, plate as kplate, prism as kprism, sph as ksph } from './models/bodyKit';
+import { Palette, V, bbox as kbbox, box as kbox, cyl as kcyl, cylX as kcylX, facetX, frameSeg, gearX, livePiston, plate as kplate, prism as kprism, sph as ksph } from './models/bodyKit';
 import { clamp, damp, lerp } from '../core/utils';
 import type { LegsAnim, LegsOut, PartModel } from './partModels';
 
@@ -51,9 +51,6 @@ function keepMaterials(root: THREE.Object3D, mats: THREE.Material[]) {
 }
 
 
-const box = (w: number, h: number, d: number) => geo(`box:${w}:${h}:${d}`, () => new THREE.BoxGeometry(w, h, d));
-/** Cylinder whose axis runs along X (wheels, rollers, hinge pins). Spin it with rotation.x. */
-const cylX = (r: number, w: number, seg = 12) => geo(`cylX:${r}:${w}:${seg}`, () => new THREE.CylinderGeometry(r, r, w, seg).rotateZ(Math.PI / 2));
 
 /** Cone with its base at the origin and its tip along `axis` (length 1; scale that axis to stretch). */
 function flameGeo(r: number, axis: 'down' | 'back') {
@@ -202,6 +199,8 @@ function bipedPelvis(pelvis: THREE.Group, pal: Palette, k: string) {
  * mid = outside the heavy thigh block. Upper legs have no exposed actuator.
  */
 const KNEE_PISTON = { l: { x: 0.075, za: 0.1, zb: 0.115 }, m: { x: 0.16, za: 0.04, zb: 0.06 } } as const;
+/** Phase 9: ankle actuator (shin space -> foot space), on the outside of the shin. */
+const ANKLE_PISTON = { x: 0.085, z: 0.075, zf: 0.12 } as const;
 
 function bipedThigh(hip: THREE.Group, pal: Palette, k: string, side: 1 | -1, T: number) {
   const t = pal.tk;
@@ -258,6 +257,13 @@ function bipedShin(knee: THREE.Group, pal: Palette, k: string, side: 1 | -1, S: 
   const sfx = side > 0 ? 'L' : 'R';
   frameSeg(knee, pal, k + ':shinF', (b) => {
     b.add('frame', kcylX(0.075, 0.16, 12), 0, 0, 0);
+    // Phase 9: geared knee (drive ring outside, bearing cap inside) / upper: slim bearing collar
+    if (t !== 'u') {
+      b.add('trim', gearX(0.085, 0.025, 12, 0.04), side * 0.095, 0, 0, 0, 0, 0, false);
+      b.add('inner', kcylX(0.035, 0.03, 8), side * 0.115, 0, 0, 0, 0, 0, false);
+      // ankle actuator lug (the live rod runs down to the foot)
+      b.add('frame', kbbox(0.04, 0.05, 0.05, 0.008), side * ANKLE_PISTON.x, -S * 0.3, ANKLE_PISTON.z - 0.015);
+    } else b.add('trim', kcylX(0.06, 0.19, 12), 0, 0, 0, 0, 0, 0, false);
     b.add('frame', t === 'u' ? kcyl(0.04, 0.034, S, 8) : kbox(t === 'm' ? 0.09 : 0.07, S, t === 'm' ? 0.09 : 0.07), 0, -S / 2, 0);
     if (t !== 'u') {
       b.piston(V(0, -0.04, -0.07), V(0, -S + 0.06, -0.065), 0.024, 'frame');
@@ -305,8 +311,13 @@ function bipedFoot(ankle: THREE.Group, pal: Palette, k: string, side: 1 | -1, an
   const sfx = side > 0 ? 'L' : 'R';
   frameSeg(ankle, pal, k + ':footF', (b) => {
     b.add('frame', kcylX(0.055, 0.14, 10), 0, 0, 0);
-    b.add('frame', kbox(0.17, 0.045, 0.42), 0, -ankleH + 0.0225, 0.07);
-    for (const x of [-0.05, 0.05]) b.add('inner', kbox(0.035, 0.04, 0.12), x, -ankleH + 0.02, 0.3); // toe struts
+    // Phase 9 foot structure: ankle yoke -> faceted sole (mid-foot) + hinged split toe + heel spur
+    for (const sx of [1, -1]) b.add('frame', facetX([[-0.05, 0.03], [0.06, 0.03], [0.04, -ankleH + 0.05], [-0.07, -ankleH + 0.05]], 0.025, 0.006), sx * 0.08, 0, 0);
+    b.add('frame', facetX([[-0.13, 0], [0.2, 0], [0.18, 0.045], [-0.1, 0.06], [-0.13, 0.04]], 0.17, 0.012), 0, -ankleH, 0);
+    b.add('inner', kcylX(0.022, 0.19, 8), 0, -ankleH + 0.025, 0.2); // toe hinge pin
+    for (const x of [-0.05, 0.05]) b.add(t === 'u' ? 'frame' : 'inner', facetX([[0, 0], [0.12, 0], [0.13, 0.02], [0, 0.045]], 0.07, 0.008), x, -ankleH, 0.2, 0.0, 0, 0);
+    b.add('frame', facetX([[0, 0], [-0.08, 0], [-0.06, 0.04], [0, 0.06]], 0.07, 0.008), 0, -ankleH, -0.12); // heel spur
+    if (t !== 'u') b.add('frame', kbbox(0.04, 0.04, 0.04, 0.008), side * ANKLE_PISTON.x, -ankleH + 0.07, ANKLE_PISTON.zf);
   });
   kplate(ankle, pal, k + ':foot', V(0, -0.04, 0.05), lt('foot' + sfx, region, 'foot'), (b) => {
     if (t === 'u') {
@@ -368,6 +379,11 @@ function biped(def: PartDef, look: RobotLook): PartModel {
     ankle.position.y = -S;
     knee.add(ankle);
     bipedFoot(ankle, pal, `biped:${t}:${sfx}`, side, B.ankleH);
+    if (t !== 'u') {
+      // Phase 9: live ankle actuator (shin -> foot top), telescopes with the foot pitch
+      const A = ANKLE_PISTON;
+      livePiston(knee, pal, `ankle:${t}`, V(side * A.x, -S * 0.3, A.z), ankle, V(side * A.x, -B.ankleH + 0.07, A.zf), 0.018, 0.16, 0.18, 'frame');
+    }
     legs.push({ side, hip, knee, ankle, px: side * (B.hipX + 0.02), pz: 0.02, stance: true, sx0: 0, sz0: 0 });
   }
 
@@ -526,7 +542,7 @@ function tracked(def: PartDef, look: RobotLook): PartModel {
   const h = 0.75;
   const R = 0.2, L = 1.2, C = R + 0.03, X = 0.5, W = 0.3;
   const P = 2 * L + 2 * Math.PI * R;
-  const N = 13;
+  const N = 22; // Phase 9: more, shorter links with grousers (instanced: one draw call per side)
 
   // hull (suspended: pitches on accel / brake)
   const pal = new Palette(look, { part: def.visual.color, accent: def.visual.accent });
@@ -561,19 +577,31 @@ function tracked(def: PartDef, look: RobotLook): PartModel {
   });
 
   // treads: one instanced mesh per side (N plates, matrices written by layout())
-  const plateGeo = box(W + 0.04, 0.05, (P / N) * 0.6);
+  const plateGeo = geo(`trkLink:${N}`, () => mergeGeos([
+    new THREE.BoxGeometry(W + 0.04, 0.035, (P / N) * 0.78).toNonIndexed(),
+    new THREE.BoxGeometry(W + 0.04, 0.03, 0.025).translate(0, -0.03, 0).toNonIndexed(), // grouser
+    new THREE.BoxGeometry(0.06, 0.03, (P / N) * 0.5).translate(0, 0.03, 0).toNonIndexed(), // guide horn
+  ]));
   const sides: { plates: THREE.InstancedMesh; spin: THREE.Object3D[]; off: number }[] = [];
   for (const sx of [1, -1] as const) {
     const t = new THREE.Group();
     t.position.x = sx * X;
     g.add(t);
-    frameSeg(t, pal, `trk:${tk}:run`, (b) => {
+    frameSeg(t, pal, `trk9:${tk}:run:${sx}`, (b) => {
       b.add('rubber', kbox(W - 0.06, 2 * R - 0.08, L), 0, C, 0);
       for (const z of [-0.42, -0.14, 0.14, 0.42]) {                         // road wheels with hubs
-        b.add('frame', kcylX(0.11, W - 0.02, 10), 0, 0.13, z);
-        b.add('trim', kcylX(0.05, W + 0.01, 8), 0, 0.13, z);
+        b.add('rubber', kcylX(0.11, W - 0.02, 12), 0, 0.13, z);
+        for (const dx of [1, -1]) b.add('frame', kcylX(0.09, 0.02, 10), dx * (W / 2 - 0.005), 0.13, z, 0, 0, 0, false);
+        b.add('trim', kcylX(0.045, W + 0.03, 8), 0, 0.13, z);
+        // Phase 9 suspension: trailing swing arm from a hull pivot + coil-over damper
+        const ox = -sx * (W / 2 + 0.035); // inner face (the outer face is under the skirt)
+        b.add('frame', facetX([[0.0, -0.025], [0.16, -0.02], [0.16, 0.02], [0.0, 0.025]], 0.035, 0.008), ox, 0.13, z, -0.55, 0, 0);
+        b.add('inner', kcylX(0.03, 0.06, 8), ox, 0.215, z + 0.13, 0, 0, 0, false);
+        b.add('rod', kcyl(0.012, 0.012, 0.15, 6), ox, 0.21, z + 0.05, -0.5, 0, 0, false);
+        b.add('trim', kcyl(0.026, 0.026, 0.07, 8), ox, 0.225, z + 0.06, -0.5, 0, 0, false);
       }
       for (const z of [-0.3, 0.3]) b.add('rod', kcylX(0.05, W - 0.06, 8), 0, C + R - 0.04, z);
+      b.piston(V(0, C + 0.04, L / 2 - 0.12), V(0, C + 0.06, L / 2 - 0.36), 0.022, 'frame'); // idler tensioner
     });
     const sprocket = sm(sprocketGeo(R - 0.01, W - 0.02, 10), accent, 0, C, -L / 2);
     const idler = sm(geo('trkIdler', () => mergeGeos([
@@ -712,6 +740,13 @@ function wheeled(def: PartDef, look: RobotLook): PartModel {
     b.add('inner', kcyl(0.16, 0.16, 0.05, 14), 0, h + 0.005, 0);
     for (const sx of [1, -1]) b.add('frame', kcylX(0.06, 0.26, 8), sx * 0.12, 0.55, -0.78, 0, Math.PI / 2, 0); // exhaust pipes (along Z)
     b.add('frame', kbbox(0.2, 0.12, 0.16, 0.02), 0, 0.72, -0.5);           // engine block
+    // Phase 9: axle beams + differentials, drive shaft, suspension towers
+    for (const z of [Zf, Zb]) {
+      b.add('frame', kcylX(0.045, 0.5, 8), 0, 0.5, z);
+      b.add('trim', facetX([[-0.08, -0.07], [0.08, -0.07], [0.06, 0.07], [-0.06, 0.07]], 0.16, 0.012), 0, 0.5, z);
+      for (const sx of [1, -1]) b.add('frame', facetX([[-0.06, 0], [0.06, 0], [0.03, 0.22], [-0.03, 0.22]], 0.06, 0.01), sx * 0.16, 0.56, z - Math.sign(z) * 0.12);
+    }
+    b.add('rod', kcyl(0.03, 0.03, Zf - Zb, 8), 0, 0.5, 0, Math.PI / 2, 0, 0);
     for (let i = 0; i < 3; i++) b.add('trim', kbox(0.22, 0.012, 0.15), 0, 0.79 + i * 0.012, -0.5, 0, 0, 0, false);
   });
   kplate(chassis, pal, `whl:${tk}:deck`, V(0, h - 0.06, -0.04), { id: 'deck', region: 'legs', zone: 'chassis' }, (b) => {
@@ -731,14 +766,42 @@ function wheeled(def: PartDef, look: RobotLook): PartModel {
     b.add('glow', kbox(0.7, 0.02, 0.02), 0, 0.96, -0.895, 0, 0, 0, false);  // tail light bar
   });
 
-  const tireGeo = cylX(R, Wd, 18);
-  const hubGeo = geo('whlHub', () => mergeGeos([
-    new THREE.CylinderGeometry(R * 0.55, R * 0.55, Wd + 0.03, 8).rotateZ(Math.PI / 2).toNonIndexed(),
-    new THREE.BoxGeometry(Wd + 0.05, R * 1.6, 0.07).toNonIndexed(),
-    new THREE.BoxGeometry(Wd + 0.05, 0.07, R * 1.6).toNonIndexed(),
+  // Phase 9: tyre with tread lugs; hub = dished rim, five spokes, lug nuts, brake disc + caliper, axle stub
+  const tireGeo = geo(`whlTire9:${R}:${Wd}`, () => {
+    const parts = [new THREE.CylinderGeometry(R * 0.96, R * 0.96, Wd, 18).rotateZ(Math.PI / 2).toNonIndexed()];
+    for (let i = 0; i < 18; i++) {
+      const a = (i / 18) * Math.PI * 2;
+      for (const s of [1, -1]) parts.push(new THREE.BoxGeometry(Wd * 0.46, 0.035, 0.07).rotateY(s * 0.35)
+        .translate(s * Wd * 0.24, R * 0.97, 0).rotateX(a + (s > 0 ? 0 : Math.PI / 18)).toNonIndexed());
+    }
+    return mergeGeos(parts);
+  });
+  const hubGeo = geo('whlHub9', () => {
+    const parts = [
+      new THREE.CylinderGeometry(R * 0.62, R * 0.62, Wd + 0.02, 10).rotateZ(Math.PI / 2).toNonIndexed(),
+      new THREE.CylinderGeometry(R * 0.2, R * 0.24, Wd + 0.12, 8).rotateZ(Math.PI / 2).toNonIndexed(),
+      new THREE.CylinderGeometry(R * 0.5, R * 0.5, 0.02, 12).rotateZ(Math.PI / 2).translate(-(Wd / 2 + 0.03), 0, 0).toNonIndexed(), // brake disc
+    ];
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2;
+      for (const s of [1, -1]) {
+        parts.push(new THREE.BoxGeometry(0.04, R * 0.5, 0.06).translate(s * (Wd / 2 + 0.02), R * 0.32, 0).rotateX(a).toNonIndexed()); // spoke
+        parts.push(new THREE.CylinderGeometry(0.018, 0.018, 0.03, 6).rotateZ(Math.PI / 2).translate(s * (Wd / 2 + 0.05), R * 0.14, 0).rotateX(a + 0.6).toNonIndexed()); // lug nut
+      }
+    }
+    return mergeGeos(parts);
+  });
+  const armGeo = geo('whlArm9', () => mergeGeos([
+    new THREE.BoxGeometry(1, 0.06, 0.12).translate(0.5, 0, 0).toNonIndexed(),
+    new THREE.BoxGeometry(1, 0.03, 0.05).translate(0.5, 0.045, 0).toNonIndexed(), // stiffening rib
   ]));
-  const armGeo = geo('whlArm', () => new THREE.BoxGeometry(1, 0.06, 0.12).translate(0.5, 0, 0));
-  const shockGeo = geo('whlShock', () => new THREE.CylinderGeometry(0.035, 0.035, 1, 8).translate(0, 0.5, 0));
+  // coil-over damper: rod + coil spring (stretches with the shock, like a real spring)
+  const shockGeo = geo('whlShock9', () => {
+    const parts = [new THREE.CylinderGeometry(0.03, 0.03, 1, 8).translate(0, 0.5, 0).toNonIndexed(),
+      new THREE.CylinderGeometry(0.05, 0.05, 0.3, 8).translate(0, 0.82, 0).toNonIndexed()];
+    for (let i = 0; i < 6; i++) parts.push(new THREE.TorusGeometry(0.06, 0.012, 4, 10).rotateX(Math.PI / 2 + 0.15).translate(0, 0.12 + i * 0.1, 0).toNonIndexed());
+    return mergeGeos(parts);
+  });
 
   interface Corner { steer: THREE.Group; spin: THREE.Group; arm: THREE.Mesh; shock: THREE.Mesh; pivot: THREE.Vector3; top: THREE.Vector3; hub: THREE.Vector3; front: boolean; sx: number }
   const corners: Corner[] = [];
@@ -863,6 +926,17 @@ function thruster(def: PartDef, look: RobotLook): PartModel {
       b.add('inner', kbox(0.03, 0.14, 0.2), Math.cos(a) * 0.3, 0.42, Math.sin(a) * 0.3, 0, -a, 0);
     }
     for (const sx of [1, -1]) b.add('frame', kbbox(0.24, 0.1, 0.34, 0.02), sx * 0.56, 0.66, -0.05); // nacelle pylons
+    // Phase 9: central lift fan (hub + blades) inside the duct, exhaust ring, gimbal actuators
+    b.add('inner', kcyl(0.09, 0.09, 0.08, 10), 0, 0.3, 0);
+    for (let i = 0; i < 7; i++) {
+      const a = (i / 7) * Math.PI * 2;
+      b.add('frame', kbox(0.2, 0.012, 0.06), Math.cos(a) * 0.15, 0.31, Math.sin(a) * 0.15, 0.4, -a, 0, false);
+    }
+    b.add('trim', gearX(0.25, 0.03, 16, 0.22), 0, 0.27, 0, 0, 0, Math.PI / 2, false);
+    for (const sx of [1, -1]) {
+      b.piston(V(sx * 0.3, 0.8, 0.12), V(sx * 0.62, 0.66, 0.16), 0.022, 'frame'); // nacelle gimbal rams
+      b.conduit('rubber', [V(sx * 0.2, 0.86, -0.2), V(sx * 0.45, 0.82, -0.3), V(sx * 0.66, 0.7, -0.3)], 0.022, 'trim', 2, 8);
+    }
   });
   kplate(pod, pal, `thr:${tk}:skirt`, V(0, 0.64, 0), { id: 'skirt', region: 'legs', zone: 'chassisOuter' }, (b) => {
     b.add('armor', kcyl(0.64, 0.46, 0.26, tk === 'l' ? 9 : 16), 0, 0.64, 0, 0, tk === 'l' ? 0.2 : 0, 0);
@@ -896,9 +970,17 @@ function thruster(def: PartDef, look: RobotLook): PartModel {
       b.add('accent', kcyl(0.155, 0.155, 0.06, 12), 0, 0, 0.18, Math.PI / 2, 0, 0);
       b.add(tk === 'u' ? 'glow' : 'trim', kbox(0.02, 0.02, 0.5), 0, 0.16, 0, 0, 0, 0, false);
     });
-    frameSeg(n, pal, `thr:${tk}:nozzle`, (b) => {
+    frameSeg(n, pal, `thr9:${tk}:nozzle`, (b) => {
       b.add('frame', kcyl(0.17, 0.12, 0.12, 10), 0, 0, -0.44, Math.PI / 2, 0, 0);
       b.add('inner', kcyl(0.11, 0.11, 0.02, 10), 0, 0, -0.5, Math.PI / 2, 0, 0);
+      // Phase 9: petal nozzle flaps + turbine face, down-jet vectoring vanes
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        b.add('trim', kbox(0.05, 0.012, 0.1), Math.cos(a) * 0.14, Math.sin(a) * 0.14, -0.53, Math.sin(a) * 0.25, -Math.cos(a) * 0.25, a + Math.PI / 2, false);
+      }
+      b.add('frame', kcyl(0.05, 0.05, 0.03, 8), 0, 0, -0.49, Math.PI / 2, 0, 0, false);
+      for (const z of [-0.15, 0, 0.15]) b.add('frame', kbox(0.22, 0.012, 0.06), 0, -0.16, z, 0.3, 0, 0, false);
+      b.add('frame', kcyl(0.12, 0.13, 0.05, 10), 0, -0.13, 0, 0, 0, 0, false); // down-jet collar
     });
     const rf = sm(flameGeo(0.11, 'back'), flame, 0, 0, -0.5, false);
     n.add(rf);
