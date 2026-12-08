@@ -67,6 +67,8 @@ interface RobotCfg {
   live?: (rig: RobotRig, t: number, dt: number) => void;
   /** Extra space before this robot (groups). */
   gap?: number;
+  /** Row (0 = front); capture presets with groups. */
+  row?: number;
 }
 
 const PLAYER_COLORS = { bodyColor: 0xc8cdd3, eyeColor: 0x60ffb0 };
@@ -382,7 +384,7 @@ function disposeBots() {
 
 /** Width (m) a robot needs in the row: its real bounding box (any yaw), plus a margin. */
 function footprint(rig: RobotRig): number {
-  rig.root.updateMatrixWorld(true);
+  rig.root.updateWorldMatrix(true, true);
   _box.setFromObject(rig.root).getSize(_size);
   return Math.max(_size.x, _size.z, 0.8) + 0.5;
 }
@@ -391,16 +393,26 @@ function rebuild() {
   disposeBots();
   const cfgs = lineup();
   const built = cfgs.map((cfg) => buildBot(cfg));
-  // place side by side by the real model size (large robots never overlap their neighbours)
-  const widths = built.map((b, i) => footprint(b.rig) + (i > 0 ? cfgs[i].gap ?? 0 : 0));
-  const total = widths.reduce((a, b) => a + b, 0);
-  let x = -total / 2;
+  // place side by side by the real model size (large robots never overlap their neighbours);
+  // capture presets may use several rows (row 0 in front, higher rows further back)
+  const sizes = built.map((b) => footprint(b.rig));
+  const rows = [...new Set(cfgs.map((c) => c.row ?? 0))].sort((a, b) => a - b);
+  let z = 0;
+  for (const r of rows) {
+    const idx = built.map((_, i) => i).filter((i) => (cfgs[i].row ?? 0) === r);
+    const gapOf = (k: number) => (k > 0 ? cfgs[idx[k]].gap ?? 0 : 0);
+    const total = idx.reduce((a, i, k) => a + sizes[i] + gapOf(k), 0);
+    const depth = Math.max(...idx.map((i) => sizes[i]));
+    let x = -total / 2;
+    idx.forEach((i, k) => {
+      x += gapOf(k);
+      built[i].holder.position.set(x + sizes[i] / 2, 0, z - depth / 2);
+      x += sizes[i];
+    });
+    z -= depth + 1.2;
+  }
   built.forEach((b, i) => {
     const cfg = b.cfg;
-    x += i > 0 ? cfg.gap ?? 0 : 0;
-    const w = widths[i] - (i > 0 ? cfg.gap ?? 0 : 0);
-    b.holder.position.x = x + w / 2;
-    x += w;
     const label = el('button', { type: 'button', class: 'rlabel', id: `robot-${i}`, 'aria-label': `로봇 선택: ${cfg.title}` }, cfg.title);
     if (cfg.note) label.appendChild(el('small', {}, cfg.note));
     label.addEventListener('click', () => { state.target = i; announce(`선택: ${cfg.title}`); syncUi(); });
@@ -560,6 +572,10 @@ const TIERS: [string, string[]][] = [
   ['상층', ['warden', 'sentinel', 'lancer', 'enforcer', 'guardian']],
 ];
 
+const CORE_KO: Record<string, string> = {
+  core_junk: '고철 코어', core_common: '표준 코어', core_industrial: '산업용 코어', core_military: '군용 코어', core_warlord: '워로드 코어',
+};
+
 const BACKS: [string, string, Partial<BackDrive>, string][] = [
   ['back_autogun', '어깨 자동포', { yaw: 0.5, deploy: 1, since: 0.03 }, '조준·사격'],
   ['back_shield', '등 방패 암', { yaw: -0.7, deploy: 1 }, '전개(측면 방어)'],
@@ -581,7 +597,7 @@ const PRESETS: Preset[] = [
   {
     id: 'preset-tiers', label: '[캡처] 티어 비교', capture: true,
     apply: () => custom('티어 비교 — 하층 / 중층 / 상층 대표 로봇 (게임 45° 시점, 실제 크기 비율)', 'game',
-      TIERS.flatMap(([tier, ids], gi) => ids.filter((id) => ENEMIES[id]).map((id, i) => enemyCfg(id, { stage: 0, title: `${tier} · ${enemyName(id)}`, note: `×${ENEMIES[id].scale}`, gap: i === 0 && gi > 0 ? 1.2 : 0 })))),
+      TIERS.flatMap(([tier, ids], gi) => ids.filter((id) => ENEMIES[id]).map((id, i) => enemyCfg(id, { stage: 0, title: `${tier} · ${enemyName(id)}`, note: `×${ENEMIES[id].scale}`, row: gi, gap: i > 0 ? 0.3 : 0 })))),
   },
   {
     id: 'preset-lowerbody', label: '[캡처] 하체 비교', capture: true,
@@ -607,31 +623,32 @@ const PRESETS: Preset[] = [
       P({ armL: 'scrap_plate', armR: 'gun_arm', extra: 'back_shield', title: '철판(쥠) / 리벳건', note: '보행 · 등 방패 암' }),
       P({ armL: 'hammer_arm', armR: 'hammer_arm', legs: 'legs_tracked', extra: 'back_maint', title: '해머 / 해머', note: '캐터필러 · 정비 보조팔' }),
       P({ armL: 'stub', armR: 'blaster_arm', legs: 'legs_wheeled', core: 'core_military', title: '빈 소켓 / 기관포', note: '바퀴 · 군용 코어' }),
-    ].filter((c) => [c.armL, c.armR, c.legs, c.extra, c.core].every((id) => !id || id === 'stub' || has(id)))),
+    ].map((c, i) => ({ ...c, row: i < 3 ? 0 : 1 })).filter((c) => [c.armL, c.armR, c.legs, c.extra, c.core].every((id) => !id || id === 'stub' || has(id)))),
   },
   {
     id: 'preset-anim', label: '[캡처] 애니메이션 상태', capture: true,
     apply: () => {
       const base = { armL: 'gun_arm', armR: 'basic_arm' };
+      let ROW = 0;
       custom('애니메이션 상태 — 실제 클립의 한 순간 (고정 시간 정지 화면)', 'quarter', [
-        P({ ...base, clip: 'idle', clipT: 1.0, title: '대기' }),
-        P({ ...base, clip: 'walk', clipT: 0.62, title: '보행', note: '제자리 보행' }),
-        P({ ...base, clip: 'hammer', clipT: 0.5, title: '해머 공격', note: '내려치기 직전' }),
-        P({ ...base, clip: 'gun', clipT: 0.47, title: '리벳건 사격', note: '반동' }),
-        P({ ...base, clip: 'graftArm', clipT: 2.1, title: '팔 이식', note: '오른팔에 해머 장착 중' }),
-        P({ ...base, clip: 'graftLegs', clipT: 2.4, title: '하체 이식', note: '캐터필러 조립 중' }),
-        P({ ...base, clip: 'repair', clipT: 1.9, title: '수리', note: '장갑 용접 복원 중' }),
-        P({ ...base, clip: 'salvage', clipT: 1.6, title: '잔해 조사', note: '무릎 꿇기' }),
+        P({ ...base, row: ROW++ < 4 ? 0 : 1, clip: 'idle', clipT: 1.0, title: '대기' }),
+        P({ ...base, row: ROW++ < 4 ? 0 : 1, clip: 'walk', clipT: 0.62, title: '보행', note: '제자리 보행' }),
+        P({ ...base, row: ROW++ < 4 ? 0 : 1, clip: 'hammer', clipT: 0.5, title: '해머 공격', note: '내려치기 직전' }),
+        P({ ...base, row: ROW++ < 4 ? 0 : 1, clip: 'gun', clipT: 0.47, title: '리벳건 사격', note: '반동' }),
+        P({ ...base, row: ROW++ < 4 ? 0 : 1, clip: 'graftArm', clipT: 2.1, title: '팔 이식', note: '오른팔에 해머 장착 중' }),
+        P({ ...base, row: ROW++ < 4 ? 0 : 1, clip: 'graftLegs', clipT: 2.4, title: '하체 이식', note: '캐터필러 조립 중' }),
+        P({ ...base, row: ROW++ < 4 ? 0 : 1, clip: 'repair', clipT: 1.9, title: '수리', note: '장갑 용접 복원 중' }),
+        P({ ...base, row: ROW++ < 4 ? 0 : 1, clip: 'salvage', clipT: 1.6, title: '잔해 조사', note: '무릎 꿇기' }),
       ]);
     },
   },
   {
     id: 'preset-back', label: '[캡처] 등 부착물', capture: true, settle: 2.5,
-    apply: () => custom('등 부착물 — 접힘(왼쪽) / 작동(오른쪽), 후면 쿼터 시점', 'backq',
+    apply: () => custom('등 부착물 — 앞줄: 작동 상태 / 뒷줄: 접힌 상태 (후면 쿼터 시점, rig.backDrive 구동)', 'backq',
       BACKS.filter(([id]) => has(id)).flatMap(([id, name, drive, what], i) => [
-        P({ extra: id, title: name, note: '접힘', gap: i > 0 ? 0.8 : 0 }),
+        P({ extra: id, title: name, note: '접힘', row: 1, gap: i > 0 ? 0.4 : 0 }),
         P({
-          extra: id, title: name, note: what,
+          extra: id, title: name, note: what, row: 0, gap: i > 0 ? 0.4 : 0,
           live: (rig, t, dt) => {
             Object.assign(rig.backDrive, drive);
             if (drive.since !== undefined) rig.backDrive.since = (t % 0.6) < 0.3 ? drive.since : 0.3;
@@ -644,7 +661,7 @@ const PRESETS: Preset[] = [
   {
     id: 'preset-cores', label: '[캡처] 코어 비교', capture: true,
     apply: () => custom('코어 비교 — 고철 / 표준 / 산업 / 군용 / 워로드 (가슴 확대)', 'front',
-      CORE_IDS.map((id) => P({ core: id, title: partName(id) })), [0.42, 1]),
+      CORE_IDS.map((id) => P({ core: id, title: CORE_KO[id] ?? partName(id) })), [0.42, 1]),
   },
   {
     id: 'preset-inherit', label: '[캡처] 장갑 색 상속', capture: true,
@@ -833,7 +850,7 @@ let fitT = 0;
 function measure(reset: boolean) {
   if (reset) fitBox.makeEmpty();
   for (const b of bots) {
-    b.rig.root.updateMatrixWorld(true);
+    b.rig.root.updateWorldMatrix(true, true);
     _box.setFromObject(b.rig.root);
     if (_box.isEmpty()) continue;
     _box.min.y = Math.max(0, _box.min.y);
@@ -896,8 +913,12 @@ function placeLabels(x0: number, top: number, w: number, h: number) {
 }
 
 // ------------------------------------------------------------------ render
+const _sz = new THREE.Vector2();
 function render() {
   const w = viewEl.clientWidth, H = viewEl.clientHeight;
+  // keep the drawing buffer in step with the layout (no resize event when only the layout changes)
+  renderer.getSize(_sz);
+  if (_sz.x !== w || _sz.y !== H) renderer.setSize(w, H);
   const h = H - CAP_HEAD;
   const target = bots[state.target];
   renderer.setScissorTest(false);
@@ -1003,5 +1024,24 @@ requestAnimationFrame(frame);
   get robots() { return bots.map((b) => ({ title: b.cfg.title, stage: b.rig.damageStage, parts: { ...b.cfg, live: undefined }, legsKind: b.rig.legsKind, core: b.rig.sockets.core.partId, legs: b.rig.sockets.legs.partId, armL: b.rig.sockets.armL.partId, armR: b.rig.sockets.armR.partId })); },
   clips: ANIM_CLIPS.map((c) => c.id),
   selectClip: (id: string | null) => { selectClip(id); syncUi(); },
+  /** Self-test: set the single-robot loadout (keeps the selected clip off) and rebuild. */
+  setLoadout: (l: Partial<Pick<State, 'role' | 'armL' | 'armR' | 'legs' | 'extra' | 'stage'>>) => { selectClip(null); Object.assign(state, { mode: 'single' }, l); rebuild(); syncUi(); },
+  /** Self-test: per robot, metres the model has drifted from its slot and whether it is inside the view. */
+  get placement() {
+    return bots.map((b) => {
+      b.rig.root.updateWorldMatrix(true, false);
+      const p = b.rig.root.getWorldPosition(new THREE.Vector3());
+      const drift = Math.hypot(p.x - b.holder.position.x, p.z - b.holder.position.z);
+      const corners = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => new THREE.Vector3(i & 1 ? b.box.max.x : b.box.min.x, i & 2 ? b.box.max.y : b.box.min.y, i & 4 ? b.box.max.z : b.box.min.z).project(cam));
+      return { drift, inView: corners.every((c) => Math.abs(c.x) <= 1.001 && Math.abs(c.y) <= 1.001) };
+    });
+  },
   get gpu() { return { ...renderer.info.memory }; },
 };
+(window as unknown as { __reviewDebug: unknown }).__reviewDebug = () => ({
+  canvas: [renderer.domElement.width, renderer.domElement.height, renderer.domElement.style.width, renderer.domElement.style.height],
+  view: [viewEl.clientWidth, viewEl.clientHeight],
+  cam: [cam.position.toArray().map((v) => +v.toFixed(2)), cam.aspect, cam.fov],
+  fitBox: [fitBox.min.toArray(), fitBox.max.toArray()],
+  bots: bots.map((b) => ({ x: b.holder.position.x, box: [b.box.min.toArray(), b.box.max.toArray()], label: [b.label.style.left, b.label.style.top] })),
+});
