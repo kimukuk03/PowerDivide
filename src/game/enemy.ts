@@ -1906,6 +1906,7 @@ export class Enemy implements Combatant, BackOwner {
         a.kind = j.mySlot === 'legs' ? 'graftLegs' : j.mySlot === 'extra' ? 'graftExtra' : 'graftArm';
         a.slot = j.mySlot;
         a.newPartId = j.partId;
+        a.newPartLook = j.pickup ? j.pickup.skin?.look ?? null : j.wreck && j.wreckSlot ? j.wreck.skinOf(j.wreckSlot)?.look ?? j.wreck.donorLook : null;
       } else a.kind = 'salvage';
       return a;
     }

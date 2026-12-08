@@ -182,6 +182,8 @@ export interface RigAction {
   lookYaw?: number | null;
   /** graftArm / graftLegs / graftExtra: the part being installed (rig shows it assembling). */
   newPartId?: string | null;
+  /** Phase 6.1: donor look of the part being grafted (graft preview colours). */
+  newPartLook?: RobotLook | null;
 }
 
 export const NO_ACTION: RigAction = { kind: 'none', progress: 0 };

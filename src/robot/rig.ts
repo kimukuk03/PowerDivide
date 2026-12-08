@@ -546,7 +546,7 @@ export class RobotRig {
     if (this.graft && (!want || want.slot !== this.graft.slot || want.newPartId !== this.graft.partId)) this.endGraft();
     if (want && !this.graft) {
       const slot = want.slot!;
-      const model = buildPartModel(PARTS[want.newPartId!], { look: this.look, side: slot === 'armR' ? -1 : 1 });
+      const model = buildPartModel(PARTS[want.newPartId!], { look: want.newPartLook ?? this.look, side: slot === 'armR' ? -1 : 1 });
       const holder = new THREE.Group();
       holder.userData.pdGraft = true;
       holder.add(model.object);

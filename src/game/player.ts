@@ -1021,6 +1021,7 @@ export class Player implements WeaponOwner, Combatant, BackOwner {
     const a = this.rigAction;
     const act = this.action;
     a.newPartId = null;
+    a.newPartLook = null;
     a.lookYaw = null;
     a.slot = undefined;
     if (act) {
@@ -1030,6 +1031,7 @@ export class Player implements WeaponOwner, Combatant, BackOwner {
       if (act.kind === 'install') {
         a.kind = act.slot === 'legs' ? 'graftLegs' : act.slot === 'extra' ? 'graftExtra' : 'graftArm';
         a.newPartId = act.partId;
+        a.newPartLook = act.source.kind === 'ground' ? act.source.pickup.skin?.look ?? null : act.source.wreck.skinOf(act.source.slot)?.look ?? act.source.wreck.donorLook;
         const src = act.source.kind === 'ground' ? act.source.pickup.group.position : act.source.wreck.pos;
         a.lookYaw = yawOf(src.x - this.pos.x, src.z - this.pos.z);
       } else if (act.kind === 'grab') {
