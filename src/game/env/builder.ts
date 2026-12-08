@@ -106,7 +106,10 @@ export type PropAnim =
   /**
    * Cargo moving from a to b (y -> by when given: lifts / chutes). Phase 8 cargo kinds: 'core' (glowing
    * energy core), 'pulse' (energy blob racing along a conduit), 'carcass' (robot body hanging from
-   * an overhead hook rail: y = rail height).
+   * an overhead hook rail: y = rail height). Phase 9 refining stages: 'remains' (whole lower-city
+   * body lying on the belt) -> 'frame' (limbs cut off, chest opened, the core still glowing inside)
+   * -> 'hull' (core gone, only the metal body: furnace feed); 'limbs' (cut-off arms / legs on the
+   * side belt); 'plate' belts also carry premium white parts (every third slot).
    */
   | { type: 'belt'; ax: number; az: number; bx: number; bz: number; y: number; by?: number; cargo: BeltCargo; speed: number }
   /** Phase 8: disassembly arm pivoting at (x, y, z), reaching `len` toward local +X after yaw; cuts with sparks. */
@@ -114,6 +117,13 @@ export type PropAnim =
   | { type: 'furnace'; x: number; z: number; r: number; h: number; mouthZ: number }
   | { type: 'crane'; x: number; z: number; rot: number; span: number; h: number }
   | { type: 'press'; x: number; z: number; rot: number; h: number; w: number }
-  | { type: 'beacon'; x: number; y: number; z: number; color: number };
+  /**
+   * Phase 9: indicator light / screen (a glowing box w x h x d, yawed). `color` while the refinery
+   * runs (`blink` = flashing), `open` once it is stopped and the supply is open; `pool` = radius of a
+   * warm light pool on the ground that appears with the open state.
+   */
+  | { type: 'beacon'; x: number; y: number; z: number; color: number; open?: number; blink?: boolean; w?: number; h?: number; d?: number; yaw?: number; pool?: number }
+  /** Phase 9: dormant energy supply line on the floor from a to b; lights up (pulses a -> b) when the supply opens. */
+  | { type: 'supply'; ax: number; az: number; bx: number; bz: number; y?: number };
 
-export type BeltCargo = 'crate' | 'remains' | 'plate' | 'core' | 'pulse' | 'carcass';
+export type BeltCargo = 'crate' | 'remains' | 'plate' | 'core' | 'pulse' | 'carcass' | 'frame' | 'hull' | 'limbs';
