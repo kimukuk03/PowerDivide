@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import type { BackUpdate, ToolCtx, ToolModel, ToolUpdate } from '../contract';
-import { stdMat } from '../../core/utils';
-import { bbox, bolts, box, cyl, cylX, cylZ, hose, m, piston, sph } from '../kit';
+import { Palette, V, bbox, box, cyl, cylX, cylZ, part, sph, torus, type Bucket } from './bodyKit';
 
 /**
  * Phase 6.1 back attachments (extra slot). Origin = back socket (SOCKET_LAYOUT.back, upper space),
@@ -13,9 +12,13 @@ import { bbox, bolts, box, cyl, cylX, cylZ, hose, m, piston, sph } from '../kit'
  *  - maint   : fx.armL / fx.armR (service arm roots), fx.tipL / fx.tipR (weld points)
  *  - harpoon : fx.launcher (yaw), muzzle (cable origin), fx.spear (hidden while out)
  * Yaw in BackDrive is in ROBOT space (upper); the socket has no rotation, so local yaw = drive yaw.
+ *
+ * Art pass: every rigid piece is one merged, cached segment (bodyKit part()); colours come from the
+ * part (def.visual.color / accent) with the donor look's tier finish (lower grime + rust,
+ * mid hazard bands, upper silver body + graphite trim). `heat` is per instance.
  */
 
-const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+const ZERO = new THREE.Vector3();
 
 function node(parent: THREE.Object3D, x = 0, y = 0, z = 0) {
   const o = new THREE.Object3D();
@@ -24,26 +27,14 @@ function node(parent: THREE.Object3D, x = 0, y = 0, z = 0) {
   return o;
 }
 
-interface Mats {
-  body: THREE.MeshStandardMaterial;
-  body2: THREE.MeshStandardMaterial;
-  dark: THREE.MeshStandardMaterial;
-  rod: THREE.MeshStandardMaterial;
-  paint: THREE.MeshStandardMaterial;
-  rubber: THREE.MeshStandardMaterial;
-}
-
-function mats(ctx: ToolCtx): Mats {
-  const up = ctx.look.tier === 'upper';
-  const c = ctx.def.visual.color, a = ctx.def.visual.accent;
-  return {
-    body: stdMat(c, { roughness: up ? 0.42 : 0.78, metalness: up ? 0.55 : 0.45 }),
-    body2: stdMat(new THREE.Color(c).multiplyScalar(0.75).getHex(), { roughness: 0.78, metalness: 0.45 }),
-    dark: stdMat(0x2a2b2f, { roughness: 0.65, metalness: 0.55 }),
-    rod: stdMat(0xb8bcc0, { roughness: 0.28, metalness: 0.92 }),
-    paint: stdMat(a, { roughness: 0.6, metalness: 0.25, emissive: a, emissiveIntensity: 0.15 }),
-    rubber: stdMat(0x2a2624, { roughness: 0.92, metalness: 0.05 }),
-  };
+const palFor = (ctx: ToolCtx) => new Palette(ctx.look, { part: ctx.def.visual.color, accent: ctx.def.visual.accent });
+const seg = (parent: THREE.Object3D, pal: Palette, key: string, recipe: (b: Bucket) => void, at = ZERO) => part(parent, pal, key, at, recipe);
+/** Group at a pivot; segment recipes added to it use coordinates relative to the pivot. */
+function pivot(parent: THREE.Object3D, x: number, y: number, z: number) {
+  const g = new THREE.Group();
+  g.position.set(x, y, z);
+  parent.add(g);
+  return g;
 }
 
 const ease = (cur: number, target: number, rate: number, dt: number) => cur + (target - cur) * (1 - Math.exp(-rate * dt));
@@ -51,39 +42,46 @@ const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 const easeAngle = (cur: number, target: number, rate: number, dt: number) => cur + wrap(target - cur) * (1 - Math.exp(-rate * dt));
 const recoil = (since: number, dur: number) => (since >= dur ? 0 : (1 - since / dur) ** 2);
 
-/** Mounting plate + bracket shared by all back parts. */
-function mount(g: THREE.Object3D, k: Mats) {
-  g.add(m(bbox(0.46, 0.5, 0.07, 0.012), k.dark, 0, 0.05, -0.03));
-  bolts(g, [[-0.18, 0.24, -0.07], [0.18, 0.24, -0.07], [-0.18, -0.14, -0.07], [0.18, -0.14, -0.07]], k.rod, 'z', 0.018);
+/** Mounting plate + bracket shared by all back parts (+ tier mark). */
+function mount(b: Bucket, pal: Palette) {
+  b.add('frame', bbox(0.46, 0.5, 0.07, 0.012), 0, 0.05, -0.03);
+  b.bolts('trim', [[-0.18, 0.24, -0.07], [0.18, 0.24, -0.07], [-0.18, -0.14, -0.07], [0.18, -0.14, -0.07]], 'z', 0.018);
+  if (pal.tk === 'm') b.add('hazard', box(0.4, 0.05, 0.02), 0, -0.14, -0.075, 0, 0, 0, false);
+  else if (pal.tk === 'l') b.add('rust', box(0.14, 0.12, 0.02), 0.1, 0.12, -0.075, 0, 0, 0.3, false);
 }
 
 // ------------------------------------------------------------------ shoulder autogun
 function autogun(ctx: ToolCtx): ToolModel {
   const g = new THREE.Group();
-  const k = mats(ctx);
-  const heat = stdMat(0x34363a, { roughness: 0.5, metalness: 0.7, emissive: 0x000000 });
-  mount(g, k);
-  // pylon rising over the right shoulder
-  g.add(m(bbox(0.14, 0.5, 0.14, 0.02), k.body2, -0.22, 0.42, -0.14));
-  g.add(piston(V(-0.12, 0.1, -0.1), V(-0.2, 0.55, -0.16), k.dark, k.rod, 0.03));
-  const turret = new THREE.Group();
-  turret.position.set(-0.22, 0.74, -0.14);
-  turret.add(m(cyl(0.13, 0.15, 0.08, 12), k.dark, 0, -0.02, 0));
-  turret.add(m(bbox(0.26, 0.18, 0.3, 0.02), k.body, 0, 0.1, 0));
-  turret.add(m(box(0.27, 0.035, 0.31), k.paint, 0, 0.16, 0, 0, 0, 0, false));
-  turret.add(m(bbox(0.1, 0.12, 0.14, 0.01), k.body2, 0.17, 0.08, -0.04)); // ammo can
-  const barrel = new THREE.Group();
-  barrel.position.set(0, 0.1, 0.15);
-  barrel.add(m(cylZ(0.045, 0.32, 10), heat, 0, 0, 0.16));
-  barrel.add(m(cylZ(0.06, 0.08, 10), k.dark, 0, 0, 0.04));
-  barrel.add(m(cylZ(0.05, 0.06, 8), k.dark, 0, 0, 0.33));
-  turret.add(barrel);
+  const pal = palFor(ctx);
+  const k = `back:autogun:${pal.tk}`;
+  seg(g, pal, k, (b) => {
+    mount(b, pal);
+    // pylon rising over the right shoulder, lift piston, ammo feed hose
+    b.add('part2', bbox(0.14, 0.5, 0.14, 0.02), -0.22, 0.42, -0.14);
+    b.piston(V(-0.12, 0.1, -0.1), V(-0.2, 0.55, -0.16), 0.03, 'frame');
+    b.hose('rubber', [V(-0.1, 0.0, -0.1), V(-0.3, 0.3, -0.2), V(-0.26, 0.66, -0.2)], 0.02, 10);
+  });
+  const turret = pivot(g, -0.22, 0.74, -0.14);
+  seg(turret, pal, k + ':turret', (b) => {
+    b.add('frame', cyl(0.13, 0.15, 0.08, 12), 0, -0.02, 0);
+    b.add('part', bbox(0.26, 0.18, 0.3, pal.tk === 'u' ? 0.05 : 0.02), 0, 0.1, 0);
+    b.add('accent', box(0.27, 0.035, 0.31), 0, 0.16, 0);
+    b.add('part2', bbox(0.1, 0.12, 0.14, 0.01), 0.17, 0.08, -0.04);       // ammo can
+    b.add('frame', bbox(0.05, 0.08, 0.1, 0.01), -0.15, 0.12, 0.02);       // sight
+    b.add('glow', box(0.01, 0.03, 0.02), -0.15, 0.13, 0.075, 0, 0, 0, false);
+  });
+  const barrel = pivot(turret, 0, 0.1, 0.15);
+  seg(barrel, pal, k + ':barrel', (b) => {
+    b.add('frame', cylZ(0.06, 0.08, 10), 0, 0, 0.04);
+    b.add('heat', cylZ(0.045, 0.32, 10), 0, 0, 0.16);
+    for (let i = 0; i < 3; i++) b.add('frame', cylZ(0.052, 0.02, 10), 0, 0, 0.1 + i * 0.08);
+    b.add('frame', cylZ(0.05, 0.06, 8), 0, 0, 0.33);
+  });
   const muzzle = node(barrel, 0, 0, 0.37);
-  g.add(turret);
-  g.add(hose([V(-0.1, 0.0, -0.1), V(-0.3, 0.3, -0.2), V(-0.26, 0.66, -0.2)], 0.02, k.rubber, 10));
   let yaw = 0;
   return {
-    object: g, muzzle, tip: muzzle, glow: [k.paint], heatMats: [heat], fx: { turret, barrel },
+    object: g, muzzle, tip: muzzle, glow: [pal.get('accent')], heatMats: [pal.get('heat')], fx: { turret, barrel },
     update(u: ToolUpdate) {
       const d = (u as BackUpdate).drive;
       if (!d) return;
@@ -97,29 +95,36 @@ function autogun(ctx: ToolCtx): ToolModel {
 // ------------------------------------------------------------------ back shield arm
 function shieldArm(ctx: ToolCtx): ToolModel {
   const g = new THREE.Group();
-  const k = mats(ctx);
-  mount(g, k);
-  const swing = new THREE.Group(); // yaws around the back socket
-  swing.position.set(0, 0.35, -0.12);
-  swing.add(m(cyl(0.11, 0.11, 0.12, 12), k.dark, 0, 0, 0));
-  const boom = new THREE.Group(); // unfolds outward
-  swing.add(boom);
-  boom.add(m(bbox(0.1, 0.1, 0.7, 0.015), k.body2, 0, 0, -0.35));
-  boom.add(piston(V(0.06, -0.05, -0.05), V(0.06, 0.02, -0.55), k.dark, k.rod, 0.025));
-  const head = new THREE.Group();
-  head.position.set(0, 0, -0.72);
-  boom.add(head);
+  const pal = palFor(ctx);
+  const k = `back:shield:${pal.tk}`;
+  seg(g, pal, k, (b) => mount(b, pal));
+  const swing = pivot(g, 0, 0.35, -0.12); // yaws around the back socket
+  seg(swing, pal, k + ':hub', (b) => {
+    b.add('frame', cyl(0.11, 0.11, 0.12, 12), 0, 0, 0);
+    b.add('trim', torus(0.11, 0.015, 5, 14), 0, 0.06, 0, Math.PI / 2, 0, 0, false);
+  });
+  const boom = pivot(swing, 0, 0, 0); // unfolds outward
+  seg(boom, pal, k + ':boom', (b) => {
+    b.add('part2', bbox(0.1, 0.1, 0.7, 0.015), 0, 0, -0.35);
+    b.piston(V(0.06, -0.05, -0.05), V(0.06, 0.02, -0.55), 0.025, 'frame');
+    b.add('accent', box(0.105, 0.02, 0.3), 0, 0.05, -0.4, 0, 0, 0, false);
+  });
+  const head = pivot(boom, 0, 0, -0.72);
   // shield: tall plate, face looking outward (-Z of the boom = away from the robot)
-  const plateG = new THREE.Group();
-  plateG.position.set(0, -0.15, -0.06);
-  plateG.add(m(bbox(0.78, 1.05, 0.07, 0.02), k.body, 0, 0, 0));
-  plateG.add(m(box(0.8, 0.07, 0.075), k.paint, 0, 0.36, 0, 0, 0, 0, false));
-  plateG.add(m(box(0.5, 0.14, 0.02), k.dark, 0, 0.05, -0.045, 0, 0, 0, false)); // viewport slot
-  head.add(plateG);
+  const plateG = pivot(head, 0, -0.15, -0.06);
+  seg(plateG, pal, k + ':plate', (b) => {
+    b.add('part', bbox(0.78, 1.05, 0.07, pal.tk === 'u' ? 0.04 : 0.02), 0, 0, 0);
+    b.add('part2', bbox(0.6, 0.62, 0.03, 0.012), 0, -0.1, -0.045);
+    b.add('accent', box(0.8, 0.07, 0.075), 0, 0.36, 0);
+    b.add('inner', box(0.5, 0.14, 0.02), 0, 0.2, -0.045, 0, 0, 0, false); // viewport slot
+    b.bolts('trim', [[-0.32, 0.45, -0.045], [0.32, 0.45, -0.045], [-0.32, -0.45, -0.045], [0.32, -0.45, -0.045]], 'z', 0.02);
+    if (pal.tk === 'm') b.add('hazard', box(0.7, 0.06, 0.02), 0, -0.42, -0.05, 0, 0, 0, false);
+    else if (pal.tk === 'l') b.add('rust', box(0.2, 0.18, 0.02), -0.2, -0.25, -0.05, 0, 0, 0.3, false);
+  });
   const face = node(plateG, 0, 0, -0.06);
   let yaw = Math.PI, dep = 0, flinch = 0;
   return {
-    object: g, tip: face, glow: [k.paint], fx: { swing, boom, plate: face },
+    object: g, tip: face, glow: [pal.get('accent')], fx: { swing, boom, plate: face },
     update(u: ToolUpdate) {
       const d = (u as BackUpdate).drive;
       if (!d) return;
@@ -140,33 +145,44 @@ function shieldArm(ctx: ToolCtx): ToolModel {
 // ------------------------------------------------------------------ maintenance arms
 function maint(ctx: ToolCtx): ToolModel {
   const g = new THREE.Group();
-  const k = mats(ctx);
-  mount(g, k);
-  g.add(m(cylX(0.1, 0.5, 12), k.body2, 0, 0.32, -0.12));
+  const pal = palFor(ctx);
+  const k = `back:maint:${pal.tk}`;
+  seg(g, pal, k, (b) => {
+    mount(b, pal);
+    b.add('part2', cylX(0.1, 0.5, 12), 0, 0.32, -0.12);              // drive drum
+    b.add('accent', cylX(0.104, 0.08, 12), 0, 0.32, -0.12);
+    b.add('part', bbox(0.3, 0.16, 0.12, 0.02), 0, 0.12, -0.12);       // tool bin
+    b.add('lamp', sph(0.025, 6, 4), 0.12, 0.42, -0.12, 0, 0, 0, false); // status lamp
+  });
   const arms: THREE.Group[] = [];
+  const fores: THREE.Group[] = [];
   const tips: THREE.Object3D[] = [];
-  for (const sx of [1, -1]) {
-    const root = new THREE.Group();
-    root.position.set(sx * 0.26, 0.32, -0.12);
-    root.add(m(sph(0.07, 10, 8), k.dark, 0, 0, 0));
-    const a1 = new THREE.Group();
-    root.add(a1);
-    a1.add(m(bbox(0.07, 0.07, 0.42, 0.012), k.body, 0, 0, 0.2));
-    a1.add(m(box(0.075, 0.02, 0.2), k.paint, 0, 0.04, 0.2, 0, 0, 0, false));
-    const a2 = new THREE.Group();
-    a2.position.z = 0.42;
-    a1.add(a2);
-    a2.add(m(sph(0.05, 8, 6), k.dark, 0, 0, 0));
-    a2.add(m(bbox(0.05, 0.05, 0.32, 0.01), k.body2, 0, 0, 0.16));
-    a2.add(m(cyl(0.025, 0.01, 0.08, 6), k.rod, 0, 0, 0.34, Math.PI / 2, 0, 0, false));
+  for (const sx of [1, -1] as const) {
+    const root = pivot(g, sx * 0.26, 0.32, -0.12);
+    seg(root, pal, `${k}:a1:${sx}`, (b) => {
+      b.add('frame', sph(0.07, 10, 8), 0, 0, 0);
+      b.add('part', bbox(0.07, 0.07, 0.42, 0.012), 0, 0, 0.2);
+      b.add('accent', box(0.075, 0.02, 0.2), 0, 0.04, 0.2, 0, 0, 0, false);
+      b.piston(V(0, -0.05, 0.04), V(0, -0.04, 0.36), 0.018, 'frame');
+    });
+    const a2 = pivot(root, 0, 0, 0.42);
+    seg(a2, pal, `${k}:a2:${sx}`, (b) => {
+      b.add('frame', sph(0.05, 8, 6), 0, 0, 0);
+      b.add('part2', bbox(0.05, 0.05, 0.32, 0.01), 0, 0, 0.16);
+      // tool heads: left = welding torch (lamp tip), right = gripper claw
+      if (sx > 0) {
+        b.add('rod', cyl(0.025, 0.01, 0.08, 6), 0, 0, 0.34, Math.PI / 2, 0, 0);
+        b.add('lamp', sph(0.014, 6, 4), 0, 0, 0.38, 0, 0, 0, false);
+      } else for (const cx of [1, -1]) b.add('frame', box(0.015, 0.03, 0.08), cx * 0.022, 0, 0.35, 0, cx * 0.25, 0);
+    });
     const tip = node(a2, 0, 0, 0.38);
-    g.add(root);
     arms.push(root);
+    fores.push(a2);
     tips.push(tip);
   }
   let dep = 0;
   return {
-    object: g, tip: tips[0], glow: [k.paint], fx: { armL: arms[0], armR: arms[1], tipL: tips[0], tipR: tips[1] },
+    object: g, tip: tips[0], glow: [pal.get('accent')], fx: { armL: arms[0], armR: arms[1], tipL: tips[0], tipR: tips[1] },
     update(u: ToolUpdate) {
       const d = (u as BackUpdate).drive;
       if (!d) return;
@@ -176,8 +192,7 @@ function maint(ctx: ToolCtx): ToolModel {
         const wob = Math.sin(performance.now() * 0.012 + i * 2) * 0.18 * d.work;
         // folded: pointing back and down; deployed: over the shoulder to the front, working
         arms[i].rotation.set(-2.4 * (1 - dep) + (-0.5 + wob) * dep, sx * (0.2 + 0.4 * dep), 0);
-        const a2 = arms[i].children[1].children.find((c) => c.position.z > 0.4) ?? null;
-        if (a2) a2.rotation.x = 1.4 * (1 - dep) + (0.7 - wob) * dep;
+        fores[i].rotation.x = 1.4 * (1 - dep) + (0.7 - wob) * dep;
       }
     },
   };
@@ -186,29 +201,42 @@ function maint(ctx: ToolCtx): ToolModel {
 // ------------------------------------------------------------------ tow harpoon
 function harpoon(ctx: ToolCtx): ToolModel {
   const g = new THREE.Group();
-  const k = mats(ctx);
-  mount(g, k);
-  g.add(m(bbox(0.12, 0.36, 0.12, 0.015), k.body2, 0.22, 0.36, -0.12));
-  const launcher = new THREE.Group();
-  launcher.position.set(0.22, 0.62, -0.1);
-  launcher.add(m(cylX(0.1, 0.16, 12), k.dark, 0, 0, 0));          // reel drum
-  launcher.add(m(cylX(0.075, 0.18, 12), k.paint, 0, 0, 0, 0, 0, 0, false));
-  launcher.add(m(bbox(0.14, 0.12, 0.42, 0.015), k.body, 0, 0.06, 0.18)); // tube
-  const spear = new THREE.Group();
-  spear.add(m(cylZ(0.022, 0.4, 6), k.rod, 0, 0.06, 0.32));
-  spear.add(m(new THREE.ConeGeometry(0.05, 0.14, 6).rotateX(Math.PI / 2), k.paint, 0, 0.06, 0.55));
-  launcher.add(spear);
+  const pal = palFor(ctx);
+  const k = `back:harpoon:${pal.tk}`;
+  seg(g, pal, k, (b) => {
+    mount(b, pal);
+    b.add('part2', bbox(0.12, 0.36, 0.12, 0.015), 0.22, 0.36, -0.12);
+    b.add('frame', cyl(0.1, 0.11, 0.05, 12), 0.22, 0.56, -0.1);       // slew ring
+  });
+  const launcher = pivot(g, 0.22, 0.62, -0.1);
+  seg(launcher, pal, k + ':launcher', (b) => {
+    b.add('part', bbox(0.14, 0.12, 0.42, pal.tk === 'u' ? 0.04 : 0.015), 0, 0.06, 0.18); // tube
+    b.add('frame', cylZ(0.05, 0.06, 10), 0, 0.06, 0.4);
+    b.add('frame', bbox(0.04, 0.16, 0.2, 0.01), 0.08, 0.0, 0.05);       // reel bracket
+    b.add('trim', box(0.145, 0.02, 0.3), 0, 0.125, 0.2, 0, 0, 0, false);
+  });
+  const reel = pivot(launcher, 0, 0, 0);
+  seg(reel, pal, k + ':reel', (b) => {
+    b.add('frame', cylX(0.1, 0.16, 12), 0, 0, 0);
+    b.add('accent', cylX(0.075, 0.18, 12), 0, 0, 0);
+    for (let i = 0; i < 4; i++) b.add('rod', box(0.19, 0.016, 0.03), 0, 0, 0, (i / 4) * Math.PI, 0, 0, false); // cable turns / spokes
+  });
+  const spear = pivot(launcher, 0, 0, 0);
+  seg(spear, pal, k + ':spear', (b) => {
+    b.add('rod', cylZ(0.022, 0.4, 6), 0, 0.06, 0.32);
+    b.add('accent', new THREE.ConeGeometry(0.05, 0.14, 6).rotateX(Math.PI / 2), 0, 0.06, 0.55);
+    for (const sx of [1, -1]) b.add('rod', box(0.012, 0.012, 0.08), sx * 0.04, 0.06, 0.49, 0, sx * 0.5, 0, false); // barbs
+  });
   const muzzle = node(launcher, 0, 0.06, 0.42);
-  g.add(launcher);
   let yaw = 0;
   return {
-    object: g, muzzle, tip: muzzle, glow: [k.paint], fx: { launcher, spear },
+    object: g, muzzle, tip: muzzle, glow: [pal.get('accent')], fx: { launcher, spear },
     update(u: ToolUpdate) {
       const d = (u as BackUpdate).drive;
       if (!d) return;
       yaw = easeAngle(yaw, d.yaw ?? 0, 12, u.dt);
       launcher.rotation.y = yaw;
-      launcher.children[0].rotation.x += u.dt * 20 * d.work;
+      reel.rotation.x += u.dt * 20 * d.work;
       spear.visible = !d.out;
     },
   };

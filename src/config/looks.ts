@@ -2,7 +2,8 @@ import type { HeadKind, RobotLook, Tier, TorsoKind } from '../robot/contract';
 
 /**
  * Phase 6: visual identity per robot type (no stats). Head = role, torso = build class,
- * tier = lower (salvaged, mismatched, rusty) / upper (clean military). Colours stay in
+ * tier = lower (slum scrap: salvaged, mismatched, rusty) / mid (Phase 6.1: industrial work machines,
+ * hazard paint, work lights) / upper (clean military, white / silver shells). Colours stay in
  * config/enemies.ts (bodyColor / eyeColor). Proposal values from ART_GUIDE.md 1.4, not final art.
  */
 export interface RoleLook {
@@ -18,13 +19,13 @@ export const ROLE_LOOKS: Record<string, RoleLook> = {
   scrapper: { head: 'worker', torso: 'std', tier: 'lower' },
   raider: { head: 'raider', torso: 'light', tier: 'lower', paint: 0xc03020 },
   scavenger: { head: 'scavenger', torso: 'light', tier: 'lower', paint: 0xe0b020 },
-  gunner: { head: 'worker', torso: 'std', tier: 'lower' },
+  gunner: { head: 'sentinel', torso: 'std', tier: 'lower' },
   enforcer: { head: 'heavy', torso: 'heavy', tier: 'upper' },
   rover: { head: 'raider', torso: 'light', tier: 'lower' },
   lancer: { head: 'sentinel', torso: 'light', tier: 'upper' },
-  hopper: { head: 'lantern', torso: 'light', tier: 'lower' },
-  juggernaut: { head: 'heavy', torso: 'heavy', tier: 'lower' },
-  worker: { head: 'worker', torso: 'std', tier: 'lower', paint: 0xd09020 },
+  hopper: { head: 'lantern', torso: 'light', tier: 'mid' },
+  juggernaut: { head: 'heavy', torso: 'heavy', tier: 'mid' },
+  worker: { head: 'worker', torso: 'heavy', tier: 'mid', paint: 0xd09020 },
   sentinel: { head: 'sentinel', torso: 'light', tier: 'upper' },
   warden: { head: 'warden', torso: 'std', tier: 'upper' },
   guardian: { head: 'heavy', torso: 'heavy', tier: 'upper' },
