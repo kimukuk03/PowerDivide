@@ -1,21 +1,32 @@
 #!/usr/bin/env node
 /**
- * POWER DIVIDE — Phase 7 campaign map / environment check. `node scripts/env-shots.mjs [--no-shots]`
+ * POWER DIVIDE — Phase 7/8 campaign map / environment check.
+ *   `node scripts/env-shots.mjs [--no-shots] [--perf] [--spots=10,18] [--out=agentC/after]`
  *  1. counts: robots per region and role, wrecks, pickups, occluders, terrain boxes
  *  2. walkability: flood fill of the NPC 'walk' nav grid (biped clearance, gaps blocked) from the
  *     player start — the goal, every region exit, every spawn / spot / route point and every pickup
  *     must be reachable; plus A* legs along the main route (walk + track grids)
  *  3. screenshots (45 deg game camera, AI paused) of the review spots with draw calls per frame
- *     -> review-out/phase7-env/*.png + env.json
+ *     -> review-out/phase7-env/*.png + env.json (--out=<dir under review-out>)
+ *  4. Phase 8 layout checks (pure geometry on the terrain boxes, fail = exit 1):
+ *     - the mid-boss arena centre (0,16) has no collider within 10.5 m (except the z = 5 divider);
+ *     - the boss gate openings (x -5..5 at z 5 and z -117) are empty (a main-agent shutter box of
+ *       exactly x 0 / w 10 is allowed);
+ *     - with a gate opening treated as solid, the area behind it is unreachable for the smallest robot
+ *       (solid boxes only: tracks / thrusters pass low / debris / gaps) — final arena and upper city.
+ *  5. --perf: real-rAF fps + draw calls + render CPU per region spot (AI running, like review:7).
  * One browser (GPU first, scripts/lib/harness.mjs), own Vite server; everything is stopped at the end.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT, launch, devServer, open, cleanupAll, sleep } from './lib/harness.mjs';
 
-const OUT = path.join(ROOT, 'review-out', 'phase7-env');
+const arg = (k) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3);
+const OUT = path.join(ROOT, 'review-out', arg('out') ?? 'phase7-env');
 const W = 1280, H = 720;
 const SHOTS = !process.argv.includes('--no-shots');
+const PERF = process.argv.includes('--perf');
+const ONLY = arg('spots')?.split(',');
 const log = (...a) => console.log('[env]', ...a);
 
 /** Review spots: [name, x, z, extra camera distance (m, default 19), atmosphere override]. */
@@ -37,13 +48,25 @@ const SPOTS = [
   ['15_sanctum_furnace', 0, -140, 12],
   ['16_sanctum_belts', -30, -146, 6],
   ['17_ending_preset', -21.5, 179, 0, 'ending'],
+  // Phase 8
+  ['18_slum_lane', -28, 176, 0],
+  ['19_slum_workshops', 29, 163, 0],
+  ['20_mid_arena', 0, 17, 10],
+  ['21_mid_gate', 0, 12, 2],
+  ['22_sanctum_partition', 0, -110, 6],
+  ['23_final_arena', 0, -133, 12],
+  ['24_sanctum_west_chain', -36, -104, 6],
+  ['25_sanctum_core_furnace', -24, -146, 6],
+  ['26_sanctum_east_line', 34, -120, 6],
 ];
+const PERF_SPOTS = [['slum', -21.5, 179], ['market', 26, 177], ['industrial', 0, 60], ['midArena', 0, 16], ['upper', 0, -40], ['sanctum', 0, -140], ['finalArena', 0, -128]];
 
 let cdp;
 const ev = (js, t = 240000) => cdp.evaluate(js, t);
 
 const SETUP = String.raw`(() => {
   const g = window.__game;
+  window.__realRaf = window.__realRaf || window.requestAnimationFrame.bind(window);
   window.requestAnimationFrame = () => 0; // we drive the loop
   let T = 1e7;
   const S = (n) => { for (let i = 0; i < n; i++) { g.step(1/60); g.input.endStep(); } };
@@ -73,6 +96,12 @@ try {
     g.debug.aiPaused = true; g.debug.invincible = true;
     S(2);
     const L = g.level, P = g.progression, out = { buildMs };
+    // Phase 8: boss gate shutters (terrain boxes of exactly x 0 / w 10, main agent) are opened for the
+    // walkability checks (the nav grid rebuilds when the box count changes) and restored at the end
+    const shutter = (b) => Math.abs((b.minX + b.maxX) / 2) < 0.01 && Math.abs(b.maxX - b.minX - 10) < 0.05;
+    const shutBoxes = g.terrain.boxes.filter(shutter);
+    shutBoxes.forEach((b) => g.terrain.boxes.splice(g.terrain.boxes.indexOf(b), 1));
+    out.shuttersOpened = shutBoxes.length;
     const regionId = (x, z) => { const i = P.regionAt(x, z); return i >= 0 ? L.regions[i].id : 'none'; };
     // robots per region / role / type
     const per = {};
@@ -120,14 +149,62 @@ try {
     // start pocket (smoke-core concepts)
     const sp = L.playerStart;
     out.startNear = g.enemies.filter((e) => Math.hypot(e.pos.x - sp.x, e.pos.z - sp.z) < 25).map((e) => e.def.id + '@' + Math.hypot(e.pos.x - sp.x, e.pos.z - sp.z).toFixed(1));
+    // ---- Phase 8 layout checks
+    const boxes = g.terrain.boxes.filter((b) => b.kind !== 'gap');
+    const p8 = { fails: [] };
+    const near = (b, x, z) => Math.hypot(Math.max(b.minX - x, 0, x - b.maxX), Math.max(b.minZ - z, 0, z - b.maxZ));
+    const desc = (b) => b.kind + '[' + b.minX.toFixed(1) + '..' + b.maxX.toFixed(1) + ' x ' + b.minZ.toFixed(1) + '..' + b.maxZ.toFixed(1) + ']';
+    const dividerZ5 = (b) => b.minZ >= 4.39 && b.maxZ <= 5.61;
+    p8.midCentre = boxes.filter((b) => !dividerZ5(b) && !shutter(b) && near(b, 0, 16) < 10.5).map(desc);
+    if (p8.midCentre.length) p8.fails.push('mid-arena centre not clear: ' + p8.midCentre.join(' '));
+    for (const gz of [5, -117]) {
+      const inGate = boxes.filter((b) => !shutter(b) && b.maxX > -4.99 && b.minX < 4.99 && b.maxZ > gz - 0.6 && b.minZ < gz + 0.6).map(desc);
+      p8['gate' + gz] = inGate;
+      if (inGate.length) p8.fails.push('gate opening z=' + gz + ' not empty: ' + inGate.join(' '));
+    }
+    // smallest-robot flood fill (0.25 m cells, solid boxes only, radius 0.4)
+    const flood = (sx, sz, extra) => {
+      const C = 0.25, R = 0.4, nc = Math.ceil((L.bounds.maxX - minX) / C), nr = Math.ceil((L.bounds.maxZ - minZ) / C);
+      const bl = new Uint8Array(nc * nr);
+      for (const b of [...boxes.filter((b) => b.kind === 'solid'), ...extra]) {
+        const c0 = Math.max(0, Math.floor((b.minX - R - minX) / C)), c1 = Math.min(nc - 1, Math.floor((b.maxX + R - minX) / C));
+        const r0 = Math.max(0, Math.floor((b.minZ - R - minZ) / C)), r1 = Math.min(nr - 1, Math.floor((b.maxZ + R - minZ) / C));
+        for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) bl[r * nc + c] = 1;
+      }
+      for (let c = 0; c < nc; c++) { bl[c] = 1; bl[(nr - 1) * nc + c] = 1; }
+      for (let r = 0; r < nr; r++) { bl[r * nc] = 1; bl[r * nc + nc - 1] = 1; }
+      const seen = new Uint8Array(nc * nr), idx = (x, z) => Math.floor((z - minZ) / C) * nc + Math.floor((x - minX) / C);
+      const s0 = idx(sx, sz); if (bl[s0]) return () => false;
+      const q = new Int32Array(nc * nr); let qh = 0, qt = 0; q[qt++] = s0; seen[s0] = 1;
+      while (qh < qt) { const i = q[qh++]; const c = i % nc;
+        for (const j of [i + 1, i - 1, i + nc, i - nc]) { if (j < 0 || j >= seen.length || seen[j] || bl[j]) continue; if ((j === i + 1 && c === nc - 1) || (j === i - 1 && c === 0)) continue; seen[j] = 1; q[qt++] = j; } }
+      return (x, z) => seen[idx(x, z)] === 1;
+    };
+    const plug = (z) => ({ minX: -5, maxX: 5, minZ: z - 0.6, maxZ: z + 0.6, kind: 'solid' });
+    const behind = { '-117': [[0, -128], [0, -141], [-20, -133], [20, -133], [-30, -150], [30, -150], [-44, -125], [44, -125], [-20, -153]], '5': [[0, -10], [-30, 0], [30, -2], [0, -40]] };
+    for (const gz of [-117, 5]) {
+      const from = gz === 5 ? [0, 16] : [0, -110];
+      const open = flood(from[0], from[1], []), shut = flood(from[0], from[1], [plug(gz)]);
+      const pts = behind[String(gz)];
+      p8['reach' + gz] = { open: pts.filter(([x, z]) => open(x, z)).length + '/' + pts.length, shut: pts.filter(([x, z]) => shut(x, z)).map((p) => p.join(',')) };
+      if (p8['reach' + gz].shut.length) p8.fails.push('behind gate z=' + gz + ' reachable without the gate: ' + p8['reach' + gz].shut.join(' '));
+      if (!open(pts[0][0], pts[0][1])) p8.fails.push('behind gate z=' + gz + ' unreachable even with the gate open');
+    }
+    out.p8 = p8;
+    g.terrain.boxes.push(...shutBoxes);
     return out;
   })()`);
   log(JSON.stringify(R, null, 1));
+  // the broken-walkway islands are thruster-only rewards by design (Phase 5)
+  const islands = ['battery (-30.0,50.5)', 'scrap (-30.0,39.5)'];
+  const layoutFails = [...R.p8.fails, ...R.walk.fails.filter((f) => !islands.includes(f)).map((f) => 'walk: ' + f), ...R.legs.walkWest.map((f) => 'legW: ' + f), ...R.legs.walkEast.map((f) => 'legE: ' + f), ...R.inside.map((f) => 'inside solid: ' + f)];
+  log('LAYOUT FAILS', layoutFails.length, layoutFails);
+  if (layoutFails.length) failed = true;
 
   // ---------------------------------------------------------------- screenshots + draw calls
   const shots = [];
   if (SHOTS) {
-    for (const [name, x, z, zoom, atmo] of SPOTS) {
+    for (const [name, x, z, zoom, atmo] of SPOTS.filter((sp) => !ONLY || ONLY.some((o) => sp[0].startsWith(o)))) {
       const info = await ev(`(() => { const { g, S, render } = window.__pd;
         g.atmosphere.override = ${atmo ? JSON.stringify(atmo) : 'null'};
         g.debugTeleport(${x}, ${z}); g.player.loco.vel.set(0, 0, 0); S(2);
@@ -138,9 +215,11 @@ try {
         const calls = i.calls, tris = i.triangles;
         // environment share: hide every robot / wreck rig for one frame
         const roots = [...g.enemies.map((e) => e.rig && e.rig.root), ...g.wrecks.list.map((w) => w.rig && w.rig.root)].filter(Boolean);
-        roots.forEach((o) => { o.userData.__v = o.visible; o.visible = false; });
+        // (Phase 8: detach instead of hiding: the robot render culling resets root visibility per frame)
+        const parents = roots.map((o) => o.parent);
+        roots.forEach((o) => o.removeFromParent());
         render(1); const envCalls = i.calls;
-        roots.forEach((o) => { o.visible = o.userData.__v; });
+        roots.forEach((o, k) => parents[k] && parents[k].add(o));
         render(1);
         const r = { calls, envCalls, tris, robots: g.enemies.filter((e) => e.alive && Math.hypot(e.pos.x - ${x}, e.pos.z - ${z}) < 30).length, sky: a.skyColor.toString(16), fog: [Math.round(a.fogNear), Math.round(a.fogFar)] };
         return r; })()`);
@@ -151,7 +230,25 @@ try {
       log(name, JSON.stringify(info));
     }
   }
-  fs.writeFileSync(path.join(OUT, 'env.json'), JSON.stringify({ renderer: b.renderer, gpu: b.gpu, ...R, shots, errors }, null, 1));
+  // ---------------------------------------------------------------- perf (real rAF, AI running)
+  const perf = [];
+  if (PERF) {
+    await ev(`(() => { const { g, S } = window.__pd; g.atmosphere.override = null; g.beginRun('campaign'); g.debug.aiPaused = false; g.debug.infiniteBattery = true; g.debug.invincible = true; S(30); return 1; })()`);
+    for (const [n, x, z] of PERF_SPOTS) {
+      const m = await ev(`(async () => { const { g, S } = window.__pd;
+        g.debugTeleport(${x}, ${z}); S(180); g.player.pos.set(${x}, 0, ${z}); g.player.loco.vel.set(0, 0, 0);
+        const c = g.camera; c.targetDistance = c.distance = c.preset.distance; c.snapTo(g.player.pos);
+        let t0 = performance.now(), n = 0;
+        await new Promise((res) => { const tick = () => { n++; g.frame(performance.now()); if (performance.now() - t0 < 3000) window.__realRaf(tick); else res(); }; window.__realRaf(tick); });
+        const fps = n / ((performance.now() - t0) / 1000);
+        g.renderer.info.autoReset = false; g.renderer.info.reset(); const s0 = performance.now(); g.renderer.render(g.scene, g.camera.camera); const renderCpuMs = performance.now() - s0;
+        const calls = g.renderer.info.render.calls, tris = g.renderer.info.render.triangles; g.renderer.info.autoReset = true;
+        return { fps: +fps.toFixed(1), renderCpuMs: +renderCpuMs.toFixed(2), calls, tris, robots30m: g.enemies.filter((e) => e.alive && Math.hypot(e.pos.x - ${x}, e.pos.z - ${z}) < 30).length }; })()`);
+      perf.push({ spot: n, ...m });
+      log('perf', n, JSON.stringify(m));
+    }
+  }
+  fs.writeFileSync(path.join(OUT, 'env.json'), JSON.stringify({ renderer: b.renderer, gpu: b.gpu, ...R, shots, perf, errors }, null, 1));
   log('ERRORS', errors.length, errors.slice(0, 6));
   log(`renderer: ${b.renderer} (${b.gpu ? 'hardware' : 'software'})`);
   if (errors.length) failed = true;

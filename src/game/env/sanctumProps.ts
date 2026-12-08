@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { PropDef } from '../../config/level';
-import { shade, type LocalBox, type PropBuildFn } from './builder';
+import { shade, type LocalBox, type PropAnim, type PropBuildFn } from './builder';
 import { column } from './cityProps';
 
 /**
@@ -19,6 +19,19 @@ import { column } from './cityProps';
  *  plateStack   finished white armour plates on a rack
  *  inlay        gold floor inlay: rings (d = 0) or a straight runner w x d
  * Conveyor variants 'beltRemains' / 'beltPlates' are built in props.ts (shared belt builder).
+ * Phase 8 (grandeur + a readable refining chain + the final arena):
+ *  screenWall   ceremonial partition: white wall with a blind arcade, pilasters, gold band, finials
+ *               (collide whole; occluder). Two of them close the hall at z -117 around the gate.
+ *  sanctumGate  centrepiece of a gate opening of width w: two tall pylons (collide), high lintel with
+ *               the regime crest (the opening itself stays empty for the main agent's shutter)
+ *  hatch        belt passage through a wall (dark opening + frame + warning lights on both faces)
+ *  hookRail     overhead hook rail along local X at height h: collected bodies arrive hanging (animated)
+ *  conduit      floor energy conduit along local X; pulses race along it (animated); h = riser height
+ *               at the +X end (0 = none)
+ *  platePress   white gantry stamping press straddling a belt (pillars collide; ram animated)
+ *  slagTrough   glowing slag channel in a silver basin (pair it with a 'low' obstacle box)
+ *  disassembly  + two animated cutting arms reaching down to the belt running under it (local X)
+ *  coreRig      + glowing cores lifted out of the remains belt (local +X, distance d) into the rig
  */
 
 const WHITE = 0xeef1f5;
@@ -63,13 +76,21 @@ export const SANCTUM_BUILDERS: Record<string, PropBuildFn> = {
     b.box(w + 0.4, 0.2, d + 0.4, 0, h - 0.4, 0, SILVER);
     for (let x = -w / 2 + 3.5; x < w / 2 - 1; x += 7) b.box(5.6, 0.7, d * 0.9, x, h - 0.8, 0, shade(WHITE, 0.94));
     // front balustrade (+Z: looks down on the arena) with a gold rail; back rail toward the furnace
+    // Phase 8: the front rail is open at x -3..3 (the final boss steps off the deck there)
     for (const s of [-1, 1]) {
-      b.box(w, 0.12, 0.2, 0, h + 1.1, s * (d / 2 - 0.1), GOLD);
-      for (let x = -w / 2 + 0.3; x <= w / 2; x += 0.7) b.cyl(0.07, 0.8, x, h + 0.7, s * (d / 2 - 0.1), WHITE, false, 6);
+      const segs: [number, number][] = s > 0 ? [[-w / 2, -3], [3, w / 2]] : [[-w / 2, w / 2]];
+      for (const [x0, x1] of segs) {
+        b.box(x1 - x0, 0.12, 0.2, (x0 + x1) / 2, h + 1.1, s * (d / 2 - 0.1), GOLD);
+        for (let x = x0 + 0.3; x <= x1; x += 0.7) b.cyl(0.07, 0.8, x, h + 0.7, s * (d / 2 - 0.1), WHITE, false, 6);
+      }
     }
-    // centre lectern / dais where the final boss will stand
-    b.box(3.2, 0.2, d * 0.7, 0, h + 0.4, 0, GOLD);
-    b.box(2.6, 0.08, d * 0.5, 0, h + 0.52, 0, 0x8a1c1c);
+    for (const sx of [-1, 1]) { // gold newel posts at the opening
+      b.box(0.4, 1.5, 0.4, sx * 3.2, h + 1.05, d / 2 - 0.1, GOLD);
+      b.glowBox(0.25, 0.25, 0.25, sx * 3.2, h + 1.95, d / 2 - 0.1, 0xffe0a0);
+    }
+    // flat carpet runner over the deck centre (nothing raised: the boss stands at deck height)
+    b.box(2.6, 0.03, d * 0.9, 0, h + 0.315, 0, 0x8a1c1c);
+    b.box(2.8, 0.025, d * 0.92, 0, h + 0.31, 0, GOLD);
     // support towers + stairs down the outer sides
     for (const sx of [-1, 1]) {
       const tx = sx * (w / 2 + 1.75);
@@ -83,7 +104,7 @@ export const SANCTUM_BUILDERS: Record<string, PropBuildFn> = {
       }
     }
     // ceremonial banners hanging from the front edge
-    for (const x of [-w / 4, w / 4]) {
+    for (const x of [-w / 2 + 2.5, w / 2 - 2.5]) {
       b.box(1.4, 3.2, 0.05, x, h - 1.9, d / 2 + 0.05, WHITE);
       b.box(1.4, 0.12, 0.06, x, h - 0.4, d / 2 + 0.06, GOLD);
       b.glowBox(0.5, 0.5, 0.06, x, h - 1.6, d / 2 + 0.08, 0xffc870);
@@ -166,6 +187,18 @@ export const SANCTUM_BUILDERS: Record<string, PropBuildFn> = {
     b.cyl(0.8, h * 0.6, 0, h * 0.3 + 0.4, 0, SILVER, false, 16);
     b.cyl(0.45, 0.6, 0, h * 0.6 + 0.7, 0, 0xffd890, true, 16);
     b.box(r * 1.6, 0.15, 0.4, 0, h - 0.2, 0, SILVER);
+    // Phase 8: open lift frame from the remains belt (local +X, distance d) up into the rig, with a
+    // claw over the belt that picks the cores out (the cores themselves are animated)
+    const dist = p.d ?? 0;
+    if (dist > 0) {
+      const x0 = dist, y0 = 1.15, x1 = 0.9, y1 = h - 0.9;
+      const L = Math.hypot(x0 - x1, y1 - y0), a = Math.atan2(y1 - y0, x1 - x0);
+      for (const s of [-1, 1]) b.rbox(L, 0.1, 0.1, (x0 + x1) / 2, (y0 + y1) / 2 + 0.35, s * 0.4, 0, 0, a, SILVER);
+      for (let k = 0.1; k < 1; k += 0.2) b.box(0.08, 0.08, 0.8, x0 + (x1 - x0) * k, y0 + (y1 - y0) * k + 0.35, 0, GOLD);
+      b.box(0.3, 3.0, 0.3, x0, 1.5 + 1.2, -0.9, WHITE);
+      b.box(0.9, 0.25, 1.2, x0, 2.6, -0.4, WHITE);
+      b.glowBox(0.5, 0.06, 0.5, x0, 2.45, -0.2, 0x60e8ff);
+    }
   },
 
   crucible(b, p) {
@@ -203,7 +236,127 @@ export const SANCTUM_BUILDERS: Record<string, PropBuildFn> = {
     for (const s of [-1, 1]) b.flat(w, 0.16, 0, s * (d / 2 - 0.3), col, 0, 0.047);
     for (let x = -w / 2 + 2; x < w / 2; x += 4) b.flat(0.5, 0.5, x, 0, col, Math.PI / 4, 0.047);
   },
+
+  // ------------------------------------------------------------------ Phase 8
+  screenWall(b, p) {
+    const len = p.w ?? 40, h = p.h ?? 8, d = p.d ?? 1.6, col = p.color ?? WHITE;
+    b.box(len, h, d, 0, h / 2, 0, col);
+    b.box(len + 0.2, 0.7, d + 0.6, 0, 0.35, 0, SILVER);
+    b.box(len + 0.3, 0.45, d + 0.7, 0, h + 0.22, 0, shade(col, 0.93));
+    b.box(len + 0.1, 0.25, d + 0.5, 0, h - 0.35, 0, shade(col, 0.97));
+    const bay = 5, nb = Math.max(1, Math.round(len / bay)), bw = len / nb;
+    for (const s of [-1, 1]) {
+      const fz = s * (d / 2);
+      b.box(len, 0.12, 0.05, 0, h - 0.9, fz + s * 0.03, GOLD);
+      for (let i = 0; i <= nb; i++) {
+        const x = -len / 2 + bw * i;
+        b.box(0.9, h - 0.6, 0.35, Math.max(-len / 2 + 0.45, Math.min(len / 2 - 0.45, x)), (h - 0.6) / 2 + 0.3, fz + s * 0.17, shade(col, 0.96));
+      }
+      for (let i = 0; i < nb; i++) {
+        const x = -len / 2 + bw * (i + 0.5), aw = Math.min(3.2, bw - 1.4), ah = h * 0.55;
+        // blind arch: recessed panel + round head + gold keystone + slit window
+        b.box(aw, ah, 0.04, x, 0.7 + ah / 2, fz + s * 0.025, shade(col, 0.86));
+        b.shape(new THREE.CircleGeometry(aw / 2, 16, 0, Math.PI), x, 0.7 + ah, fz + s * 0.025, 0, s > 0 ? 0 : Math.PI, 0, shade(col, 0.86));
+        b.box(0.35, 0.5, 0.08, x, 0.7 + ah + aw / 2 + 0.1, fz + s * 0.04, GOLD);
+        b.box(0.32, ah * 0.7, 0.03, x, 0.7 + ah * 0.48, fz + s * 0.05, 0xf4f8ff, 0, true);
+      }
+    }
+    // finials along the top
+    for (let x = -len / 2 + 1.25; x < len / 2; x += 2.5) b.cyl(0.22, 0.9, x, h + 0.9, 0, WHITE, false, 6, 0.05);
+  },
+
+  sanctumGate(b, p) {
+    const w = p.w ?? 10, ph = 13, open = p.h ?? 6;
+    for (const sx of [-1, 1]) {
+      const x = sx * (w / 2 + 1.3);
+      b.box(2.6, ph, 3.2, x, ph / 2, 0, WHITE);
+      b.box(3.0, 0.8, 3.6, x, 0.4, 0, SILVER);
+      for (const y of [open * 0.5, open + 0.2, ph - 1.2]) b.box(2.7, 0.25, 3.3, x, y, 0, GOLD);
+      for (const s of [-1, 1]) {
+        b.box(0.2, ph * 0.72, 0.05, x, ph * 0.42, s * 1.63, 0xfff4e0, 0, true);
+        b.box(1.6, 0.3, 0.06, x, ph * 0.8, s * 1.64, GOLD);
+      }
+      b.cyl(1.2, 3.6, x, ph + 1.8, 0, WHITE, false, 8, 0.12);
+      b.glowBox(0.4, 0.4, 0.4, x, ph + 3.8, 0, 0xffe0a0);
+    }
+    // high lintel over the shutter (the opening below it stays empty)
+    b.box(w + 5.2, 1.8, 2.4, 0, open + 1.9, 0, WHITE);
+    b.box(w + 5.6, 0.3, 2.7, 0, open + 2.95, 0, GOLD);
+    b.box(w + 5.0, 0.2, 2.5, 0, open + 0.95, 0, SILVER);
+    // the crest: gold ring + rays around a warm core, on both faces
+    for (const s of [-1, 1]) {
+      const z = s * 1.25, ry = s > 0 ? 0 : Math.PI;
+      b.shape(new THREE.RingGeometry(1.3, 1.75, 32), 0, open + 4.9, z, 0, ry, 0, GOLD);
+      b.shape(new THREE.CircleGeometry(1.3, 24), 0, open + 4.9, z - s * 0.01, 0, ry, 0, WHITE);
+      for (let k = 0; k < 12; k++) {
+        const a = (k / 12) * Math.PI * 2;
+        b.rbox(0.18, k % 2 ? 0.8 : 1.3, 0.06, Math.cos(a) * 2.3, open + 4.9 + Math.sin(a) * 2.3, z, 0, 0, a - Math.PI / 2, GOLD);
+      }
+      b.box(0.9, 0.9, 0.08, 0, open + 4.9, z + s * 0.03, 0xffd890, 0, true);
+    }
+    b.box(3.4, 3.6, 0.6, 0, open + 4.9, 0, WHITE);
+  },
+
+  hatch(b, p) {
+    const w = p.w ?? 2.6, h = p.h ?? 2.0, d = p.d ?? 1.6;
+    for (const s of [-1, 1]) {
+      const z = s * (d / 2 + 0.04);
+      b.box(w, h, 0.05, 0, h / 2 + 0.3, z, 0x15100c);
+      b.box(w + 0.5, 0.35, 0.2, 0, h + 0.45, z + s * 0.08, SILVER);
+      for (const sx of [-1, 1]) b.box(0.25, h + 0.3, 0.2, sx * (w / 2 + 0.12), (h + 0.3) / 2 + 0.3, z + s * 0.08, SILVER);
+      b.glowBox(w * 0.8, 0.08, 0.06, 0, h + 0.2, z + s * 0.13, HOT);
+      for (const sx of [-1, 1]) b.glowBox(0.18, 0.18, 0.08, sx * (w / 2 + 0.12), h + 0.8, z + s * 0.12, 0xff3020);
+    }
+  },
+
+  hookRail(b, p) {
+    const len = p.w ?? 20, h = p.h ?? 4.2;
+    b.box(len, 0.22, 0.22, 0, h, 0, SILVER);
+    b.box(len, 0.06, 0.3, 0, h + 0.14, 0, GOLD);
+    for (let x = -len / 2 + 1; x <= len / 2; x += 6) {
+      b.box(0.3, h + 0.5, 0.3, x, (h + 0.5) / 2, -1.3, WHITE);
+      b.box(0.24, 0.24, 1.5, x, h + 0.35, -0.6, WHITE);
+      b.box(0.5, 0.1, 0.5, x, 0.05, -1.3, SILVER);
+    }
+  },
+
+  conduit(b, p) {
+    const len = p.w ?? 10, rh = p.h ?? 0;
+    b.box(len, 0.16, 0.6, 0, 0.08, 0, SILVER);
+    b.box(len, 0.03, 0.22, 0, 0.17, 0, 0x2a6a8a, 0, true);
+    for (const s of [-1, 1]) b.box(len, 0.05, 0.06, 0, 0.18, s * 0.27, GOLD);
+    for (let x = -len / 2 + 1.5; x < len / 2; x += 3) b.box(0.18, 0.2, 0.66, x, 0.1, 0, WHITE);
+    if (rh > 0) {
+      b.box(0.7, rh, 0.7, len / 2, rh / 2, 0, SILVER);
+      b.box(0.25, rh, 0.05, len / 2, rh / 2, 0.37, 0x2a6a8a, 0, true);
+      b.box(1.0, 0.4, 1.0, len / 2, rh + 0.2, 0, GOLD);
+    }
+  },
+
+  platePress(b, p) {
+    const w = p.w ?? 4.4, d = p.d ?? 3, h = p.h ?? 5;
+    for (const sx of [-1, 1]) {
+      b.box(0.6, h, d, sx * (w / 2 - 0.3), h / 2, 0, WHITE);
+      b.box(0.65, 0.3, d + 0.1, sx * (w / 2 - 0.3), h * 0.4, 0, GOLD);
+      b.glowBox(0.08, h * 0.6, 0.08, sx * (w / 2 - 0.3), h * 0.5, d / 2 + 0.02, 0xbfe8ff);
+    }
+    b.box(w + 0.3, 1.2, d, 0, h + 0.6, 0, WHITE);
+    b.box(w + 0.4, 0.15, d + 0.1, 0, h + 1.25, 0, GOLD);
+    b.cyl(0.5, 1.2, 0, h + 1.8, 0, SILVER, false, 12);
+    b.glowBox(0.25, 0.25, 0.25, 0, h + 2.5, 0, 0x40e0ff);
+  },
+
+  slagTrough(b, p) {
+    // encloses the 'low' terrain box of the same footprint (slightly larger: no z-fighting)
+    const w = p.w ?? 1, d = p.d ?? 5, h = p.h ?? 0.8;
+    b.box(w + 0.1, h + 0.04, d + 0.1, 0, (h + 0.04) / 2, 0, 0x6a6e74);
+    b.box(w + 0.2, 0.1, d + 0.2, 0, h + 0.06, 0, SILVER);
+    b.box(w * 0.7, 0.04, d * 0.94, 0, h + 0.12, 0, HOT, 0, true);
+    b.box(w * 0.35, 0.04, d * 0.8, 0, h + 0.14, 0, 0xffc060, 0, true);
+    for (const s of [-1, 1]) b.box(w + 0.22, 0.16, 0.16, 0, h * 0.5, s * (d / 2 + 0.06), GOLD);
+  },
 };
+
 
 function ringGeo(r0: number, r1: number) { return new THREE.RingGeometry(r0, r1, 48); }
 
@@ -220,5 +373,56 @@ export const SANCTUM_COLLIDERS: Record<string, (p: PropDef) => LocalBox[]> = {
   pillar(p) {
     const w = (p.w ?? 1.8) * 0.85;
     return [{ x: 0, z: 0, w, d: w, h: p.h ?? 12 }];
+  },
+  sanctumGate(p) {
+    const w = p.w ?? 10;
+    return [-1, 1].map((sx) => ({ x: sx * (w / 2 + 1.3), z: 0, w: 2.6, d: 3.2, h: 13 }));
+  },
+  platePress(p) {
+    const w = p.w ?? 4.4, d = p.d ?? 3;
+    return [-1, 1].map((sx) => ({ x: sx * (w / 2 - 0.3), z: 0, w: 0.6, d, h: p.h ?? 5 }));
+  },
+};
+
+/** Local prop point -> world (same yaw convention as the props: x' = x cos + z sin, z' = -x sin + z cos). */
+function world(p: PropDef, lx: number, lz: number) {
+  const r = p.rot ?? 0, c = Math.cos(r), s = Math.sin(r);
+  return { x: p.x + lx * c + lz * s, z: p.z - lx * s + lz * c };
+}
+
+/** Phase 8: animated pieces requested by sanctum kinds (played by env/runtime.ts). */
+export const SANCTUM_ANIMS: Record<string, (p: PropDef) => PropAnim[]> = {
+  hookRail(p) {
+    const len = p.w ?? 20, h = p.h ?? 4.2;
+    const a = world(p, -len / 2 + 0.3, 0), b = world(p, len / 2 - 0.3, 0);
+    return [{ type: 'belt', ax: a.x, az: a.z, bx: b.x, bz: b.z, y: h - 0.15, cargo: 'carcass', speed: 0.8 }];
+  },
+  conduit(p) {
+    const len = p.w ?? 10, rh = p.h ?? 0;
+    const a = world(p, -len / 2, 0), b = world(p, len / 2, 0);
+    const out: PropAnim[] = [{ type: 'belt', ax: a.x, az: a.z, bx: b.x, bz: b.z, y: 0.22, cargo: 'pulse', speed: 5 }];
+    if (rh > 0) out.push({ type: 'belt', ax: b.x, az: b.z, bx: b.x, bz: b.z, y: 0.3, by: rh, cargo: 'pulse', speed: 4 });
+    return out;
+  },
+  disassembly(p) {
+    const w = p.w ?? 8, d = p.d ?? 4, r = p.rot ?? 0, out: PropAnim[] = [];
+    [-0.25, 0.25].forEach((k, i) => {
+      const side = i ? -1 : 1; // one arm from each side beam, reaching to the belt under the centre line
+      const pv = world(p, k * w, side * (d / 2 - 0.2));
+      out.push({ type: 'arm', x: pv.x, y: 2.7, z: pv.z, yaw: r + side * Math.PI / 2, len: d / 2 - 0.35, phase: (p.z * 0.17 + i * 0.5) % 1 });
+    });
+    return out;
+  },
+  coreRig(p) {
+    // cores lifted from the remains belt (local +X at distance d) up into the rig, then up its spine
+    const dist = p.d ?? 6, h = p.h ?? 5.5;
+    const a = world(p, dist, 0), c = world(p, 0.9, 0);
+    return [
+      { type: 'belt', ax: a.x, az: a.z, bx: c.x, bz: c.z, y: 1.15, by: h - 0.9, cargo: 'core', speed: 0.9 },
+      { type: 'belt', ax: p.x, az: p.z, bx: p.x, bz: p.z, y: h * 0.6 + 1.0, by: h + 2.2, cargo: 'core', speed: 0.6 },
+    ];
+  },
+  platePress(p) {
+    return [{ type: 'press', x: p.x, z: p.z, rot: (p.rot ?? 0), h: p.h ?? 5, w: (p.w ?? 4.4) - 0.4 }];
   },
 };

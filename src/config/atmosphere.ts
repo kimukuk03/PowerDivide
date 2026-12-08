@@ -31,12 +31,16 @@ export const ATMOSPHERE: Record<string, AtmospherePreset> = {
     sunColor: 0xfff0d8, sunIntensity: 2.2,
     fillColor: 0xa8bcd8, fillIntensity: 0.85,
   },
-  /** Region 1 slum: dark overcast, low saturation, light dust haze, brown-grey rust, uneven light. */
+  /**
+   * Region 1 slum: dark overcast, low saturation, light dust haze, brown-grey rust, uneven light.
+   * Phase 8 readability pass: more sky / ground bounce and camera-side fill so robot silhouettes,
+   * dropped plates, tracers and red telegraphs read; still overcast and dusty (not daylight).
+   */
   slum: {
-    skyColor: 0x36322d, fogColor: 0x4a4238, fogNear: 32, fogFar: 82,
-    hemiSkyColor: 0xcac4b6, hemiGroundColor: 0x5a4a38, hemiIntensity: 1.65,
-    sunColor: 0xe8dcc6, sunIntensity: 1.95,
-    fillColor: 0xb4b6b4, fillIntensity: 0.95,
+    skyColor: 0x3e3934, fogColor: 0x544b40, fogNear: 34, fogFar: 92,
+    hemiSkyColor: 0xd2ccbe, hemiGroundColor: 0x6a5a46, hemiIntensity: 2.1,
+    sunColor: 0xeee2cc, sunIntensity: 2.15,
+    fillColor: 0xbcbebc, fillIntensity: 1.3,
   },
   /** Region 2 industrial: a bit brighter, orange industrial light, the haze starts to clear. */
   industrial: {

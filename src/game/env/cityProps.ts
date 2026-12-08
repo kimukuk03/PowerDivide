@@ -9,6 +9,16 @@ import { shade, type LocalBox, type PropBuildFn } from './builder';
  *  crane      gantry crane spanning w along local X (legs collide only); trolley animated
  *  smelter    tall vessel with a glowing mouth + chimney (r = w/2)
  *  floorMark  painted floor ring / box lines (arena, loading bays): color = paint
+ * Phase 8 mid-boss checkpoint (industrial -> upper-city gate):
+ *  blastWall    concrete blast wall with hazard band + scorch (collide whole; bullet-blocking cover)
+ *  floodlight   tall mast with a floodlight head aimed along local +Z + a pale light pool on the
+ *               ground (only the mast collides)
+ *  watchPlatform raised guard deck on four legs with railings, searchlight and ladder (collide whole)
+ *  arenaFloor   steel deck plates, hazard ring, purge emblem and impact cracks (flat, w = diameter)
+ *  checkGate    heavy military frame dressing a shut gate of width w (pylons collide, opening stays
+ *               empty for the main agent's shutter), warning lights, purge sign
+ *  scorch       burn marks / blast soot over w x d (flat)
+ *  purgeBanner  tall red-black regime banner on a T-pole (no collision)
  * Upper city (white / silver, different scale and structure from the slum):
  *  paving     light stone tiles over w x d (color = base)
  *  colonnade  row of tall columns along local X with an architrave (each column collides)
@@ -82,6 +92,141 @@ export const CITY_BUILDERS: Record<string, PropBuildFn> = {
       b.flat(w, 0.22, 0, s * (d / 2 - 0.11), col, 0, 0.046);
       b.flat(0.22, d, s * (w / 2 - 0.11), 0, col, 0, 0.046);
     }
+  },
+
+  // ------------------------------------------------------------------ Phase 8 mid-boss checkpoint
+  blastWall(b, p) {
+    const w = p.w ?? 4, d = p.d ?? 1.2, h = p.h ?? 2.6, col = p.color ?? 0x6a6e72;
+    b.box(w, h, d, 0, h / 2, 0, col);
+    b.box(w + 0.3, 0.35, d + 0.4, 0, 0.17, 0, shade(col, 0.7)); // footing
+    b.box(w + 0.06, 0.12, d + 0.06, 0, h - 0.06, 0, 0xb0b4b8); // pale top edge (reads against the dark floor)
+    // vertical seams + hazard band + soot on both long faces
+    const along = w >= d, L = along ? w : d;
+    for (const s of [-1, 1]) {
+      for (let u = -L / 2 + 1.2; u < L / 2 - 0.4; u += 1.2) {
+        if (along) b.box(0.05, h * 0.92, 0.04, u, h / 2, s * (d / 2 + 0.02), shade(col, 0.6));
+        else b.box(0.04, h * 0.92, 0.05, s * (w / 2 + 0.02), h / 2, u, shade(col, 0.6));
+      }
+      for (let u = -L / 2 + 0.3; u < L / 2 - 0.2; u += 0.6) {
+        const c = Math.round(u / 0.6) % 2 ? 0xd0a020 : 0x1c1c1c;
+        if (along) b.box(0.6, 0.3, 0.04, u + 0.3, 0.7, s * (d / 2 + 0.03), c);
+        else b.box(0.04, 0.3, 0.6, s * (w / 2 + 0.03), 0.7, u + 0.3, c);
+      }
+      if (b.rnd() < 0.7) {
+        const u = (b.rnd() - 0.5) * L * 0.6;
+        if (along) b.box(1.2, 1.0, 0.03, u, h * 0.62, s * (d / 2 + 0.04), 0x24201c);
+        else b.box(0.03, 1.0, 1.2, s * (w / 2 + 0.04), h * 0.62, u, 0x24201c);
+      }
+    }
+  },
+
+  floodlight(b, p) {
+    const h = p.h ?? 7;
+    b.box(1.0, 0.3, 1.0, 0, 0.15, 0, 0x3a3c40);
+    b.box(0.3, h, 0.3, 0, h / 2, 0, 0x5a5f66);
+    for (let y = 1; y < h - 1; y += 1.4) b.rbox(0.08, 1.4, 0.08, 0.16, y + 0.7, 0, 0, 0, 0.5, 0x4a4d52);
+    b.box(2.6, 0.2, 0.3, 0, h, 0, 0x4a4d52);
+    for (const sx of [-0.9, 0, 0.9]) {
+      b.rbox(0.7, 0.55, 0.45, sx, h + 0.3, 0.25, 0.55, 0, 0, 0x2a2c30);
+      b.rbox(0.56, 0.42, 0.05, sx, h + 0.22, 0.49, 0.55, 0, 0, 0xfff6dc, true);
+    }
+    // pale light pool where the lamps point (reads as lit ground, costs nothing)
+    const reach = p.d ?? 9;
+    b.disc(reach * 0.42, 0, reach, 0x7a7466, 0.04, 24);
+    b.disc(reach * 0.26, 0, reach, 0x8e877a, 0.041, 20);
+  },
+
+  watchPlatform(b, p) {
+    const w = p.w ?? 3, d = p.d ?? 3, h = p.h ?? 3.2, col = p.color ?? 0x5a5f66;
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) b.box(0.3, h, 0.3, sx * (w / 2 - 0.2), h / 2, sz * (d / 2 - 0.2), col);
+    for (const sz of [-1, 1]) b.rbox(0.12, Math.hypot(w, h) * 0.85, 0.12, 0, h / 2, sz * (d / 2 - 0.2), 0, 0, Math.atan2(w, h), shade(col, 0.8));
+    b.box(w * 0.9, h - 0.4, d * 0.9, 0, (h - 0.4) / 2, 0, 0x4a4844); // sandbagged base (the whole footprint blocks)
+    for (let y = 0.25; y < h - 0.6; y += 0.5) b.box(w * 0.92, 0.08, d * 0.92, 0, y, 0, 0x5a5448);
+    b.box(w + 0.4, 0.25, d + 0.4, 0, h, 0, shade(col, 1.1));
+    for (const s of [-1, 1]) {
+      b.box(w + 0.4, 0.9, 0.08, 0, h + 0.55, s * (d / 2 + 0.16), 0x6a6e72);
+      b.box(0.08, 0.9, d + 0.4, s * (w / 2 + 0.16), h + 0.55, 0, 0x6a6e72);
+      b.box(w + 0.4, 0.1, 0.1, 0, h + 1.0, s * (d / 2 + 0.16), 0xd0a020);
+    }
+    // canopy + searchlight + red beacon
+    for (const sx of [-1, 1]) b.box(0.12, 1.9, 0.12, sx * (w / 2), h + 1.05, -d / 2, col);
+    b.rbox(w + 0.6, 0.08, d * 0.7, 0, h + 2.05, -d * 0.2, 0.12, 0, 0, 0x3a3c40);
+    b.rbox(0.7, 0.5, 0.6, w * 0.3, h + 1.35, d * 0.3, 0.4, 0, 0, 0x2a2c30);
+    b.rbox(0.5, 0.36, 0.05, w * 0.3, h + 1.3, d * 0.3 + 0.32, 0.4, 0, 0, 0xf0f8ff, true);
+    b.glowBox(0.25, 0.25, 0.25, -w * 0.35, h + 2.3, -d * 0.35, 0xff3020);
+    b.box(0.5, h + 0.9, 0.08, -w / 2 - 0.05, (h + 0.9) / 2, d / 2 + 0.1, 0x3a3c40); // ladder
+  },
+
+  arenaFloor(b, p) {
+    const R = (p.w ?? 26) / 2;
+    // steel deck plates (two tones) inside the ring
+    for (let x = -R; x < R; x += 3) for (let z = -R; z < R; z += 3) {
+      const cx = x + 1.5, cz = z + 1.5;
+      if (Math.hypot(cx, cz) > R - 1.2) continue;
+      b.flat(2.9, 2.9, cx, cz, ((Math.round(x / 3) + Math.round(z / 3)) & 1) ? 0x4a4c4e : 0x444648, 0, 0.036);
+    }
+    // hazard ring (yellow / black segments) + inner warning line
+    const seg = 40;
+    for (let i = 0; i < seg; i++) {
+      const a = (i / seg) * Math.PI * 2;
+      b.flat(0.6, (2 * Math.PI * R) / seg * 0.98, Math.cos(a) * (R - 0.5), Math.sin(a) * (R - 0.5), i % 2 ? 0xd0a020 : 0x1c1c1c, -a, 0.045);
+    }
+    b.shape(new THREE.RingGeometry(R - 2.2, R - 2.0, 48), 0, 0.046, 0, -Math.PI / 2, 0, 0, 0xa08030);
+    // regime emblem: chevron + gear ring, slightly faded
+    b.shape(new THREE.RingGeometry(2.6, 3.1, 32), 0, 0.047, 0, -Math.PI / 2, 0, 0, 0x8a2a20);
+    for (const s of [-1, 1]) b.flat(0.6, 3.2, s * 0.9, 0.2, 0x8a2a20, s * 0.6, 0.047);
+    // hammer impact cracks + soot
+    for (let i = 0; i < 5; i++) {
+      const a = b.rnd() * Math.PI * 2, r = 3 + b.rnd() * (R - 6);
+      const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      b.disc(0.9 + b.rnd() * 0.8, x, z, 0x262422, 0.048, 12);
+      for (let k = 0; k < 5; k++) b.flat(0.07, 1.2 + b.rnd() * 1.4, x, z, 0x121110, b.rnd() * Math.PI, 0.049);
+    }
+  },
+
+  checkGate(b, p) {
+    const w = p.w ?? 10, h = p.h ?? 5.5, col = p.color ?? 0x50555c;
+    for (const sx of [-1, 1]) {
+      const x = sx * (w / 2 + 1.25);
+      b.box(2.5, h, 2.4, x, h / 2, 0, col);
+      b.box(2.7, 0.4, 2.6, x, 0.2, 0, shade(col, 0.7));
+      for (let y = 0.6; y < h - 0.6; y += 0.8) b.box(2.55, 0.3, 2.45, x, y, 0, (y / 0.8) % 2 < 1 ? 0xd0a020 : 0x1c1c1c);
+      // red warning lights on the inner faces (the gate is shut until the captain falls)
+      for (const sz of [-1, 1]) {
+        b.glowBox(0.3, 0.5, 0.1, x - sx * 1.27, h - 1, sz * 0.9, 0xff2a18);
+        b.glowBox(0.3, 0.5, 0.1, x - sx * 1.27, 1.6, sz * 0.9, 0xff2a18);
+      }
+      b.glowBox(0.5, 0.5, 0.5, x, h + 2.25, 0, 0xff3020);
+    }
+    // overhead gantry + purge sign facing the arena (+Z)
+    b.box(w + 5, 1.2, 1.6, 0, h + 1.1, 0, shade(col, 0.85));
+    b.box(w + 5.2, 0.15, 1.7, 0, h + 1.75, 0, 0xd0a020);
+    b.box(w * 0.6, 1.1, 0.12, 0, h + 1.1, 0.86, 0x2a1210);
+    b.glowBox(w * 0.52, 0.18, 0.05, 0, h + 1.35, 0.93, 0xff4a20);
+    b.glowBox(w * 0.52, 0.18, 0.05, 0, h + 0.85, 0.93, 0xff4a20);
+    for (let i = 0; i < 6; i++) b.glowBox(0.25, 0.12, 1.64, -w / 2 + (w * (i + 0.5)) / 6, h + 0.47, 0, 0xffa030);
+  },
+
+  scorch(b, p) {
+    const w = p.w ?? 6, d = p.d ?? 6;
+    const n = Math.max(2, Math.round((w * d) / 10));
+    for (let i = 0; i < n; i++) {
+      const x = (b.rnd() - 0.5) * w * 0.8, z = (b.rnd() - 0.5) * d * 0.8, r = 0.7 + b.rnd() * 1.4;
+      b.disc(r, x, z, 0x161412, 0.043 + i * 0.0002, 14);
+      for (let k = 0; k < 4; k++) b.flat(0.18, r * 1.8, x, z, 0x1e1b18, b.rnd() * Math.PI, 0.044 + i * 0.0002);
+    }
+  },
+
+  purgeBanner(b, p) {
+    const h = p.h ?? 6, w = p.w ?? 1.6;
+    b.box(0.5, 0.3, 0.5, 0, 0.15, 0, 0x3a3c40);
+    b.box(0.16, h, 0.16, 0, h / 2, 0, 0x4a4d52);
+    b.box(w + 0.4, 0.12, 0.12, 0, h - 0.1, 0, 0x4a4d52);
+    b.box(w, h * 0.55, 0.05, 0, h - 0.2 - h * 0.275, 0.1, 0x7a1612);
+    b.box(w, 0.18, 0.06, 0, h - 0.3, 0.1, 0x1c1c1c);
+    b.box(w, 0.18, 0.06, 0, h - 0.2 - h * 0.55, 0.1, 0x1c1c1c);
+    b.box(w * 0.5, w * 0.5, 0.06, 0, h - 0.2 - h * 0.25, 0.12, 0xd8d4c8);
+    b.rbox(w * 0.12, w * 0.55, 0.07, 0, h - 0.2 - h * 0.25, 0.14, 0, 0, 0.6, 0x1c1c1c);
   },
 
   // ------------------------------------------------------------------ upper city
@@ -237,4 +382,9 @@ export const CITY_COLLIDERS: Record<string, (p: PropDef) => LocalBox[]> = {
     return [-1, 1].map((sx) => ({ x: sx * (w / 2 + 0.9), z: 0, w: 2.0, d: 2.0, h }));
   },
   lampW() { return [{ x: 0, z: 0, w: 0.5, d: 0.5, h: 5 }]; },
+  floodlight(p) { return [{ x: 0, z: 0, w: 0.8, d: 0.8, h: p.h ?? 7 }]; },
+  checkGate(p) {
+    const w = p.w ?? 10, h = p.h ?? 5.5;
+    return [-1, 1].map((sx) => ({ x: sx * (w / 2 + 1.25), z: 0, w: 2.5, d: 2.4, h }));
+  },
 };
