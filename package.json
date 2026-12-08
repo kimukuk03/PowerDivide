@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit && vite build",
     "build:submit": "tsc --noEmit && vite build --mode submission",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "review:art": "node scripts/review-art.mjs"
   },
   "dependencies": {
     "three": "^0.187.0"

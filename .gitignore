@@ -8,3 +8,4 @@ Thumbs.db
 .vite/
 .claude/settings.local.json
 .claude/worktrees/
+review-out/
