@@ -103,8 +103,17 @@ export interface LocalBox { x: number; z: number; w: number; d: number; h: numbe
  * World coordinates; visual only.
  */
 export type PropAnim =
-  | { type: 'belt'; ax: number; az: number; bx: number; bz: number; y: number; cargo: 'crate' | 'remains' | 'plate'; speed: number }
+  /**
+   * Cargo moving from a to b (y -> by when given: lifts / chutes). Phase 8 cargo kinds: 'core' (glowing
+   * energy core), 'pulse' (energy blob racing along a conduit), 'carcass' (robot body hanging from
+   * an overhead hook rail: y = rail height).
+   */
+  | { type: 'belt'; ax: number; az: number; bx: number; bz: number; y: number; by?: number; cargo: BeltCargo; speed: number }
+  /** Phase 8: disassembly arm pivoting at (x, y, z), reaching `len` toward local +X after yaw; cuts with sparks. */
+  | { type: 'arm'; x: number; y: number; z: number; yaw: number; len: number; phase: number }
   | { type: 'furnace'; x: number; z: number; r: number; h: number; mouthZ: number }
   | { type: 'crane'; x: number; z: number; rot: number; span: number; h: number }
   | { type: 'press'; x: number; z: number; rot: number; h: number; w: number }
   | { type: 'beacon'; x: number; y: number; z: number; color: number };
+
+export type BeltCargo = 'crate' | 'remains' | 'plate' | 'core' | 'pulse' | 'carcass';
