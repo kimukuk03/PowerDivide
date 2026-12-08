@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { orientInSpace, type ArmFrameSpec, type ToolCtx, type ToolModel, type ToolUpdate } from '../contract';
-import { Palette, V, bbox, box, cyl, cylX, part, sph, torus, type Bucket } from './bodyKit';
+import { Palette, V, bbox, box, cyl, cylX, cylZ, facet, facetX, part, sph, torus, type Bucket } from './bodyKit';
 
 /**
  * Weapon tools mounted on the arm's wrist (Phase 6.1 art pass: merged, cached segments).
@@ -100,16 +100,21 @@ function fist(ctx: ToolCtx): ToolModel {
     // Phase 7: smaller, more mechanical hand (was a toy-like 0.27 m block): palm, knuckle bar,
     // three two-segment fingers on pins, opposed thumb, tendon hose
     collar(b, 0.085);
-    if (up) b.add('part', sph(1, 12, 8), 0, -0.11, 0, 0, 0, 0, true, 0.12, 0.085, 0.115);
-    else b.add('part', bbox(0.21, 0.14, 0.2, 0.025), 0, -0.11, 0);
-    b.add('accent', bbox(0.23, 0.065, 0.075, 0.012), 0, -0.14, 0.1);
-    b.bolts('trim', [[-0.07, -0.14, 0.14], [0.07, -0.14, 0.14]], 'z', 0.015);
+    // Phase 9: faceted palm tapering toward the knuckles (no round blob), chamfered knuckle guard,
+    // three tapered two-segment fingers on pin joints, opposed thumb on a pivot
+    const palm: [number, number][] = up
+      ? [[-0.09, -0.04], [0.09, -0.04], [0.11, -0.1], [0.095, -0.18], [-0.095, -0.18], [-0.11, -0.1]]
+      : [[-0.095, -0.04], [0.095, -0.04], [0.11, -0.09], [0.105, -0.18], [-0.105, -0.18], [-0.11, -0.09]];
+    b.add('part', facet(palm, up ? 0.15 : 0.18, up ? 0.025 : 0.02, { bulge: up ? 0.025 : 0.012 }), 0, 0, 0);
+    b.add('accent', facet([[-0.115, -0.115], [0.115, -0.115], [0.105, -0.17], [-0.105, -0.17]], 0.07, 0.012), 0, 0, 0.09);
+    b.bolts('trim', [[-0.07, -0.14, 0.128], [0.07, -0.14, 0.128]], 'z', 0.015);
     for (let i = -1; i <= 1; i++) {
-      b.add('frame', bbox(0.055, 0.07, 0.065, 0.01), i * 0.07, -0.21, 0.06);
-      b.add('frame', bbox(0.05, 0.06, 0.06, 0.01), i * 0.07, -0.255, 0.1, 0.6, 0, 0);
-      b.add('rod', cylX(0.015, 0.06, 6), i * 0.07, -0.232, 0.078);
+      b.add('frame', facetX([[-0.035, 0], [0.035, 0], [0.028, -0.07], [-0.028, -0.07]], 0.05, 0.008), i * 0.07, -0.18, 0.06);
+      b.add('frame', facetX([[-0.028, 0], [0.028, 0], [0.012, -0.065], [-0.018, -0.06]], 0.044, 0.006), i * 0.07, -0.245, 0.075, 0.6, 0, 0);
+      b.add('rod', cylX(0.015, 0.06, 6), i * 0.07, -0.248, 0.07);
     }
-    b.add('frame', bbox(0.055, 0.11, 0.065, 0.01), -s * 0.13, -0.12, 0.08, 0, 0, -s * 0.35);
+    b.add('frame', facetX([[-0.035, 0.05], [0.035, 0.05], [0.026, -0.06], [-0.022, -0.06]], 0.05, 0.008), -s * 0.13, -0.12, 0.08, 0, 0, -s * 0.35);
+    b.add('rod', cylZ(0.02, 0.05, 6), -s * 0.115, -0.08, 0.08);
     b.hose('rubber', [V(s * 0.08, 0.14, -0.05), V(s * 0.11, 0.0, -0.07), V(s * 0.1, -0.09, -0.08)], 0.014, 8);
     tierMark(b, pal, 0.16, s * 0.03, -0.09, -0.105);
   });

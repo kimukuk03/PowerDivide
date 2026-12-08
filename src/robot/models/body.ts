@@ -70,10 +70,11 @@ interface TorsoDims {
   d: number;
 }
 
+/** (Phase 9 follow-up: pad depths trimmed ~16 % so the side profile reads less boxy.) */
 export const TORSO_DIMS: Record<TorsoKind, TorsoDims> = {
-  light: { cw: 0.4, chestW: 0.86, chestH: 0.36, chestD: 0.52, padW: 0.38, padH: 0.22, padD: 0.5, padX: 0.74, padY: 0.95, k: 0.9, skirt: false, w: 0.9, d: 0.9 },
-  std: { cw: 0.46, chestW: 1.02, chestH: 0.42, chestD: 0.62, padW: 0.48, padH: 0.28, padD: 0.62, padX: 0.78, padY: 0.97, k: 1, skirt: true, w: 1, d: 1 },
-  heavy: { cw: 0.54, chestW: 1.24, chestH: 0.5, chestD: 0.76, padW: 0.62, padH: 0.36, padD: 0.8, padX: 0.88, padY: 1.0, k: 1.15, skirt: true, w: 1.16, d: 1.12 },
+  light: { cw: 0.4, chestW: 0.86, chestH: 0.36, chestD: 0.52, padW: 0.38, padH: 0.22, padD: 0.42, padX: 0.74, padY: 0.95, k: 0.9, skirt: false, w: 0.9, d: 0.9 },
+  std: { cw: 0.46, chestW: 1.02, chestH: 0.42, chestD: 0.62, padW: 0.48, padH: 0.28, padD: 0.52, padX: 0.78, padY: 0.97, k: 1, skirt: true, w: 1, d: 1 },
+  heavy: { cw: 0.54, chestW: 1.24, chestH: 0.5, chestD: 0.76, padW: 0.62, padH: 0.36, padD: 0.67, padX: 0.88, padY: 1.0, k: 1.15, skirt: true, w: 1.16, d: 1.12 },
 };
 
 /** Folded manipulator joint angles (rotation.x of joints[0..2]); A unfolds from these. */
@@ -511,7 +512,7 @@ function midArmor(torso: THREE.Group, pal: Palette, key: string, D: TorsoDims, k
       // heavy block pauldron seated on the joint: sloped top (front profile), deep outer face, lower lame
       const ps = Math.min(padK(D), 1.12);
       const P = (x: number, y: number): P2 => [j.x + sx * x * ps, j.y + y * ps];
-      b.add('armor', facet([P(-0.08, 0.17), P(0.08, 0.24), P(0.22, 0.2), P(0.27, 0.08), P(0.26, -0.1), P(0.1, -0.05), P(-0.06, 0.06)], d, 0.045, { back: 0.03 }), 0, 0, 0);
+      b.add('armor', facet([P(-0.08, 0.17), P(0.08, 0.24), P(0.22, 0.2), P(0.27, 0.08), P(0.26, -0.1), P(0.1, -0.05), P(-0.06, 0.06)], d, 0.045, { back: 0.03, bulge: 0.05 }), 0, 0, 0);
       b.add('armor2', facet([P(0.12, -0.07), P(0.28, -0.12), P(0.27, -0.27), P(0.15, -0.25)], d * 0.84, 0.02, { back: 0.02 }), 0, 0, 0);
       b.add('hazard', box(0.03, 0.1 * ps, d * 0.82), j.x + sx * 0.27 * ps, j.y + 0.12 * ps, 0, 0, 0, -sx * 0.3, false);
       b.bolts('trim', [[j.x + sx * 0.04 * ps, j.y + 0.225 * ps, d * 0.3], [j.x + sx * 0.04 * ps, j.y + 0.225 * ps, -d * 0.3], [j.x + sx * 0.16 * ps, j.y + 0.235 * ps, d * 0.3], [j.x + sx * 0.16 * ps, j.y + 0.235 * ps, -d * 0.3]], 'y', 0.02);

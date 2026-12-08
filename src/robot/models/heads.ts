@@ -241,6 +241,11 @@ function raider(g: THREE.Group, pal: Palette, k: string) {
     b.add('paint', box(0.09, 0.014, 0.38), 0.06, 0.315, -0.05, 0, 0.5, 0, false);
     if (!up) b.add('rust', box(0.13, 0.02, 0.15), -0.12, 0.29, -0.08, 0.05, 0.3, 0, false);
     else b.add('trim', box(0.45, 0.012, 0.02), 0, 0.17, 0.33, 0, 0, 0, false);
+    // Phase 9 hunter silhouette: long ram prow ahead of the visor, two swept tail fins (top view: arrowhead)
+    b.add('armor2', facetX([[0.28, 0.0], [0.5, 0.04], [0.48, 0.07], [0.28, 0.1]], 0.1, 0.01), 0, 0.0, 0); // (below the visor line)
+    for (const sx of [1, -1]) b.add('armor', facetX([[-0.2, 0], [-0.46, 0.1], [-0.5, 0.16], [-0.24, 0.1]], 0.025, 0.005), sx * 0.12, 0.28, 0, 0, sx * 0.3, sx * 0.2);
+    b.add('frame', cylZ(0.03, 0.2, 8), -0.2, 0.2, 0.18);
+    b.add('eye', cylZ(0.022, 0.02, 8), -0.2, 0.2, 0.285, 0, 0, 0, false); // range-finder tube
   });
   plate(g, pal, k + ':jaw', V(0, 0.06, 0.1), tag('head.mandible', 0), (b) => {
     for (const sx of [1, -1]) b.add('armor2', prism([[-0.12, 0], [0.3, 0.02], [0.3, 0.06], [-0.12, 0.1]], 0.07), sx * 0.15, 0.02, 0.02, 0, -sx * 0.12, 0);
@@ -273,6 +278,10 @@ function scavenger(g: THREE.Group, pal: Palette, k: string) {
     b.add('frame', cylZ(0.05, 0.1, 10), 0.3, 0.26, 0.04);
     b.add('lamp', cylZ(0.04, 0.02, 10), 0.3, 0.26, 0.095, 0, 0, 0, false);
     if (!up) b.add('rust', box(0.12, 0.08, 0.02), -0.1, 0.2, 0.095, 0, 0, -0.3, false);
+    // Phase 9 salvager silhouette: tilted scavenged dish on a mast (top view: a big disc) + periscope
+    b.add('rod', cyl(0.014, 0.014, 0.2, 5), 0.1, 0.62, -0.16, 0, 0, 0.15, false);
+    b.add('armor2', new THREE.SphereGeometry(0.17, 10, 3, 0, Math.PI * 2, 0, Math.PI * 0.32), 0.12, 0.74, -0.16, -0.7, 0, 0.3, true, 1, 1, 1);
+    b.add('frame', cyl(0.012, 0.012, 0.14, 4), 0.14, 0.8, -0.12, -0.7, 0, 0.3, false);
   });
   plate(g, pal, k + ':probe', V(-0.16, 0.47, -0.05), tag('head.probe', 0), (b) => {
     b.add('rod', cyl(0.012, 0.012, 0.22, 4), -0.16, 0.45, -0.12, 0.6, 0, 0, false);
@@ -545,11 +554,16 @@ function brute(g: THREE.Group, pal: Palette, k: string) {
     b.add('paint', box(0.06, 0.014, 0.34), 0.08, 0.355, -0.02, 0.1, 0.45, 0, false);
     b.add('paint', box(0.06, 0.014, 0.3), -0.1, 0.345, -0.04, 0.1, 0.45, 0, false);
     b.bolts('trim', [[0.21, 0.26, 0.05], [-0.21, 0.26, 0.05]], 'x', 0.016);
+    // Phase 9 brawler silhouette: two bent exhaust "horns" sweeping up and out of the skull sides
+    for (const sx of [1, -1]) b.hose('frame', [V(sx * 0.2, 0.26, -0.02), V(sx * 0.32, 0.32, -0.04), V(sx * 0.36, 0.46, -0.02), V(sx * 0.32, 0.56, 0.04)], 0.032, 8);
   });
   plate(g, pal, k + ':jaw', V(0, 0.07, 0.12), tag('head.jaw', 0), (b) => {
     b.add('armor2', facet([[-0.21, -0.05], [0.21, -0.05], [0.19, 0.05], [-0.19, 0.05]], 0.22, 0.02, { back: 0.01 }), 0, 0.06, 0.12, -0.08, 0, 0);
     for (let i = 0; i < 4; i++) b.add('rod', new THREE.ConeGeometry(0.018, 0.05, 4), -0.09 + i * 0.06, 0.13, 0.21, 0, 0, 0, false);
     for (const sx of [1, -1]) b.add('armor', bbox(0.06, 0.12, 0.2, 0.012), sx * 0.22, 0.1, 0.06);
+    // welded bar cage over the face (fighter's guard)
+    for (const x of [-0.1, 0, 0.1]) b.add('rod', box(0.016, 0.16, 0.016), x, 0.17, 0.25, -0.15, 0, 0, false);
+    b.add('rod', box(0.34, 0.016, 0.016), 0, 0.24, 0.245, 0, 0, 0, false);
   });
 }
 
@@ -576,6 +590,9 @@ function crest(g: THREE.Group, pal: Palette, k: string) {
     b.add('gold', prism([[0.06, 0.005], [-0.24, 0.205], [-0.3, 0.205], [-0.02, 0.0]], 0.036, 0.004), 0, 0.425, 0.02);
     for (const sx of [1, -1]) b.add('armor', prism([[0.04, 0], [-0.2, 0.13], [-0.3, 0.12], [-0.1, -0.02]], 0.022, 0.005), sx * 0.06, 0.4, -0.01, 0, 0, -sx * 0.3);
     b.add('paint', box(0.02, 0.012, 0.16), 0, 0.5, 0.07, -0.5, 0, 0, false);
+    // Phase 9 upper-city status ring: a thin gold halo standing behind the head on a stalk
+    b.add('gold', torus(0.2, 0.014, 4, 24), 0, 0.42, -0.2, 0.35, 0, 0, false);
+    b.add('gold', box(0.016, 0.16, 0.016), 0, 0.3, -0.17, 0.35, 0, 0, false);
   });
 }
 
