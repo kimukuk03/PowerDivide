@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { PartDef } from '../config/parts';
 import { tagArmor, tagFrame, type ArmorTag, type RobotLook } from './contract';
+import { Palette, V, bbox as kbbox, box as kbox, cyl as kcyl, cylX as kcylX, frameSeg, plate as kplate, prism as kprism, sph as ksph } from './models/bodyKit';
 import { clamp, damp, lerp } from '../core/utils';
 import type { LegsAnim, LegsOut, PartModel } from './partModels';
 
@@ -171,9 +172,150 @@ interface LegRig {
   px: number; pz: number; stance: boolean; sx0: number; sz0: number;
 }
 
+// ------------------------------------------------------------------ biped geometry (Phase 6.1 art pass)
+// Merged, cached segments (bodyKit) under the animated nodes; palette materials carry userData.mk,
+// so welded-on donor leg plates repaint like torso plates. Tier: lower = scrap blocks, strapped
+// sheets, pipe shins, flat sheet feet; mid = chunky work boots, hazard bands, hydraulic covers;
+// upper = sculpted thigh / calf shells and wedge feet, graphite inlays, glow lines.
+type LTag = { id: string; region: 'legs' | 'legL' | 'legR'; zone: 'pelvis' | 'thigh' | 'shin' | 'foot'; order?: number };
+const lt = (id: string, region: LTag['region'], zone: LTag['zone'], order = 0): LTag => ({ id, region, zone, order });
+
+function bipedPelvis(pelvis: THREE.Group, pal: Palette, k: string) {
+  const t = pal.tk;
+  frameSeg(pelvis, pal, k + ':pelvis', (b) => {
+    b.add('frame', kbbox(t === 'm' ? 0.38 : 0.32, 0.16, 0.24, 0.025), 0, -0.05, 0);
+    b.add('frame', kcylX(0.055, 0.5, 10), 0, -0.1, 0);
+    b.add(t === 'u' ? 'trim' : 'inner', kcyl(0.12, 0.12, 0.04, 12), 0, 0.03, 0);
+    if (t === 'l') b.hose('rubber', [V(0.12, 0.0, 0.1), V(0.2, -0.08, 0.12), V(0.22, -0.18, 0.08)], 0.016, 6);
+  });
+  kplate(pelvis, pal, k + ':pF', V(0, -0.08, 0.15), lt('pelvis.F', 'legs', 'pelvis'), (b) => {
+    if (t === 'u') {
+      b.add('armor2', ksph(1, 14, 8), 0, -0.07, 0.13, 0, 0, 0, true, 0.22, 0.11, 0.07);
+      b.add('rust', kbox(0.04, 0.16, 0.03), 0, -0.08, 0.19, 0, 0, 0, false);
+    } else if (t === 'm') {
+      b.add('armor2', kbbox(0.48, 0.2, 0.09, 0.03), 0, -0.08, 0.15);
+      b.add('hazard', kbox(0.42, 0.05, 0.02), 0, -0.13, 0.2, 0, 0, 0, false);
+    } else {
+      b.add('armor2', kbbox(0.42, 0.18, 0.06, 0.01), 0.02, -0.08, 0.15, 0.05, 0.08, 0.04);
+      b.bolts('trim', [[-0.16, -0.02, 0.185], [0.18, -0.03, 0.185]], 'z', 0.016);
+    }
+  });
+  kplate(pelvis, pal, k + ':pB', V(0, -0.05, -0.15), lt('pelvis.B', 'legs', 'pelvis', 1), (b) => {
+    if (t === 'u') b.add('armor', ksph(1, 14, 8), 0, -0.05, -0.14, 0, 0, 0, true, 0.25, 0.1, 0.08);
+    else b.add(t === 'l' ? 'rust' : 'armor', kbbox(0.5, 0.18, 0.09, t === 'm' ? 0.03 : 0.01), 0, -0.05, -0.15, 0, 0, t === 'l' ? -0.05 : 0);
+  });
+}
+
+function bipedThigh(hip: THREE.Group, pal: Palette, k: string, side: 1 | -1, T: number) {
+  const t = pal.tk;
+  const region = side > 0 ? 'legL' : 'legR';
+  const sfx = side > 0 ? 'L' : 'R';
+  frameSeg(hip, pal, k + ':thighF', (b) => {
+    b.add('frame', kcylX(0.085, 0.15, 12), 0, 0, 0);
+    b.add('trim', kcylX(0.06, 0.17, 10), 0, 0, 0);
+    b.add('frame', kbox(t === 'u' ? 0.08 : 0.1, T, t === 'u' ? 0.08 : 0.1), 0, -T / 2, 0);
+    b.piston(V(0, -0.06, -0.075), V(0, -T + 0.06, -0.07), 0.03, 'frame');
+    if (t === 'l') b.hose('rubber', [V(side * 0.06, -0.02, 0.05), V(side * 0.09, -T * 0.5, 0.07), V(side * 0.05, -T + 0.03, 0.06)], 0.014, 6);
+    if (t === 'u') b.add('glow', kbox(0.016, T * 0.5, 0.016), side * 0.045, -T / 2, 0.045, 0, 0, 0, false);
+  });
+  kplate(hip, pal, k + ':thigh', V(0, -T * 0.47, 0.01), lt('thigh' + sfx, region, 'thigh'), (b) => {
+    const yc = -T * 0.47;
+    if (t === 'u') {
+      b.add('armor', ksph(1, 14, 9), 0, yc + 0.02, 0.02, 0, 0, 0, true, 0.135, T * 0.42, 0.15);
+      b.add('rust', kbox(0.02, T * 0.5, 0.1), side * 0.13, yc, 0.0, 0, 0, 0, false);
+    } else if (t === 'm') {
+      b.add('armor', kbbox(0.26, T * 0.74, 0.27, 0.05), 0, yc, 0.01);
+      b.add('hazard', kbox(0.265, 0.045, 0.275), 0, yc - T * 0.26, 0.01, 0, 0, 0, false);
+    } else {
+      b.add('armor', kbbox(0.22, T * 0.7, 0.23, 0.015), 0, yc, 0.01, 0, 0, side * 0.04);
+      for (const dy of [T * 0.22, -T * 0.2]) b.add('trim', kbox(0.25, 0.02, 0.25), 0, yc + dy, 0.01, 0, 0, side * 0.04, false);
+    }
+  });
+  kplate(hip, pal, k + ':thighF2', V(0, -T * 0.45, 0.15), lt('thigh' + sfx + '.F', region, 'thigh', 1), (b) => {
+    const yc = -T * 0.45;
+    if (t === 'u') b.add('armor2', kprism([[-0.02, 0.13], [0.04, 0.1], [0.04, -0.1], [-0.02, -0.14]], 0.16), 0, yc, 0.15);
+    else if (t === 'm') {
+      b.add('armor2', kbbox(0.2, T * 0.55, 0.05, 0.015), 0, yc, 0.155);
+      b.bolts('trim', [[-0.07, yc + 0.08, 0.185], [0.07, yc + 0.08, 0.185], [-0.07, yc - 0.08, 0.185], [0.07, yc - 0.08, 0.185]], 'z', 0.014);
+    } else {
+      b.add(side > 0 ? 'rust' : 'armor2', kbbox(0.17, T * 0.5, 0.04, 0.006), side * 0.01, yc, 0.15, 0.04, 0, -side * 0.12);
+      b.bolts('trim', [[side * 0.06, yc + 0.08, 0.175], [-side * 0.05, yc - 0.07, 0.175]], 'z', 0.015);
+    }
+  });
+}
+
+function bipedShin(knee: THREE.Group, pal: Palette, k: string, side: 1 | -1, S: number) {
+  const t = pal.tk;
+  const region = side > 0 ? 'legL' : 'legR';
+  const sfx = side > 0 ? 'L' : 'R';
+  frameSeg(knee, pal, k + ':shinF', (b) => {
+    b.add('frame', kcylX(0.075, 0.16, 12), 0, 0, 0);
+    b.add('frame', kbox(t === 'u' ? 0.075 : 0.09, S, t === 'u' ? 0.075 : 0.09), 0, -S / 2, 0);
+    b.piston(V(0, -0.04, -0.07), V(0, -S + 0.06, -0.065), 0.026, 'frame');
+    for (const sx of [1, -1]) b.add('frame', kbox(0.02, 0.1, 0.08), sx * 0.06, -S + 0.04, 0);
+  });
+  kplate(knee, pal, k + ':knee', V(0, 0.01, 0.1), lt('knee' + sfx, region, 'shin', 1), (b) => {
+    if (t === 'u') b.add('armor2', ksph(1, 12, 8), 0, 0.01, 0.1, 0, 0, 0, true, 0.09, 0.085, 0.05);
+    else if (t === 'm') b.add('accent', kbbox(0.19, 0.16, 0.08, 0.025), 0, 0.01, 0.1, -0.25, 0, 0);
+    else b.add('rust', kbbox(0.17, 0.15, 0.05, 0.008), side * 0.01, 0.01, 0.1, -0.3, 0, side * 0.15);
+  });
+  kplate(knee, pal, k + ':shin', V(0, -S * 0.52, 0), lt('shin' + sfx, region, 'shin'), (b) => {
+    const yc = -S * 0.52;
+    if (t === 'u') {
+      b.add('armor', kcyl(0.13, 0.095, S * 0.74, 14), 0, yc, 0.0, 0, 0, 0, true, 1, 1, 1.12);
+      b.add('rust', kbox(0.03, S * 0.5, 0.03), 0, yc, 0.135, 0, 0, 0, false);
+    } else if (t === 'm') {
+      b.add('armor', kbbox(0.26, S * 0.74, 0.27, 0.05), 0, yc, 0);
+      b.add('rust', kbbox(0.06, S * 0.5, 0.1, 0.015), side * 0.14, yc, -0.04);
+    } else {
+      b.add('armor', kcyl(0.13, 0.15, S * 0.72, 6), 0, yc, 0, 0, Math.PI / 6, 0);
+      b.add('trim', kcyl(0.155, 0.155, 0.03, 6), 0, yc - S * 0.2, 0, 0, Math.PI / 6, 0);
+    }
+  });
+  kplate(knee, pal, k + ':shinF2', V(0, -S * 0.45, 0.13), lt('shin' + sfx + '.F', region, 'shin', 2), (b) => {
+    const yc = -S * 0.45;
+    if (t === 'u') b.add('armor2', kprism([[0, 0.14], [0.05, 0.11], [0.03, -0.12], [0, -0.14]], 0.12), 0, yc, 0.11);
+    else if (t === 'm') {
+      b.add('armor2', kbbox(0.18, S * 0.5, 0.05, 0.015), 0, yc, 0.15);
+      b.add('hazard', kbox(0.17, 0.04, 0.02), 0, yc - S * 0.15, 0.18, 0, 0, 0, false);
+    } else {
+      b.add('armor2', kbbox(0.15, S * 0.5, 0.035, 0.006), -side * 0.01, yc, 0.14, 0.05, 0, side * 0.08);
+      b.bolts('trim', [[0, yc + 0.08, 0.162], [0, yc - 0.08, 0.162]], 'z', 0.015);
+    }
+  });
+}
+
+function bipedFoot(ankle: THREE.Group, pal: Palette, k: string, side: 1 | -1, ankleH: number) {
+  const t = pal.tk;
+  const region = side > 0 ? 'legL' : 'legR';
+  const sfx = side > 0 ? 'L' : 'R';
+  frameSeg(ankle, pal, k + ':footF', (b) => {
+    b.add('frame', kcylX(0.055, 0.14, 10), 0, 0, 0);
+    b.add('frame', kbox(0.17, 0.045, 0.42), 0, -ankleH + 0.0225, 0.07);
+    for (const x of [-0.05, 0.05]) b.add('inner', kbox(0.035, 0.04, 0.12), x, -ankleH + 0.02, 0.3); // toe struts
+  });
+  kplate(ankle, pal, k + ':foot', V(0, -0.04, 0.05), lt('foot' + sfx, region, 'foot'), (b) => {
+    if (t === 'u') {
+      b.add('armor', kprism([[-0.12, 0.0], [0.3, 0.0], [0.3, 0.04], [0.06, 0.1], [-0.12, 0.08]], 0.22), 0, -ankleH + 0.0, 0);
+      b.add('armor2', ksph(1, 10, 6), 0, -0.02, -0.08, 0, 0, 0, true, 0.1, 0.06, 0.06);
+      b.add('rust', kbox(0.23, 0.015, 0.36), 0, -ankleH + 0.005, 0.09, 0, 0, 0, false);
+    } else if (t === 'm') {
+      b.add('armor', kbbox(0.26, 0.11, 0.3, 0.03), 0, -0.03, 0.13);
+      b.add('accent', kbbox(0.27, 0.06, 0.08, 0.015), 0, -0.05, 0.28);
+      b.add('armor2', kbbox(0.23, 0.09, 0.12, 0.025), 0, -0.04, -0.1);
+      b.add('hazard', kbox(0.265, 0.03, 0.2), 0, 0.03, 0.13, 0, 0, 0, false);
+    } else {
+      b.add('armor', kbbox(0.23, 0.07, 0.27, 0.008), 0, -0.04, 0.13, 0.03, side * 0.04, 0);
+      b.add('rust', kbbox(0.21, 0.08, 0.11, 0.008), 0, -0.045, -0.1);
+      b.bolts('trim', [[-0.08, -0.002, 0.2], [0.08, -0.002, 0.2]], 'y', 0.015);
+    }
+  });
+}
+
 function biped(def: PartDef, look: RobotLook): PartModel {
   const B = BIPED;
-  const M = legMats(def, look);
+  const pal = new Palette(look, { accent: look.paint ?? def.visual.accent });
+  const t = pal.tk;
   const g = new THREE.Group();
   const h = B.hip;
   const T = B.thigh, S = B.shin;
@@ -183,55 +325,32 @@ function biped(def: PartDef, look: RobotLook): PartModel {
   pelvis.position.y = h;
   pelvis.name = 'pelvis';
   g.add(pelvis);
-  pelvis.add(tagFrame(sm(box(0.34, 0.16, 0.24), M.frame, 0, -0.05, 0)));
-  pelvis.add(tagFrame(sm(cylX(0.055, 0.5), M.strut, 0, -0.1, 0, false)));
-  pelvis.add(plate({ id: 'pelvis.F', region: 'legs', zone: 'pelvis' }, sm(box(0.46, 0.2, 0.08), M.armor2, 0, -0.08, 0.15)));
-  pelvis.add(plate({ id: 'pelvis.B', region: 'legs', zone: 'pelvis', order: 1 }, sm(box(0.5, 0.18, 0.09), M.armor, 0, -0.05, -0.15)));
+  bipedPelvis(pelvis, pal, `biped:${t}`);
 
   const legs: LegRig[] = [];
   for (const side of [1, -1] as const) {
-    const region = side > 0 ? 'legL' : 'legR';
     const sfx = side > 0 ? 'L' : 'R';
     const hip = new THREE.Group();
     hip.name = 'hip' + sfx;
     hip.rotation.order = 'ZXY';
     hip.position.set(side * B.hipX, -0.1, 0);
     pelvis.add(hip);
-    // frame: hinge housing, thigh strut, actuator
-    hip.add(tagFrame(sm(cylX(0.085, 0.15), M.frame, 0, 0, 0)));
-    hip.add(tagFrame(sm(box(0.1, T, 0.1), M.strut, 0, -T / 2, 0)));
-    hip.add(tagFrame(sm(cyl(0.035, 0.035, 0.26), M.rod, 0, -T * 0.45, -0.075, false)));
-    // armour: thigh shell + front plate
-    hip.add(plate({ id: 'thigh' + sfx, region, zone: 'thigh' }, sm(box(0.22, T * 0.72, 0.24), M.armor, 0, -T * 0.47, 0.01)));
-    hip.add(plate({ id: 'thigh' + sfx + '.F', region, zone: 'thigh', order: 1 }, sm(box(0.17, T * 0.55, 0.05), M.armor2, 0, -T * 0.45, 0.15)));
+    bipedThigh(hip, pal, `biped:${t}:${sfx}`, side, T);
 
     const knee = new THREE.Group();
     knee.name = 'knee' + sfx;
     knee.position.y = -T;
     hip.add(knee);
-    knee.add(tagFrame(sm(cylX(0.075, 0.16), M.frame, 0, 0, 0)));
-    knee.add(tagFrame(sm(box(0.09, S, 0.09), M.strut, 0, -S / 2, 0)));
-    knee.add(tagFrame(sm(cyl(0.03, 0.03, 0.24), M.rod, 0, -S * 0.5, -0.07, false)));
-    const kneePad = sm(box(0.17, 0.15, 0.07), M.accent, 0, 0.01, 0.1);
-    kneePad.rotation.x = -0.25;
-    knee.add(plate({ id: 'knee' + sfx, region, zone: 'shin', order: 1 }, kneePad));
-    knee.add(plate({ id: 'shin' + sfx, region, zone: 'shin' },
-      sm(geo('shinShell', () => new THREE.CylinderGeometry(0.135, 0.165, S * 0.72, 4).rotateY(Math.PI / 4)), M.armor, 0, -S * 0.52, 0)));
-    knee.add(plate({ id: 'shin' + sfx + '.F', region, zone: 'shin', order: 2 }, sm(box(0.16, S * 0.55, 0.05), M.armor2, 0, -S * 0.45, 0.13)));
+    bipedShin(knee, pal, `biped:${t}:${sfx}`, side, S);
 
     const ankle = new THREE.Group();
     ankle.name = 'ankle' + sfx;
     ankle.rotation.order = 'XZY';
     ankle.position.y = -S;
     knee.add(ankle);
-    ankle.add(tagFrame(sm(cylX(0.055, 0.14), M.frame, 0, 0, 0)));
-    ankle.add(tagFrame(sm(box(0.17, 0.045, 0.42), M.strut, 0, -B.ankleH + 0.0225, 0.07)));
-    ankle.add(plate({ id: 'foot' + sfx, region, zone: 'foot' },
-      sm(box(0.23, 0.09, 0.26), M.armor, 0, -0.035, 0.13),
-      sm(box(0.21, 0.08, 0.11), M.armor2, 0, -0.045, -0.1)));
+    bipedFoot(ankle, pal, `biped:${t}:${sfx}`, side, B.ankleH);
     legs.push({ side, hip, knee, ankle, px: side * (B.hipX + 0.02), pz: 0.02, stance: true, sx0: 0, sz0: 0 });
   }
-  keepMaterials(g, M.all);
 
   // ---- gait state
   let phase = 0, gw = 0, kneel = 0, crouchS = 0, idleT = Math.random() * 10;
