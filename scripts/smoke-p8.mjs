@@ -84,7 +84,7 @@ const PAGE = String.raw`(async () => {
   p['eject']({ kind: 'part', slot: 'armL' });
   S(30);
   const droppedBefore = g.pickups.parts.filter((x) => x.partId === leftId).length;
-  p.takeDamage(99999, V(0, 1), 0, null, { pierce: 1 });
+  p['iFrames'] = 0; p.takeDamage(99999, V(0, 1), 0, null, { pierce: 1 });
   S(100);
   const stateDead = g.state;
   g.retryCheckpoint(); S(5);

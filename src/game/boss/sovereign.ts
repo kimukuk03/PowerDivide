@@ -205,7 +205,7 @@ export class SovereignBrain implements BossBrain {
     const e = this.e;
     const coat = buildDroppedCoat(e.rig.look);
     // behind her on the balcony deck (she faces the furnace while shedding)
-    coat.position.set(e.pos.x - Math.sin(e.facingYaw) * 1.0, this.lift, e.pos.z - Math.cos(e.facingYaw) * 1.0);
+    coat.position.set(e.pos.x - Math.sin(e.facingYaw) * 1.3, this.lift, e.pos.z - Math.cos(e.facingYaw) * 1.3);
     coat.rotation.y = e.facingYaw;
     coat.scale.setScalar(e.def.scale);
     this.game.world.add(coat);
