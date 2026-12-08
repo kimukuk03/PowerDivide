@@ -3,16 +3,17 @@
 // Coordinates in metres, world -Z = screen up (north). Map: x -50..50, z -170..250 (100 x 420 m).
 //
 //   z -170 +--------------------------------------------------+
-//          |  4 SANCTUM  furnace (0,-161) / balcony / console  |  charge 6/s, guardian + escorts
-//          |    W: disassembly + remains belts  E: refining +   |  arena z -118..-148 (pillar ring)
-//          |       core rig                     white-plate line|  royal-guard hall z -106..-118
+//          |  4 SANCTUM  furnace (0,-161) / balcony (final boss) |  charge 6/s
+//          |    W: hook rail, disassembly, core lift  E: plate   |  final arena z -117..-148 (pillar ring)
+//          |       + conduits, remains belts    presses + line   |  screen wall + gate z -117
+//          |                                                    |  royal-guard hall z -106..-117
 //          |               approach colonnade z -86..-106       |
 //   z  -85 +---------------[ arch gate x=0 ]-------------------+
 //          |  3 UPPER CITY  towers / gate post (z -64..-84)     |
 //          |   plaza: monument, fountains, colonnades (z -36..-60)
 //          |   terraces + colonnaded boulevard (z -10..-32)     |
 //   z    5 +---------------[ gate x=0 ]-------------------------+
-//          |  2 INDUSTRIAL  mid-gate arena (z 7..27, future mid-boss) |
+//          |  2 INDUSTRIAL  mid-boss checkpoint arena (z 5..27, Purge Captain) |
 //          |   W: detour | broken walkway  C: heap field + crane  |
 //          |   E: transport road + crane, smelter, presses, belts |
 //   z   85 +---------------[ gate x=0 ]-------------------------+
@@ -88,6 +89,15 @@ const gateDecals = (x: number, z: number, w: number) => [
 /** A block of scrap huts filling the rect x0..x1 / z0..z1 (collides as one block). */
 function huts(x0: number, x1: number, z0: number, z1: number, h: number, color?: number): PropDef {
   return { kind: 'shacks', x: (x0 + x1) / 2, z: (z0 + z1) / 2, w: x1 - x0, d: z1 - z0, h, collide: true, color };
+}
+
+/**
+ * Phase 8: pale edge highlights on plain solid cover boxes (readability in the dark regions). Junk
+ * stacks (no colour / JUNK: built as scrap piles by game/level.ts) keep their own silhouette.
+ */
+function caps(list: BoxDef[]): PropDef[] {
+  return list.filter((o) => !o.kind && o.color !== undefined && o.color !== JUNK && o.w <= 8 && o.d <= 8)
+    .map((o) => ({ kind: 'coverCap', x: o.x, z: o.z, w: o.w, d: o.d, h: o.h }));
 }
 
 /** Chat circle: robots standing around (x, z) facing its centre. */
@@ -167,7 +177,7 @@ const livingProps: PropDef[] = [
   { kind: 'cables', x: -3.25, z: 187, w: 12, h: 4.3, rot: PI / 2, color: 0xa0f0c0 },
   { kind: 'cables', x: -28, z: 160, w: 12, h: 4.4, rot: PI / 2 },
   // commons: battery sharing post, shared repair workshop, parts pile, fire barrels
-  { kind: 'floor', x: -21.5, z: 175.5, w: 17, d: 21, color: 0x463e34 },
+  { kind: 'floor', x: -21.5, z: 175.5, w: 17, d: 21, color: 0x524a3e },
   { kind: 'charger', x: -21.5, z: 171, w: 1.6, d: 1.6, h: 2.8, collide: true },
   { kind: 'bench', x: -14.4, z: 181, w: 2.4, d: 1.1, rot: -PI / 2, collide: true },
   { kind: 'machineArm', x: -15, z: 185, w: 2, d: 2, h: 3.8, collide: true, color: 0x8a7a40 },
@@ -183,11 +193,28 @@ const livingProps: PropDef[] = [
   { kind: 'fireBarrel', x: 1, z: 193, w: 0.8, d: 0.8, h: 1, collide: true },
   { kind: 'lamp', x: 9, z: 196, rot: PI, color: 0xffc070 },
   { kind: 'lamp', x: -31, z: 199, rot: 0, color: 0xffc070 },
+  // Phase 8: washing lines, more linked roofs and wires, a parts-sorting corner by the scrap yard
+  { kind: 'laundry', x: -45.5, z: 187.75, w: 8, h: 3.3 },
+  { kind: 'laundry', x: -21.5, z: 187.8, w: 8, h: 3.5 },
+  { kind: 'laundry', x: 1.5, z: 187.6, w: 8, h: 3.2 },
+  { kind: 'laundry', x: -39.75, z: 194, w: 3.6, h: 3.2, rot: PI / 2 },
+  { kind: 'laundry', x: -3.25, z: 157, w: 3.6, h: 3.3, rot: PI / 2 },
+  { kind: 'laundry', x: -45, z: 163.3, w: 7, h: 3.4 },
+  { kind: 'laundry', x: -9, z: 163.3, w: 7, h: 3.2 },
+  { kind: 'laundry', x: -15, z: 157, w: 3.6, h: 3.1, rot: PI / 2 },
+  { kind: 'walkway', x: -34, z: 187.75, w: 5, h: 3.6, rot: PI / 2 },
+  { kind: 'walkway', x: -9, z: 163.25, w: 5, h: 3.4, rot: PI / 2 },
+  { kind: 'walkway', x: -39.75, z: 169, w: 5.5, h: 3.4 },
+  { kind: 'cables', x: -45, z: 187.75, w: 9, h: 4.4, color: 0xffc070 },
+  { kind: 'cables', x: -21.5, z: 163.3, w: 26, h: 4.6, color: 0xffd890 },
+  { kind: 'cables', x: -15, z: 192, w: 12, h: 4.5, rot: PI / 2 },
+  { kind: 'sortBench', x: -41.5, z: 152.2, w: 4, d: 1.2, collide: true },
+  { kind: 'fireBarrel', x: -38.4, z: 151.2, w: 0.8, d: 0.8, h: 1, collide: true },
 ];
 
 // ---------------------------------------------------------------- scrap market & workshops (x 12..39, z 150..200)
 const marketProps: PropDef[] = [
-  { kind: 'floor', x: 25.5, z: 175, w: 27, d: 50, color: 0x48423a },
+  { kind: 'floor', x: 25.5, z: 175, w: 27, d: 50, color: 0x544c42 },
   // stalls along the market lane (x 23.5..28.5), fronts facing the lane
   { kind: 'stall', x: 21.6, z: 195, w: 3.2, d: 2.2, rot: PI / 2, collide: true },
   { kind: 'stall', x: 21.6, z: 190, w: 3.2, d: 2.2, rot: PI / 2, collide: true },
@@ -215,6 +242,11 @@ const marketProps: PropDef[] = [
   { kind: 'cables', x: 26, z: 164, w: 20, h: 4.6, rot: PI / 2, color: 0xffe0a0 },
   { kind: 'lamp', x: 19.2, z: 176, rot: 0, color: 0xffc070 },
   { kind: 'lamp', x: 28.4, z: 158, rot: PI, color: 0xffc070 },
+  // Phase 8: the welding bay over the two benches (canopy, screens, hoist) and a parts-sorting bench
+  { kind: 'weldBay', x: 33.2, z: 165, w: 4.4, d: 10, h: 3.4, rot: PI },
+  { kind: 'sortBench', x: 23, z: 158.5, w: 4, d: 1.2, collide: true },
+  { kind: 'laundry', x: 36, z: 180.5, w: 5.5, h: 3.4 },
+  { kind: 'laundry', x: 15, z: 184.5, w: 4.5, h: 3.2 },
 ];
 
 // ---------------------------------------------------------------- purge site (x 14..50, z 205..250)
@@ -264,6 +296,10 @@ const alleyProps: PropDef[] = [
   { kind: 'cutter', x: -11.5, z: 118.3, w: 2.6, d: 1.4, h: 3, collide: true },
   { kind: 'fireBarrel', x: -12.5, z: 121.8, w: 0.8, d: 0.8, h: 1, collide: true },
   { kind: 'lamp', x: -5, z: 140, rot: PI, color: 0xff7040 },
+  // Phase 8: laundry and a dim string light over the lanes
+  { kind: 'laundry', x: -44, z: 139, w: 3.6, h: 3.6, rot: PI / 2 },
+  { kind: 'laundry', x: -37.5, z: 127, w: 8, h: 3.8 },
+  { kind: 'cables', x: -31, z: 139, w: 14, h: 5.0, color: 0xff9050 },
 ];
 const alleyObstacles: BoxDef[] = [
   // the 3 m lanes stay clear (robots must pass); discarded junk sits in the gang yards
@@ -434,13 +470,12 @@ const indObstacles: BoxDef[] = [
   { x: -20, z: 74, w: 6, d: 1.5, h: 2.6, color: COVER },
   { x: -14, z: 69.5, w: 1.5, d: 3, h: 2.6, color: COVER },
   { x: 20, z: 76, w: 2, d: 2, h: 2.0 },
-  // mid-gate arena rim (z 7..27, x -22..22): cover only along the edges
-  { x: -19, z: 10, w: 2, d: 2, h: 2.2, color: COVER },
-  { x: 19, z: 10, w: 2, d: 2, h: 2.2, color: COVER },
-  { x: -15, z: 26, w: 6, d: 0.7, h: 0.8, kind: 'low' },
-  { x: 15, z: 26, w: 6, d: 0.7, h: 0.8, kind: 'low' },
-  { x: -26, z: 16, w: 2.5, d: 2.5, h: 2.2 },
-  { x: 26, z: 18, w: 2.5, d: 2.5, h: 2.2 },
+  // Phase 8 mid-boss checkpoint arena (z 5..27): the centre (radius ~10.5 around (0,16)) stays clear
+  // for hammer swings and circle-strafing; solid blast walls (props) at the rim; low jersey barriers
+  { x: -21.5, z: 17, w: 0.8, d: 3.6, h: 0.85, kind: 'low' },
+  { x: 21.5, z: 17, w: 0.8, d: 3.6, h: 0.85, kind: 'low' },
+  { x: -6.5, z: 26.6, w: 3.6, d: 0.8, h: 0.85, kind: 'low' },
+  { x: 6.5, z: 26.6, w: 3.6, d: 0.8, h: 0.85, kind: 'low' },
 ];
 
 const indEnemies: EnemySpawnDef[] = [
@@ -453,10 +488,8 @@ const indEnemies: EnemySpawnDef[] = [
   { type: 'rover', role: 'guard', activity: 'patrol', faction: 'indGuard', battery01: 0.65, x: 38, z: 76, route: [{ x: 38, z: 76 }, { x: 38, z: 12 }] },
   { type: 'rover', role: 'guard', activity: 'post', faction: 'indGuard', battery01: 0.65, ...at({ x: 40, z: 50, yaw: 0 }) },
   { type: 'hopper', role: 'guard', activity: 'patrol', faction: 'indGuard', battery01: 0.6, x: -39.5, z: 62, route: [{ x: -39.5, z: 62 }, { x: -39.5, z: 51 }, { x: -47.5, z: 51 }, { x: -47.5, z: 41 }, { x: -39.5, z: 41 }, { x: -39.5, z: 31 }] },
-  { type: 'gunner', role: 'guard', activity: 'post', faction: 'indGuard', battery01: 0.7, armor: 0.6, ...at({ x: -12, z: 9, yaw: 0.2 }) },
-  { type: 'sentinel', role: 'guard', activity: 'post', faction: 'indGuard', battery01: 0.7, loadout: { armR: 'gun_arm' }, ...at({ x: 12, z: 9, yaw: -0.2 }) },
-  // the arena keeper (stand-in until the mid-boss exists)
-  { type: 'juggernaut', role: 'guard', activity: 'post', faction: 'indGuard', battery01: 0.7, ...at({ x: 0, z: 14, yaw: 0 }) },
+  // Phase 8: the mid-gate arena belongs to the Purge Captain and its two escorts, spawned by the
+  // boss director (game/boss/director.ts, config/bosses.ts) so a boss checkpoint can reset them.
   // raiders who sneak into the dangerous heap field
   { type: 'raider', role: 'raider', x: -2, z: 52.5, faction: 'packIR', archetype: 'packHunter', pack: 'IR', battery01: 0.5 },
   { type: 'raider', role: 'raider', x: 3, z: 53.5, faction: 'packIR', archetype: 'packHunter', pack: 'IR', battery01: 0.5 },
@@ -469,8 +502,17 @@ const indWrecks: WreckSpawnDef[] = [
   { type: 'hopper', x: -48, z: 62, loadout: { legs: 'legs_thruster' }, battery: 8, scrap: 2 },
 ];
 
+/** Phase 8: blast-wall cover at the mid-boss arena rim (solid, 2.6 m: blocks gunfire). */
+const MID_COVER: PropDef[] = [
+  { kind: 'blastWall', x: -16, z: 20.5, w: 4.5, d: 1.2, h: 2.6, collide: true },
+  { kind: 'blastWall', x: 16, z: 20.5, w: 4.5, d: 1.2, h: 2.6, collide: true },
+  { kind: 'blastWall', x: -20.5, z: 10, w: 1.2, d: 3.6, h: 2.6, collide: true },
+  { kind: 'blastWall', x: 20.5, z: 10, w: 1.2, d: 3.6, h: 2.6, collide: true },
+];
+
 const indProps: PropDef[] = [
-  ...gateProps(0, 5, 10),
+  // Phase 8: the upper-city gate is a shut military checkpoint (shutter = main agent's terrain box)
+  { kind: 'checkGate', x: 0, z: 5, w: 10, h: 5.5, collide: true },
   { kind: 'factory', x: -18, z: 45, w: 12, d: 42, h: 7, collide: true },
   { kind: 'warehouse', x: 19, z: 45, w: 10, d: 42, h: 6, collide: true },
   // energy pipes: on the walkway wall and along the upper district wall
@@ -507,12 +549,26 @@ const indProps: PropDef[] = [
   { kind: 'lamp', x: 30.5, z: 20, rot: 0 },
   { kind: 'barrels', x: 25, z: 70, w: 1.8, d: 1.6, collide: true },
   { kind: 'partsPile', x: 12, z: 74.5, w: 2.4, d: 2, h: 1.1, collide: true },
-  // mid-gate arena: painted ring (future mid-boss), tanks and banners at the gate
-  { kind: 'floorMark', x: 0, z: 16, w: 26, color: 0xd0a020 },
+  // Phase 8 mid-boss arena: steel deck + hazard ring, blast walls, watch platform, floodlights,
+  // purge banners, scorch marks; two tight spots (platform / west blast wall, crates / east blast wall)
+  { kind: 'arenaFloor', x: 0, z: 16, w: 22 },
+  ...MID_COVER,
+  { kind: 'watchPlatform', x: -25, z: 8.2, w: 3, d: 3, h: 3.2, collide: true },
+  { kind: 'crates', x: 24.5, z: 8.2, w: 2.4, d: 2.4, h: 2.4, collide: true, color: 0x5a5f6a },
+  { kind: 'floodlight', x: -9.5, z: 6.4, d: 9, h: 7, collide: true },
+  { kind: 'floodlight', x: 9.5, z: 6.4, d: 9, h: 7, collide: true },
+  { kind: 'floodlight', x: -28.5, z: 24, d: 10, h: 7.5, rot: 1.845, collide: true },
+  { kind: 'floodlight', x: 28.5, z: 24, d: 10, h: 7.5, rot: -1.845, collide: true },
+  { kind: 'purgeBanner', x: -13.5, z: 23.4, w: 1.6, h: 6 },
+  { kind: 'purgeBanner', x: 15.5, z: 23.4, w: 1.6, h: 6 },
+  { kind: 'purgeBanner', x: -7.6, z: 7.2, w: 1.3, h: 5 },
+  { kind: 'purgeBanner', x: 7.6, z: 7.2, w: 1.3, h: 5 },
+  { kind: 'scorch', x: -8, z: 12, w: 6, d: 5 },
+  { kind: 'scorch', x: 9, z: 20, w: 5, d: 4 },
+  { kind: 'scorch', x: -22, z: 23, w: 5, d: 4 },
+  { kind: 'scorch', x: 22, z: 6.8, w: 4, d: 2.4 },
   { kind: 'tank', x: -42, z: 13, w: 5, h: 6, collide: true },
   { kind: 'tank', x: 44, z: 12, w: 4, h: 5, collide: true },
-  { kind: 'banner', x: -9, z: 8, w: 1.2, h: 4.5, color: 0x8a9aaa },
-  { kind: 'banner', x: 9, z: 8, w: 1.2, h: 4.5, color: 0x8a9aaa },
   { kind: 'vista', x: 30, z: 12, w: 7, d: 1.4, h: 3, collide: true },
 ];
 
@@ -608,26 +664,41 @@ const upProps: PropDef[] = [
 // ====================================================================== region 4: REFINING SANCTUM
 // The final destination. Pure white, precise silver machinery, a little gold. South -> north:
 //   approach colonnade (z -86..-106) with the processing halls on both sides:
-//     west: disassembly rigs + robot remains riding a belt to the furnace, core recovery rig
-//     east: crucibles (refining) + white armour production line leaving the furnace
-//   royal-guard hall (z -106..-118): arch + empty pedestals (placeholder)
-//   furnace hall / final arena (z -118..-148): pillar ring, gold inlay
-//   balcony (z -148..-152, deck 5.5 m) overlooking the arena, the giant furnace behind it,
-//   the central console (goal) just in front of the balcony.
+//     west: hook rail -> remains belt -> disassembly rigs (animated arms) -> core lift rig ->
+//           energy conduits to the balcony; remains belt into the furnace
+//     east: white plates leave the furnace -> plate presses -> stacks; crucibles (refining)
+//   royal-guard hall (z -106..-117): arch, pedestals, two pillars framing the gate
+//   Phase 8 partition z -117: ceremonial screen walls (solid, x -50..-5 / 5..50) + sanctum gate
+//     (opening x -5..5 = the main agent's shutter); belts cross through hatches
+//   furnace hall / final arena (z -117..-148): pillar ring, slag troughs, altar rails, gold inlay
+//   balcony (z -148..-152, deck 5.5 m) overlooking the arena (final boss), the giant furnace behind it;
+//   the old console is a control desk by the furnace (-22,-154.5).
 
-const plantObstacles: BoxDef[] = [];
+const plantObstacles: BoxDef[] = [
+  // Phase 8 final arena: glowing slag troughs (low: wheels / walkers go around, tracks / thrusters
+  // cross) and two low altar rails in front of the sanctum gate (the x -5..5 entry stays open)
+  { x: -11, z: -133, w: 1, d: 6, h: 0.8, kind: 'low' },
+  { x: 11, z: -133, w: 1, d: 6, h: 0.8, kind: 'low' },
+  { x: -7.5, z: -124.5, w: 3.5, d: 0.8, h: 0.8, kind: 'low' },
+  { x: 7.5, z: -124.5, w: 3.5, d: 0.8, h: 0.8, kind: 'low' },
+];
 
 const plantEnemies: EnemySpawnDef[] = [
   { type: 'sentinel', role: 'guard', activity: 'post', faction: 'plantGuard', battery01: 1, ...at({ x: -5, z: -100, yaw: 0 }) },
   { type: 'sentinel', role: 'guard', activity: 'post', faction: 'plantGuard', battery01: 1, ...at({ x: 5, z: -100, yaw: 0 }) },
-  { type: 'guardian', role: 'guard', activity: 'post', faction: 'plantGuard', battery01: 1, ...at({ x: 0, z: -131, yaw: 0 }) },
-  { type: 'warden', role: 'guard', activity: 'post', faction: 'plantGuard', battery01: 1, ...at({ x: -7, z: -136, yaw: 0 }) },
-  { type: 'lancer', role: 'guard', activity: 'post', faction: 'plantGuard', battery01: 1, ...at({ x: 7, z: -136, yaw: 0 }) },
+  // Phase 8: royal guards on the hall pedestals; the sanctum gate (z -117) opens when all of them are
+  // down. The final boss is spawned by the boss director (config/bosses.ts).
+  { type: 'royal_guard', role: 'soldier', activity: 'post', faction: 'plantGuard', battery01: 1, ...at({ x: -7, z: -109.5, yaw: 0 }) },
+  { type: 'royal_guard', role: 'soldier', activity: 'post', faction: 'plantGuard', battery01: 1, loadout: { armL: 'guard_aegis' }, ...at({ x: 7, z: -109.5, yaw: 0 }) },
+  { type: 'royal_guard', role: 'soldier', activity: 'post', faction: 'plantGuard', battery01: 1, ...at({ x: 0, z: -113, yaw: 0 }) },
 ];
 
 const PILLAR_RING = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => {
   const a = ((i + 0.5) / 8) * PI * 2;
-  return { x: Math.round(Math.cos(a) * 17 * 10) / 10, z: Math.round((-133 + Math.sin(a) * 15) * 10) / 10 };
+  const p = { x: Math.round(Math.cos(a) * 17 * 10) / 10, z: Math.round((-133 + Math.sin(a) * 15) * 10) / 10 };
+  // Phase 8: the two pillars by the balcony step aside (the boss lands at (0,-141); x -6..6 stays clear)
+  if (p.z < -140) { p.x = Math.sign(p.x) * 9.5; p.z = -146; }
+  return p;
 });
 
 const plantProps: PropDef[] = [
@@ -643,28 +714,58 @@ const plantProps: PropDef[] = [
   { kind: 'colonnade', x: -9, z: -96, w: 18, h: 10, rot: PI / 2, collide: true, color: 0xf0f2f6 },
   { kind: 'colonnade', x: 9, z: -96, w: 18, h: 10, rot: PI / 2, collide: true, color: 0xf0f2f6 },
   ...[-90, -102].flatMap((z) => [{ kind: 'lampW', x: -6.5, z, h: 6, collide: true }, { kind: 'lampW', x: 6.5, z, h: 6, collide: true }]),
-  // west hall: disassembly, remains belt to the furnace, core recovery
-  { kind: 'disassembly', x: -28, z: -97, w: 9, d: 4, h: 6.5, collide: true },
-  { kind: 'disassembly', x: -28, z: -110, w: 9, d: 4, h: 6.5, collide: true },
-  { kind: 'coreRig', x: -34, z: -137, w: 5, h: 5.5, collide: true },
+  // ---- the refining chain (Phase 8), west hall south -> north -> furnace -> east hall north -> south:
+  // (1) collected bodies arrive hanging from a hook rail through the south wall, dropped on the belt
+  { kind: 'hatch', x: -40, z: -85, w: 2.6, d: 1.2, h: 5.2 },
+  { kind: 'hookRail', x: -40, z: -91, w: 10, h: 5.2, rot: PI / 2 },
   { kind: 'beltRemains', x: -40, z: -124, w: 64, d: 1.4, rot: PI / 2, collide: true },
+  // (2) disassembly rigs straddle the belt: cutting arms split the bodies, limbs leave on a side belt
+  { kind: 'disassembly', x: -40, z: -99, w: 8, d: 4, h: 6.5, rot: PI / 2, collide: true },
+  { kind: 'disassembly', x: -40, z: -109, w: 8, d: 4, h: 6.5, rot: PI / 2, collide: true },
+  { kind: 'beltRemains', x: -34, z: -104, w: 8, d: 1.2, collide: true },
+  { kind: 'partsPile', x: -28.4, z: -104, w: 2.4, d: 2, h: 1.1, collide: true },
+  // (3) core recovery: glowing cores are lifted out into the rig; energy pulses run to the balcony
+  { kind: 'coreRig', x: -34, z: -137, w: 5, d: 6, h: 5.5, rot: PI, collide: true },
+  { kind: 'conduit', x: -31, z: -144.5, w: 11, rot: PI / 2 },
+  { kind: 'conduit', x: -23.25, z: -150, w: 15.5, h: 5.6 },
+  // (4) armour and frames go into the furnace
   { kind: 'beltRemains', x: -24.25, z: -158.75, w: 31.5, d: 1.4, collide: true },
-  // east hall: refining crucibles, stamping, the white armour line leaving the furnace
-  { kind: 'crucible', x: 31, z: -128, w: 3.6, h: 3.4, collide: true },
-  { kind: 'crucible', x: 31, z: -140, w: 3.6, h: 3.4, collide: true },
-  { kind: 'press', x: 28, z: -110, w: 5, d: 4, h: 7, collide: true, color: 0xdfe3e8 },
-  { kind: 'plateStack', x: 28, z: -98, w: 2.6, d: 1.2, collide: true },
-  { kind: 'plateStack', x: 28, z: -102, w: 2.6, d: 1.2, collide: true },
+  // (5) clean white armour plates leave the furnace, are stamped and stacked
   { kind: 'beltPlates', x: 24.25, z: -158.75, w: 31.5, d: 1.4, collide: true },
   { kind: 'beltPlates', x: 40, z: -124, w: 64, d: 1.4, rot: -PI / 2, collide: true },
-  // royal-guard hall: arch + empty pedestals (placeholder space)
+  { kind: 'platePress', x: 40, z: -132, w: 4.4, d: 3, h: 5, collide: true },
+  { kind: 'platePress', x: 40, z: -108, w: 4.4, d: 3, h: 5, collide: true },
+  { kind: 'crucible', x: 31, z: -128, w: 3.6, h: 3.4, collide: true },
+  { kind: 'crucible', x: 31, z: -140, w: 3.6, h: 3.4, collide: true },
+  { kind: 'conduit', x: 31, z: -145.75, w: 8.5, rot: PI / 2 },
+  { kind: 'conduit', x: 23.25, z: -150, w: 15.5, h: 5.6, rot: PI },
+  { kind: 'plateStack', x: 28, z: -98, w: 2.6, d: 1.2, collide: true },
+  { kind: 'plateStack', x: 28, z: -102, w: 2.6, d: 1.2, collide: true },
+  { kind: 'plateStack', x: 36.5, z: -89.5, w: 2.6, d: 1.2, rot: PI / 2, collide: true },
+  // ---- royal-guard hall: arch, pedestals (clear of the guard spots), pillars framing the gate
   { kind: 'arch', x: 0, z: -106, w: 12, h: 11, collide: true },
   ...[-14, -7, 7, 14].map((x) => ({ kind: 'pedestal', x, z: -113, w: 2.2, h: 1.3, collide: true })),
-  // furnace hall: pillar ring (cover), the balcony, the giant furnace
+  { kind: 'pillar', x: -10, z: -114, w: 1.8, h: 13, collide: true },
+  { kind: 'pillar', x: 10, z: -114, w: 1.8, h: 13, collide: true },
+  { kind: 'inlay', x: 0, z: -111.5, w: 10, d: 3.2, rot: PI / 2 },
+  // ---- Phase 8 partition at z -117: ceremonial screen walls + the sanctum gate (opening x -5..5 is
+  // left empty for the main agent's shutter; belts pass through hatches)
+  // (two segments per side: the occlusion fade only tests occluders whose centre is within 26 m)
+  { kind: 'screenWall', x: -38.75, z: -117, w: 22.5, d: 1.6, h: 8, collide: true },
+  { kind: 'screenWall', x: -16.25, z: -117, w: 22.5, d: 1.6, h: 8, collide: true },
+  { kind: 'screenWall', x: 16.25, z: -117, w: 22.5, d: 1.6, h: 8, collide: true },
+  { kind: 'screenWall', x: 38.75, z: -117, w: 22.5, d: 1.6, h: 8, collide: true },
+  { kind: 'sanctumGate', x: 0, z: -117, w: 10, h: 6, collide: true },
+  { kind: 'hatch', x: -40, z: -117, w: 2.6, d: 1.6, h: 2.0 },
+  { kind: 'hatch', x: 40, z: -117, w: 2.6, d: 1.6, h: 2.0 },
+  // ---- furnace hall / final arena: pillar ring (cover), slag troughs, the balcony, the furnace
   ...PILLAR_RING.map((p) => ({ kind: 'pillar', x: p.x, z: p.z, w: 1.8, h: 13, collide: true })),
+  { kind: 'slagTrough', x: -11, z: -133, w: 1, d: 6, h: 0.8 },
+  { kind: 'slagTrough', x: 11, z: -133, w: 1, d: 6, h: 0.8 },
   { kind: 'balcony', x: 0, z: -150, w: 22, d: 4, h: 5.5, collide: true },
   { kind: 'furnace', x: 0, z: -161, w: 15, h: 15, collide: true },
-  { kind: 'console', x: 0, z: -145, w: 5, d: 1.6, h: 1.1, collide: true },
+  // the old control console (no longer the goal) is now a furnace-side control desk
+  { kind: 'console', x: -22, z: -154.5, w: 5, d: 1.6, h: 1.1, collide: true },
   // Phase 6.1 (12.2): the white skyline beyond the north edge (intro / ending camera only)
   { kind: 'skyline', x: 0, z: -215, w: 110 },
 ];
@@ -678,7 +779,7 @@ export const CAMPAIGN_LEVEL: LevelDef = {
   playerStart: { x: 0, z: 241 },
   zones: [
     // region floors (label sits at the north edge, i.e. next to the exit gate)
-    { id: 'c_junk', x: 0, z: 167.5, w: 100, d: 165, color: 0x463c30 },
+    { id: 'c_junk', x: 0, z: 167.5, w: 100, d: 165, color: 0x4e4436 },
     { id: 'c_ind', x: 0, z: 45, w: 100, d: 80, color: 0x3a3c3c },
     { id: 'c_upper', x: 0, z: -40, w: 100, d: 90, color: 0x7a8088 },
     { id: 'c_plant', x: 0, z: -127.5, w: 100, d: 85, color: 0x9ca2aa },
@@ -768,6 +869,7 @@ export const CAMPAIGN_LEVEL: LevelDef = {
   props: [
     ...livingProps, ...marketProps, ...purgeProps, ...alleyProps, ...checkProps,
     ...indProps, ...upProps, ...plantProps,
+    ...caps([...startObstacles, ...outerObstacles, ...yardObstacles, ...checkObstacles, ...indObstacles]),
   ],
   regions: [
     { id: 'c_junk', rect: { x: 0, z: 167.5, w: 100, d: 165 }, exit: { x: 0, z: 85 } },

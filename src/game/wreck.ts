@@ -50,6 +50,11 @@ export interface WreckInit {
   fallYaw?: number;
   /** Skip the collapse animation (pre-placed wrecks). */
   settled?: boolean;
+  /**
+   * Phase 8: a sealed wreck (final boss) keeps its whole body and parts: nothing can be salvaged,
+   * it is never cleaned up, and it is not an interaction target (the future ending uses it).
+   */
+  sealed?: boolean;
 }
 
 // ------------------------------------------------------------------ look / timing constants
@@ -137,6 +142,8 @@ export class Wreck {
   readonly fallYaw: number;
   /** True once the collapse animation is over (the rig is static from then on). */
   settled = false;
+  /** Phase 8: nothing can be taken (see WreckInit.sealed). */
+  readonly sealed: boolean;
 
   private marker: THREE.Mesh;
   private markerKey = '';
@@ -158,6 +165,7 @@ export class Wreck {
     this.pos = init.pos.clone().setY(0);
     this.typeId = init.typeId;
     this.scale = init.scale;
+    this.sealed = !!init.sealed;
     this.battery = Math.max(0, init.battery);
     this.scrap = Math.max(0, Math.round(init.scrap));
     for (const [slot, p] of Object.entries(init.parts) as [SlotId, { partId: string; intact: boolean; skin?: PartSkin }][]) {
@@ -189,7 +197,12 @@ export class Wreck {
     }
 
     // Phase 6.2: its broken skeleton is repair scrap (hold [E]); plates it still wears are salvaged as plates
-    if (this.rig.armor.usesPlates) this.scrap += BALANCE.repair.wreckFrameScrap;
+    if (this.rig.armor.usesPlates && !this.sealed) this.scrap += BALANCE.repair.wreckFrameScrap;
+    if (this.sealed) {
+      this.battery = 0;
+      this.scrap = 0;
+      for (const k of Object.keys(this.parts) as SlotId[]) delete this.parts[k];
+    }
 
     this.collectLook();
     this.computeFinalLift();
@@ -272,7 +285,7 @@ export class Wreck {
 
   /** Phase 6.2: armour plates this wreck REALLY still wears (lost-in-combat plates are on the ground). */
   plateCount(): number {
-    return this.disposed ? 0 : this.rig.armor.presentPlates();
+    return this.disposed || this.sealed ? 0 : this.rig.armor.presentPlates();
   }
 
   /**
@@ -280,7 +293,7 @@ export class Wreck {
    * look and shape go with it). `prefer` ranks zones. Writes the plate's world position. null = none left.
    */
   salvagePlate(prefer: (zone: ArmorZone, tagId: string) => number, out: THREE.Vector3): PlateInfo | null {
-    if (this.disposed) return null;
+    if (this.disposed || this.sealed) return null;
     const info = this.rig.armor.salvagePlate(prefer, out);
     if (!info) return null;
     if (this.settled) this.refreshStatic();
@@ -293,7 +306,7 @@ export class Wreck {
    * really still wears. Writes each plate's world position into `outAt`. Empty = none left.
    */
   salvageModule(prefer: (zone: ArmorZone, tagId: string) => number, outAt: THREE.Vector3[]): PlateInfo[] {
-    if (this.disposed) return [];
+    if (this.disposed || this.sealed) return [];
     const list = this.rig.armor.salvageModule(prefer, outAt);
     if (!list.length) return list;
     if (this.settled) this.refreshStatic();
@@ -303,7 +316,7 @@ export class Wreck {
 
   /** Phase 7: armour modules still (partly) on this wreck. */
   modules() {
-    return this.disposed ? [] : this.rig.armor.moduleSummary().filter((m) => m.present > 0);
+    return this.disposed || this.sealed ? [] : this.rig.armor.moduleSummary().filter((m) => m.present > 0);
   }
 
   /** Removes up to `max` scrap (default all). Returns the amount removed. */
@@ -683,6 +696,7 @@ export class Wrecks {
     let best: Wreck | null = null;
     let bestD = radius * radius;
     for (const w of this.list) {
+      if (w.sealed) continue; // Phase 8: the final boss wreck is never a target
       const dx = w.pos.x - pos.x, dz = w.pos.z - pos.z;
       const d = dx * dx + dz * dz;
       if (d < bestD && (!filter || filter(w))) { bestD = d; best = w; }
@@ -731,7 +745,7 @@ export class Wrecks {
     // list is in creation order: oldest first.
     for (const w of this.list) {
       if (excess <= 0) break;
-      if (w.hasLoot() || w.hasReservation()) continue;
+      if (w.sealed || w.hasLoot() || w.hasReservation()) continue;
       if (now - w.lastTouched < BALANCE.wreck.minCleanupAge) continue;
       if (player && Math.hypot(w.pos.x - player.x, w.pos.z - player.z) <= 25) continue;
       if (this.frustum.intersectsSphere(w.boundingSphere(tmpSphere))) continue;

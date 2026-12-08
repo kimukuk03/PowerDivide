@@ -28,6 +28,7 @@ import { deriveCombat, legsScore, npcUpkeep, weaponScore, type NpcCombat } from 
 import type { Pack } from './npc/pack';
 import { forageable } from './npc/forage';
 import { t } from '../i18n';
+import type { BossBrain } from './boss/types';
 
 /** Spawn options (Phase 3). */
 export interface EnemySpawnOpts {
@@ -96,6 +97,8 @@ function rollCoverage(tier: string): number {
   return rand(0.88, 1);
 }
 const UP = new THREE.Vector3(0, 1, 0);
+/** Phase 8: locomotion result of a scripted (placed) boss step. */
+const SCRIPTED_LOCO = { speed: 0, speed01: 0, heading: 0, instantHeading: true };
 // Scratch vectors. `_dmg` is only used inside takeDamage (it can run in the middle of another
 // robot's attack code, which uses the others).
 const _a = new THREE.Vector3();
@@ -210,6 +213,8 @@ export class Enemy implements Combatant, BackOwner {
   private beamTick = 0;
   private sinceStrike: Record<'armL' | 'armR', number> = { armL: 9, armR: 9 };
   private strafeDir = Math.random() < 0.5 ? 1 : -1;
+  /** Phase 8: side-step dash cooldown (defs with `dash`). */
+  private dashCd = 1 + Math.random() * 2;
   private strafeT = 0;
   private stuckT = 0;
   // ---- Phase 5 navigation (game/nav.ts): detour around walls when the straight line is blocked
@@ -278,6 +283,13 @@ export class Enemy implements Combatant, BackOwner {
   private plateCd = rand(3, 8);
   private platesTaken = 0;
   private sparkT = 0;
+  /** Phase 8: boss brain (game/boss/*); null = normal NPC behaviour. */
+  brain: BossBrain | null = null;
+  /** Phase 8: short stagger (generic heavy-hit reaction, interrupts a windup). */
+  private staggerT = 0;
+  private staggerCd = 0;
+  /** Phase 8: frame damage taken recently (stagger build-up). */
+  private poise = 0;
 
   constructor(private game: Game, type: string, x: number, z: number, opts: EnemySpawnOpts = {}) {
     this.def = ENEMIES[type];
@@ -346,7 +358,7 @@ export class Enemy implements Combatant, BackOwner {
   }
 
   get radius() { return this.def.radius; }
-  get height() { return 2.3 * this.def.scale; }
+  get height() { return this.def.height ?? 2.3 * this.def.scale; }
   get airborne() { return this.loco.airborne; }
   hp01() { return clamp(this.hp / this.def.hp, 0, 1); }
   // ---- Phase 6.1 Combatant / BackOwner
@@ -377,7 +389,65 @@ export class Enemy implements Combatant, BackOwner {
     this.pos.z += dz;
     resolveCircle(this.pos, this.radius, this.game.obstacles, groundBlocks(this.combat.legs));
   }
+  // ---------------------------------------------------------------- Phase 8 boss host API (game/boss/* only)
+  /** Current body facing (yaw). */
+  get facingYaw() { return this.facing; }
+  setFacing(yaw: number) { this.facing = yaw; }
+  /** Turn toward `yaw` at most `rate` rad/s. */
+  turnToward(yaw: number, rate: number, dt: number) {
+    const m = rate * dt;
+    this.facing += clamp(angleDiff(this.facing, yaw), -m, m);
+  }
+  /** Move this step along (x, z) at `speedMul` x chassis speed; `goal` = path around walls toward it. */
+  bossMove(x: number, z: number, speedMul: number, goal?: { x: number; z: number }) {
+    this.wantMove.set(x, 0, z);
+    this.speedMul = speedMul;
+    if (goal) this.navTo(goal.x, goal.z);
+  }
+  /** Overdrive the legs this step (boss charges). */
+  bossRush() { this.useAbility = true; }
+  /** Engage `c` (fight mode: turrets / back shield work against it). */
+  bossEngage(c: Combatant | null) {
+    this.target = c;
+    this.setMode(c ? 'fight' : 'wander');
+  }
+  /** Distance-scaled camera shake / sound from this robot. */
+  bossShake(a: number) { this.shake(a); }
+  bossSfx(name: SfxName, gap: number, vol: number) { this.sfx(name, gap, vol); }
+  /** Impulse (m/s) pushed into the knockback channel (dash / recoil). */
+  bossImpulse(x: number, z: number) { this.knock.x += x; this.knock.z += z; }
+  /** Real velocity this step. */
+  get bossSpeed() { return Math.hypot(this.loco.vel.x, this.loco.vel.z); }
+  /** Line of sight to a robot (cached 0.15 s). */
+  bossSees(c: Combatant) { return this.hasLineOfSight(c); }
+  /** Clamp the hp (debug / checkpoint). */
+  setHp01(f: number) { this.hp = this.def.hp * clamp(f, 0, 1); }
+
+  /**
+   * Phase 8: generic stagger for normal NPCs: heavy hits build up "poise damage"; past a threshold
+   * (scaled up by the robot's mass, so heavies resist more) the robot loses its windup and stands for
+   * a short moment. A cooldown prevents stun-locks.
+   */
+  private noteStagger(frame: number, amount: number, hit?: HitInfo) {
+    const S = BALANCE.stagger;
+    const kind = hit?.kind;
+    const k = kind === 'slam' ? S.slamMul : kind === 'melee' || kind === 'ram' ? 1 : kind === 'blast' ? S.blastMul : S.otherMul;
+    this.poise += (frame + amount * 0.3) * k;
+    const thr = S.threshold * Math.max(1, this.mass() / S.refMass);
+    if (this.poise < thr || this.staggerCd > 0) return;
+    this.poise = 0;
+    this.staggerT = S.time;
+    this.staggerCd = S.cooldown;
+    if (this.act === 'windup') this.cancelAct();
+    this.rig.flash = 1;
+    if (this.pdist < 30) {
+      _dmg.copy(this.pos).setY(this.height * 0.6);
+      this.game.effects.sparks(_dmg, 8, 0xa0d8ff, 5);
+    }
+  }
+
   stun(t: number) {
+    if (this.brain) return; // Phase 8: bosses decide their own staggers
     this.stunT = Math.max(this.stunT, t);
     if (this.act === 'windup') this.cancelAct();
   }
@@ -435,6 +505,7 @@ export class Enemy implements Combatant, BackOwner {
   /** @param dir direction the hit travels (attacker -> this enemy). */
   takeDamage(amount: number, dir: THREE.Vector3, knockback: number, source: Combatant | null = this.game.player, hit?: HitInfo) {
     if (!this.alive) return;
+    if (this.brain?.invulnerable) return;
     // Phase 6.1: hovering robots float over ground shockwaves
     if (hit?.shock && this.loco.airborne >= 0.25) return;
     this.back.noteHit(dir);
@@ -457,10 +528,16 @@ export class Enemy implements Combatant, BackOwner {
         this.sfx('block', 0.06, 0.7);
       }
     }
+    // Phase 8: stray NPC crossfire barely scratches bystanders (resource fights stay between fighters)
+    if (this.rules.civilian && source instanceof Enemy && source.target !== this) amount *= 0.3;
+    // Phase 8 harpoon combo: a melee hit on a robot still reeling from the harpoon lands harder
+    if (this.stunT > 0 && (hit?.kind === 'melee' || hit?.kind === 'slam') && source?.isPlayer) amount *= BALANCE.stagger.comboMul;
     // Phase 6.1: armour plates soak the hit first
     const frame = resolveArmorHit(this.game, this.rig, this.pos, this.height, this.radius, amount, dir, hit, detailByDistance(this.pdist));
     this.hp -= frame;
     if (amount > 0) this.lastHitDir.copy(dir);
+    if (this.brain) this.brain.onHit(frame, amount, dir, hit, source);
+    else this.noteStagger(frame, amount, hit);
     this.rig.flash = frame > 0.3 ? 1 : Math.max(this.rig.flash, 0.35);
     this.hurtT = NPC.hurtMemory;
     if (source && source !== this) {
@@ -483,13 +560,16 @@ export class Enemy implements Combatant, BackOwner {
     }
     this.thinkT = Math.min(this.thinkT, 0); // react on the next step
     // heavier robots get pushed less; wheels skid, tracks barely move
-    this.knock.addScaledVector(dir, (knockback / this.def.scale) * this.combat.legs.knockbackMul);
+    // Phase 8: the real weight (parts + plates) decides how far it flies; bosses only rock
+    const wMul = clamp(Math.sqrt(BALANCE.stagger.refMass / Math.max(1, this.mass())), 0.35, 1.3);
+    this.knock.addScaledVector(dir, (knockback / this.def.scale) * this.combat.legs.knockbackMul * wMul * (this.brain ? 0.15 : 1));
     if (this.hp <= 0) this.die(source ?? null, false);
   }
 
   private die(killer: Combatant | null, powerLoss: boolean) {
     if (!this.alive) return;
     this.alive = false;
+    this.brain?.onDeath();
     this.rig.root.visible = true; // (Phase 7 render culling may have hidden it; the wreck takes this rig)
     const g = this.game;
     this.abortJob();
@@ -528,7 +608,7 @@ export class Enemy implements Combatant, BackOwner {
     g.wrecks.fromRobot({
       rig: this.rig, pos: this.pos, typeId: this.def.id, bodyColor: this.def.bodyColor, scale: this.def.scale,
       battery: Math.max(0, this.battery) * BALANCE.wreck.batteryRecovery, scrap: this.def.drops.steel + this.carriedScrap, parts,
-      fallYaw: this.facing + Math.PI,
+      fallYaw: this.facing + Math.PI, sealed: this.brain?.sealedWreck,
     });
     this.disposeExtras();
     g.onRobotDeath(this, killer);
@@ -566,6 +646,29 @@ export class Enemy implements Combatant, BackOwner {
 
     this.pdist = dist2d(player.pos, this.pos);
     const fromHome = dist2d(this.pos, this.home);
+    this.staggerT -= dt;
+    this.staggerCd -= dt;
+    this.poise = Math.max(0, this.poise - dt * 12);
+
+    // ---- Phase 8: a boss brain drives everything (no social / battery / job logic)
+    if (this.brain) {
+      this.navHintSet = false;
+      this.wantMove.set(0, 0, 0);
+      this.speedMul = 1;
+      this.useAbility = false;
+      this.brain.update(dt);
+      this.move(dt);
+      this.rig.stance = 'neutral';
+      this.rig.crouch = 0;
+      return;
+    }
+    // Phase 8: a staggered robot loses its windup and stands for a moment
+    if (this.staggerT > 0) {
+      this.wantMove.set(0, 0, 0);
+      this.move(dt);
+      this.updateVisuals(dt);
+      return;
+    }
 
     // ---- player aggro / leash (Phase 1/2 rules, unchanged)
     const leash = this.def.leashRadius;
@@ -866,6 +969,8 @@ export class Enemy implements Combatant, BackOwner {
     let bestD = NPC.prey.radius;
     for (const r of this.game.robots()) {
       if (r === this || r.isPlayer || r.faction !== this.faction) continue;
+      // Phase 8: starving fighters turn on fighters, never on the non-combatants (unexplained resident deaths)
+      if (r instanceof Enemy && r.rules.civilian) continue;
       const d = dist2d(r.pos, this.pos);
       if (d > bestD || myPower / Math.max(1, r.combatPower()) < NPC.prey.minPowerRatio) continue;
       if (!(r instanceof Enemy) || r.battery * BALANCE.wreck.batteryRecovery < NPC.prey.minMeal) continue;
@@ -1962,6 +2067,22 @@ export class Enemy implements Combatant, BackOwner {
             if (this.strafeT <= 0) { this.strafeDir *= -1; this.strafeT = 1.5 + Math.random() * 1.5; }
             this.wantMove.set(-toward.z * this.strafeDir, 0, toward.x * this.strafeDir);
             this.speedMul = this.combat.legs.kind === 'wheeled' ? 0.8 : 0.5;
+            // Phase 8: royal guards reposition with a quick side-step (more often right after a hit)
+            const D = this.def.dash;
+            if (D) {
+              this.dashCd -= dt;
+              if (this.dashCd <= 0 && (this.hurtT > NPC.hurtMemory - 0.6 || Math.random() < dt * 0.5)) {
+                this.dashCd = D.cooldown * (0.8 + Math.random() * 0.4);
+                if (Math.random() < 0.5) this.strafeDir *= -1;
+                this.bossImpulse(-toward.z * this.strafeDir * D.speed, toward.x * this.strafeDir * D.speed);
+                if (this.pdist < 30) {
+                  _dmg.copy(this.pos).setY(0.4);
+                  this.game.effects.smoke(_dmg, 3, 0.15, 0xd8e0ea, 0.5, 0.3);
+                  this.game.effects.glint(_dmg.setY(1.2 * this.def.scale), 0x80d8ff, 0.25, 0.1);
+                }
+                this.sfx('boost', 0.1, 0.5);
+              }
+            }
           }
         } else {
           const stop = this.meleeRange() * 0.6 + t.radius;
@@ -2251,7 +2372,10 @@ export class Enemy implements Combatant, BackOwner {
     this.locoIn.mass = this.mass();
     this.locoIn.speedMul = (this.combat.speed / legs.maxSpeed) * this.speedMul;
     this.locoIn.aimYaw = this.facing;
-    const loco = stepLocomotion(legs, this.loco, this.pos, this.locoIn, this.locoEnv, dt);
+    // Phase 8: a scripted boss step (intro) places itself: no locomotion, no collisions
+    const scripted = !!this.brain?.scripted;
+    if (scripted) { this.knock.set(0, 0, 0); this.loco.vel.set(0, 0, 0); this.wantMove.set(0, 0, 0); }
+    const loco = scripted ? SCRIPTED_LOCO : stepLocomotion(legs, this.loco, this.pos, this.locoIn, this.locoEnv, dt);
     if (this.knock.lengthSq() > 1e-4) {
       this.pos.addScaledVector(this.knock, dt);
       this.knock.multiplyScalar(Math.exp(-8 * dt));
@@ -2269,8 +2393,12 @@ export class Enemy implements Combatant, BackOwner {
     } else this.stuckT = 0;
 
     this.rig.root.position.copy(this.pos);
-    const moveYaw = loco.speed < 0.3 && !loco.instantHeading ? this.facing : loco.heading;
-    this.ride = damp(this.ride, terrainRideHeight(legs, this.pos, this.radius, g.obstacles), 12, dt);
+    // Phase 8: a boss standing on a raised surface (balcony) is lifted as a whole, legs planted
+    if (this.brain?.standLift) this.rig.root.position.y += this.brain.standLift;
+    const moveYaw = scripted || (loco.speed < 0.3 && !loco.instantHeading) ? this.facing : loco.heading;
+    const bossLift = this.brain?.liftNow ?? 0;
+    // (scripted bosses never ride obstacles: the brain owns the height)
+    this.ride = scripted ? 0 : damp(this.ride, terrainRideHeight(legs, this.pos, this.radius, g.obstacles), 12, dt);
     this.rig.action = this.updateRigAction();
     this.rig.setDamage(Math.max(0, this.hp) / this.def.hp, this.lastHitDir);
     this.rig.overdrive = damp(this.rig.overdrive, this.locoIn.overdrive ? 1 : 0, 10, dt);
@@ -2279,7 +2407,7 @@ export class Enemy implements Combatant, BackOwner {
     this.npcHarpoon();
     this.rig.update(dt, {
       speed: loco.speed, speed01: clamp(loco.speed01, 0, 1.5), moveYaw, aimYaw: this.facing,
-      airborne: legs.kind === 'thruster' ? this.loco.airborne + this.ride : Math.max(this.loco.airborne, this.ride), ability: this.locoIn.overdrive, instantLegs: loco.instantHeading,
+      airborne: (legs.kind === 'thruster' ? this.loco.airborne + this.ride : Math.max(this.loco.airborne, this.ride)) + bossLift, ability: this.locoIn.overdrive, instantLegs: loco.instantHeading || scripted,
     });
   }
 
@@ -2388,6 +2516,7 @@ export class Enemy implements Combatant, BackOwner {
 
   dispose() {
     this.abortJob();
+    this.brain?.dispose();
     this.rig.dispose();
     this.disposeExtras();
   }

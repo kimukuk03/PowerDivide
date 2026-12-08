@@ -40,6 +40,12 @@ export class Terrain {
     return box;
   }
 
+  /** Phase 8: removes a collider (an opened boss gate). The mesh is the caller's. */
+  remove(box: TerrainBox) {
+    const i = this.boxes.indexOf(box);
+    if (i >= 0) this.boxes.splice(i, 1);
+  }
+
   addRough(r: Rect) { this.rough.push(r); }
 
   isRough(x: number, z: number) {

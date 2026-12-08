@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { RigClip } from '../../robot/contract';
 import { RobotRig, type RigMotion } from '../../robot/rig';
 import type { ArmorZone, BackDrive, HeadKind, RobotLook, Stance } from '../../robot/contract';
 import { ANIM_CLIPS, type AnimClip } from '../../robot/anim/clips';
@@ -733,7 +734,76 @@ const PRESETS: Preset[] = [
         ['warden', 'warden'], ['sentinel', 'sentinel'], ['hopper', 'lantern'], ['juggernaut', 'heavy']] as [string, HeadKind][])
         .filter(([id]) => ENEMIES[id]).map(([id, h], i) => enemyCfg(id, { legs: 'legs_biped', extra: null, armL: 'basic_arm', armR: 'basic_arm', head: h, stage: 0, title: HEAD_LABEL[h], gap: i === 4 ? 0.6 : 0 })), [0.55, 1]),
   },
+
+  // ---- Phase 8 bosses (npm run review:8): real boss rigs, named clips frozen at one moment
+  {
+    id: 'preset-p8-midboss', label: '[캡처] Phase 8 숙청대장 (정면·측면·후면·45°)', capture: true, settle: 2.5,
+    apply: () => custom('숙청대장(중간 보스) — 정면 / 측면 / 후면 / 45° (실제 게임 리그, 거대 해머·중화기·어깨포)', 'front',
+      VIEWS4.map(([deg, name], i) => enemyCfg('purge_captain', { stage: 0, title: name, note: '×' + ENEMIES.purge_captain.scale, gap: i > 0 ? 0.5 : 0, live: posed(deg) }))),
+  },
+  {
+    id: 'preset-p8-midboss-damage', label: '[캡처] Phase 8 숙청대장 손상 단계', capture: true, settle: 2.5,
+    apply: () => custom('숙청대장 손상 단계 — 장갑 온전(1단계) → 장갑 손실·내부 노출(2단계) → 골격·광폭(3단계)', 'quarter', [
+      enemyCfg('purge_captain', { coverage: 1, title: '1단계 · 장갑 온전', note: '장갑 100%', live: posed(0) }),
+      enemyCfg('purge_captain', { coverage: 0.5, title: '2단계 · 노출', note: '장갑 ≈50%', gap: 0.5, live: posed(0) }),
+      enemyCfg('purge_captain', { coverage: 0.08, title: '3단계 · 광폭', note: '장갑 ≈0% · 과열 발광', gap: 0.5, live: posed(0, (rig) => { rig.overdrive = 1; }) }),
+    ]),
+  },
+  {
+    id: 'preset-p8-midboss-attacks', label: '[캡처] Phase 8 숙청대장 공격 자세', capture: true, settle: 2.5,
+    apply: () => custom('숙청대장 공격 — 이름 있는 클립의 한 순간 (rig.clip: 내려찍기 / 휩쓸기 / 돌진 / 사격 / 포효)', 'quarter', ([
+      ['slam', 'wind', 1, 0, '내려찍기 · 예고(머리 위)'], ['slam', 'strike', 0.9, 0, '내려찍기 · 타격'], ['sweep', 'wind', 1, 1, '휩쓸기 · 예고'],
+      ['sweep', 'strike', 0.6, 1, '휩쓸기 · 타격'], ['charge', 'wind', 1, 0, '돌진 · 예고'], ['fire', 'strike', 0.3, 0, '중화기 사격'], ['roar', 'strike', 0.6, 0, '광폭 포효'],
+    ] as [string, RigClip['phase'], number, number, string][]).map(([name, phase, k, dir, title], i) => enemyCfg('purge_captain', {
+      stage: 0, title, row: i < 4 ? 0 : 1, gap: i % 4 ? 0.4 : 0, live: posed(0, (rig) => { rig.clip = { name, phase, k, dir }; }),
+    }))),
+  },
+  {
+    id: 'preset-p8-royal', label: '[캡처] Phase 8 근위대', capture: true, settle: 2.5,
+    apply: () => custom('근위대 — 정면 / 측면 / 후면 / 45° (흰색·은색 전용 모델, 빔 창·볼트 발사기)', 'front',
+      VIEWS4.map(([deg, name], i) => enemyCfg('royal_guard', { stage: 0, title: name, gap: i > 0 ? 0.4 : 0, live: posed(deg) }))),
+  },
+  {
+    id: 'preset-p8-sovereign', label: '[캡처] Phase 8 군주 (정면·측면·후면·45°)', capture: true, settle: 2.5,
+    apply: () => custom('군주(최종 보스) — 정면 / 측면 / 후면 / 45° (외투 벗은 전투 상태)', 'front',
+      VIEWS4.map(([deg, name], i) => enemyCfg('sovereign', { stage: 0, title: name, gap: i > 0 ? 0.4 : 0, live: posed(deg, (rig) => { rig.bodyState.coat = 0; }) }))),
+  },
+  {
+    id: 'preset-p8-coat', label: '[캡처] Phase 8 군주 외투 비교', capture: true, settle: 2.5,
+    apply: () => custom('군주 외투 — 외투 착용(등장) / 벗은 상태(전투), 정면과 후면', 'front', ([
+      [1, 0, '외투 착용 · 정면'], [1, 180, '외투 착용 · 후면'], [0, 0, '외투 벗음 · 정면'], [0, 180, '외투 벗음 · 후면'],
+    ] as [number, number, string][]).map(([coat, deg, title], i) => enemyCfg('sovereign', { stage: 0, title, gap: i === 2 ? 0.9 : i ? 0.4 : 0, live: posed(deg, (rig) => { rig.bodyState.coat = coat; }) }))),
+  },
+  {
+    id: 'preset-p8-sovereign-attacks', label: '[캡처] Phase 8 군주 공격 자세', capture: true, settle: 2.5,
+    apply: () => custom('군주 공격 — 이름 있는 클립의 한 순간 (rig.clip)', 'quarter', ([
+      ['shed', 'strike', 0.5, 0, '외투 벗기', 1], ['stance', 'strike', 1, 0, '전투 자세', 0], ['palm', 'strike', 0.5, 0, '손바닥 빔', 0], ['sweepBeam', 'wind', 1, 1, '휩쓸기 빔 · 예고', 0],
+      ['volley', 'strike', 0.5, 0, '에너지 볼트 연사', 0], ['charge', 'wind', 0.8, 0, '충전 빔 · 모으기', 0], ['charge', 'strike', 0.4, 0, '충전 빔 · 발사', 0], ['strike', 'strike', 0.5, 0, '근접 에너지 베기', 0],
+    ] as [string, RigClip['phase'], number, number, string, number][]).map(([name, phase, k, dir, title, coat], i) => enemyCfg('sovereign', {
+      stage: 0, title, row: i < 4 ? 0 : 1, gap: i % 4 ? 0.4 : 0, live: posed(0, (rig) => { rig.bodyState.coat = coat; rig.clip = { name, phase, k, dir }; }),
+    }))),
+  },
+  {
+    id: 'preset-p8-scale', label: '[캡처] Phase 8 보스 크기 비교', capture: true, settle: 2.5,
+    apply: () => custom('크기 비교 — 플레이어 / 상층 경비 / 근위대 / 군주 / 숙청대장 (실제 게임 배율)', 'front', [
+      P({ title: '플레이어', note: '×1', live: posed(0) }),
+      ...(['warden', 'royal_guard', 'sovereign', 'purge_captain'] as const).filter((id) => ENEMIES[id]).map((id) => enemyCfg(id, {
+        stage: 0, gap: 0.4, note: '×' + ENEMIES[id].scale, live: posed(0, id === 'sovereign' ? (rig) => { rig.bodyState.coat = 0; } : undefined),
+      })),
+    ]),
+  },
 ];
+
+/** Phase 8 view set for the 4-view sheets (degrees added to the page view yaw). */
+const VIEWS4: [number, string][] = [[0, '정면'], [-90, '측면'], [180, '후면'], [45, '45°']];
+/** Live driver: holds a pose (optional per-frame setter: clip / coat / overdrive) and turns this robot by `deg`. */
+function posed(deg: number, set?: (rig: RobotRig) => void) {
+  return (rig: RobotRig, _t: number, dt: number) => {
+    set?.(rig);
+    rig.update(dt, IDLE);
+    if (rig.root.parent) rig.root.parent.rotation.y = THREE.MathUtils.degToRad(deg);
+  };
+}
 
 let readyAt = Infinity;
 function applyPreset(p: Preset) {

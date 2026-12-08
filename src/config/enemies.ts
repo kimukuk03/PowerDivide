@@ -52,6 +52,13 @@ export interface EnemyDef {
   battery: { max: number; start: [number, number] };
   /** Never flees (heavies). */
   fearless?: boolean;
+  /**
+   * Phase 8 (royal guard): fast side-step repositioning while holding range. `speed` = impulse (m/s),
+   * `cooldown` s between dashes; more likely right after being hit.
+   */
+  dash?: { speed: number; cooldown: number };
+  /** Phase 8: body height (m) for hit tests / labels when it differs from 2.3 x scale (bosses). */
+  height?: number;
   drops: {
     /** Reference only (Phase 1/2 drop value). Wrecks now hold the NPC's real remaining battery. */
     battery: number;
@@ -317,6 +324,75 @@ export const ENEMIES: Record<string, EnemyDef> = {
       { kind: 'blaster', slot: 'armL', damage: 16, range: 15, arcDeg: 0, windup: 0.8, cooldown: 2.8, projectileSpeed: 12, blastRadius: 2.6 },
     ],
     drops: { battery: 80, steel: 20, parts: [{ slot: 'armL', chance: 1 }, { slot: 'armR', chance: 1 }, { slot: 'extra', chance: 1 }, { slot: 'legs', chance: 1 }] },
+  },
+  // ====================================================================== Phase 8: bosses + royal guard
+  // Boss combat is driven by a boss brain (src/game/boss/*, numbers in config/bosses.ts); `attacks`
+  // here are only the fallback for the generic NPC code and the debug panel.
+  /** Mid boss: the Purge Captain (industrial -> upper-city gate). Its real parts are the reward. */
+  purge_captain: {
+    id: 'purge_captain',
+    name: 'Purge Captain',
+    hp: 900,
+    radius: 1.5,
+    scale: 2.0,
+    height: 6.0,
+    speed: 3.6,
+    aggroRange: 28,
+    fearless: true,
+    bodyColor: 0x6a5a4a,
+    eyeColor: 0xff6a20,
+    parts: { armL: 'purge_gun', armR: 'purge_hammer', extra: 'back_purge', legs: 'legs_purge', core: 'core_warlord' },
+    leadAim: 0.35,
+    battery: { max: 400, start: [1, 1] },
+    attacks: [
+      { kind: 'melee', slot: 'armR', damage: 30, range: 4.2, arcDeg: 150, windup: 1.0, cooldown: 2.4, knockback: 12, lunge: 3 },
+      { kind: 'ranged', slot: 'armL', damage: 5, range: 20, arcDeg: 0, windup: 0.6, cooldown: 2.5, projectileSpeed: 34, burst: 8, burstInterval: 0.1 },
+    ],
+    drops: { battery: 150, steel: 30, parts: [{ slot: 'armL', chance: 1 }, { slot: 'armR', chance: 1 }, { slot: 'extra', chance: 1 }, { slot: 'core', chance: 1 }] },
+  },
+  /** Royal guard: the sanctum's court guard. Short-charge lance beams, precise bolts, fast side steps. */
+  royal_guard: {
+    id: 'royal_guard',
+    name: 'Royal Guard',
+    hp: 120,
+    radius: 0.6,
+    scale: 1.12,
+    speed: 4.4,
+    aggroRange: 20,
+    leashRadius: 24,
+    preferredRange: [7, 12],
+    fearless: true,
+    dash: { speed: 11, cooldown: 2.6 },
+    bodyColor: 0xe8ebf0,
+    eyeColor: 0x80d8ff,
+    parts: { armL: 'guard_bolt', armR: 'guard_lance', core: 'core_military' },
+    leadAim: 0.45,
+    battery: { max: 160, start: [0.95, 1] },
+    attacks: [
+      { kind: 'laser', slot: 'armR', damage: 13, range: 15, arcDeg: 0, windup: 0.85, cooldown: 3.4, beamDuration: 0.7 },
+      { kind: 'ranged', slot: 'armL', damage: 9, range: 18, arcDeg: 0, windup: 0.45, cooldown: 1.7, projectileSpeed: 30, burst: 2, burstInterval: 0.16 },
+    ],
+    drops: { battery: 50, steel: 8, parts: [{ slot: 'armL', chance: 1 }, { slot: 'armR', chance: 1 }, { slot: 'core', chance: 1 }] },
+  },
+  /** Final boss: the sanctum's sovereign. Her body and parts stay as a wreck (never wearable). */
+  sovereign: {
+    id: 'sovereign',
+    name: 'Sovereign',
+    hp: 1300,
+    radius: 0.85,
+    scale: 1.42,
+    height: 3.8,
+    speed: 4.6,
+    aggroRange: 40,
+    fearless: true,
+    bodyColor: 0xeef0f4,
+    eyeColor: 0xffe0a0,
+    parts: { armL: 'sovereign_arm', armR: 'sovereign_arm', legs: 'legs_sovereign', core: 'core_sovereign' },
+    battery: { max: 500, start: [1, 1] },
+    attacks: [
+      { kind: 'laser', slot: 'armR', damage: 16, range: 18, arcDeg: 0, windup: 0.9, cooldown: 3, beamDuration: 0.8 },
+    ],
+    drops: { battery: 0, steel: 0, parts: [] },
   },
   // ====================================================================== Phase 7: social roles
   /** Slum resident: non-combatant majority. Scrap fists only for self-defence; runs / hides when shooting starts. */

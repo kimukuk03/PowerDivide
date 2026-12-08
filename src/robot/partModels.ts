@@ -6,6 +6,7 @@ import { TOOL_SPECS, buildBackTool, buildHeldTool } from './models/tools';
 import { LEG_BUILDERS } from './legModels';
 import { buildBackAttachment } from './models/backParts';
 import { buildCoreModel } from './models/cores';
+import { SPECIAL_BACK, SPECIAL_LEGS, SPECIAL_TOOL_SPECS } from './models/boss';
 
 /**
  * Phase 6 part models = composition (main agent owns this file).
@@ -85,18 +86,19 @@ export function buildPartModel(def: PartDef, ctxOrColor?: BuildCtx | number): Pa
     : { look: { ...DEFAULT_LOOK, bodyColor: ctxOrColor ?? DEFAULT_LOOK.bodyColor }, side: 1 };
   let model: PartModel;
   if (def.slotType === 'legs') {
-    model = (LEG_BUILDERS[def.visual.model] ?? LEG_BUILDERS.legs_biped)(def, ctx.look);
+    model = (SPECIAL_LEGS[def.visual.model] ?? LEG_BUILDERS[def.visual.model] ?? LEG_BUILDERS.legs_biped)(def, ctx.look);
   } else if (def.held) {
     const tool = buildHeldTool({ def, side: ctx.side, look: ctx.look });
     model = { object: tool.object, tip: tool.tip, muzzle: tool.muzzle, glow: tool.glow, fx: tool.fx, tool };
   } else if (def.slotType === 'extra') {
-    const tool = buildBackAttachment({ def, side: 1, look: ctx.look }) ?? buildBackTool({ def, side: 1, look: ctx.look });
+    const sb = SPECIAL_BACK[def.visual.model];
+    const tool = sb ? sb({ def, side: 1, look: ctx.look }) : buildBackAttachment({ def, side: 1, look: ctx.look }) ?? buildBackTool({ def, side: 1, look: ctx.look });
     model = { object: tool.object, tip: tool.tip, muzzle: tool.muzzle, glow: tool.glow, fx: tool.fx, tool };
   } else if (def.slotType === 'core') {
     const tool = buildCoreModel({ def, side: 1, look: ctx.look })!;
     model = { object: tool.object, tip: tool.tip, glow: tool.glow, fx: tool.fx, tool };
   } else {
-    const spec = TOOL_SPECS[def.visual.model] ?? TOOL_SPECS.basic_arm;
+    const spec = SPECIAL_TOOL_SPECS[def.visual.model] ?? TOOL_SPECS[def.visual.model] ?? TOOL_SPECS.basic_arm;
     const tctx = { def, side: ctx.side, look: ctx.look };
     const frame = buildArmFrame(spec.frame, tctx);
     const tool = spec.build(tctx);

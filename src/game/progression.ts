@@ -61,6 +61,8 @@ export class Progression {
   /** Where the objective marker points now (current region's exit, the goal in the last region). */
   target(): { x: number; z: number } | null {
     if (!this.isCampaign || this.cleared) return null;
+    // Phase 8: no guide beam while a boss fight is on (it would stand in the middle of the arena)
+    if (this.game.bosses.hudBoss) return null;
     const i = Math.max(0, this.maxRegion);
     if (i >= this.regions.length - 1 && this.level.goal) return this.level.goal;
     return this.regions[i].exit;
@@ -69,7 +71,16 @@ export class Progression {
   objectiveText(): string {
     if (!this.isCampaign) return '';
     if (this.cleared) return t('objective.cleared');
-    return t(`objective.${this.regions[Math.max(0, this.maxRegion)].id}`);
+    const id = this.regions[Math.max(0, this.maxRegion)].id;
+    // Phase 8: boss objectives
+    const b = this.game.bosses;
+    if (id === 'c_ind' && !b.purgeDead) return t('objective.purge');
+    if (id === 'c_plant') {
+      if (b.sovereignDead) return t('objective.after');
+      if (this.game.enemies.some((e) => e.alive && e.def.id === 'royal_guard')) return t('objective.royal');
+      return t('objective.sovereign');
+    }
+    return t(`objective.${id}`);
   }
 
   regionName(): string {
@@ -118,18 +129,8 @@ export class Progression {
         g.effects.glint(p.pos.clone().setY(1.2 + Math.random() * 0.8), 0x40e0ff, 0.2, 0.25);
       }
     }
-    // final console
-    const goal = this.level.goal;
+    // Phase 8: the old control console no longer ends the game; the final boss does (game/boss/director.ts)
     this.atGoal = false;
-    if (goal && p.alive && !this.cleared) {
-      this.atGoal = Math.hypot(p.pos.x - goal.x, p.pos.z - goal.z) <= goal.radius + 1.5;
-      if (this.atGoal && g.input.consume('KeyE')) {
-        this.cleared = true;
-        g.audio.play('install');
-        g.effects.ringPulse(new THREE.Vector3(goal.x, 0, goal.z), 0x40e0ff, 8, 1.2);
-        return true;
-      }
-    }
     return false;
   }
 

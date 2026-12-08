@@ -190,9 +190,11 @@ function maint(ctx: ToolCtx): ToolModel {
       for (let i = 0; i < 2; i++) {
         const sx = i === 0 ? 1 : -1;
         const wob = Math.sin(performance.now() * 0.012 + i * 2) * 0.18 * d.work;
-        // folded: pointing back and down; deployed: over the shoulder to the front, working
-        arms[i].rotation.set(-2.15 * (1 - dep) + (-0.5 + wob) * dep, sx * (0.35 + 0.25 * dep), 0);
-        fores[i].rotation.x = 2.3 * (1 - dep) + (0.7 - wob) * dep;
+        // folded (Phase 8): upper arm raised up-and-back behind the head, forearm folded back DOWN along
+        // the back (it used to point forward over the head and hide the welder face);
+        // deployed: over the shoulder to the front, working
+        arms[i].rotation.set(-2.5 * (1 - dep) + (-0.5 + wob) * dep, sx * (0.45 + 0.15 * dep), 0);
+        fores[i].rotation.x = -1.4 * (1 - dep) + (0.7 - wob) * dep;
       }
     },
   };

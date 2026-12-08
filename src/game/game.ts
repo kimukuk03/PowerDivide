@@ -33,6 +33,8 @@ import { Audio } from '../core/audio';
 import { DEBUG_AVAILABLE, DebugState } from '../debug/flags';
 import { LIGHTING } from '../config/lighting';
 import { Atmosphere } from './atmosphere';
+import { BossDirector } from './boss/director';
+const _camFocus = new THREE.Vector3();
 
 type State = 'title' | 'playing' | 'gameover' | 'cleared';
 
@@ -77,6 +79,8 @@ export class Game {
   mode: GameMode = new URLSearchParams(location.search).get('mode') === 'test' ? 'test' : 'campaign';
   level: LevelDef = TEST_LEVEL;
   readonly progression: Progression;
+  /** Phase 8: boss encounters, gates, boss checkpoints, campaign end. */
+  readonly bosses: BossDirector;
   nav!: Nav;
   private sun: THREE.DirectionalLight;
   readonly atmosphere: Atmosphere;
@@ -142,10 +146,17 @@ export class Game {
 
     window.addEventListener('resize', () => this.onResize());
     this.progression = new Progression(this);
+    this.bosses = new BossDirector(this);
     document.getElementById('restart-btn')!.addEventListener('click', () => this.beginRun());
+    document.getElementById('checkpoint-btn')?.addEventListener('click', () => this.retryCheckpoint());
     document.getElementById('start-btn')!.addEventListener('click', () => this.beginRun('campaign'));
     // (the developer test map is not part of the submission build)
-    if (import.meta.env.MODE === 'submission') document.getElementById('test-btn')?.remove();
+    if (import.meta.env.MODE === 'submission') {
+      document.getElementById('test-btn')?.remove();
+      // Phase 8: developer info / keys are not part of the submission build
+      document.getElementById('fps')?.classList.add('hidden');
+      for (const k of ['key.v', 'ctl.camera', 'key.l', 'ctl.labels']) document.querySelectorAll(`[data-i18n="${k}"]`).forEach((el) => el.remove());
+    }
     else document.getElementById('test-btn')?.addEventListener('click', () => this.beginRun('test'));
     document.getElementById('clear-restart-btn')?.addEventListener('click', () => this.beginRun());
     document.getElementById('clear-title-btn')?.addEventListener('click', () => this.toTitle());
@@ -189,6 +200,7 @@ export class Game {
         scale: def.scale, loadout: w.loadout, battery: w.battery, scrap: w.scrap,
       });
     }
+    this.bosses.reset();
     this.ecosystem.reset(this.enemies.length);
     for (const p of L.parts) this.pickups.addPart(p.id, new THREE.Vector3(p.x, 0, p.z), false);
     for (const b of L.batteries) this.pickups.addResource('battery', b.amount, new THREE.Vector3(b.x, 0, b.z), false, true);
@@ -260,6 +272,37 @@ export class Game {
     return e;
   }
 
+  /** Phase 8: spawns a boss robot (its brain is attached by the boss director). */
+  spawnBoss(type: string, x: number, z: number, yaw: number): Enemy {
+    const e = new Enemy(this, type, x, z, { faction: type === 'purge_captain' ? 'purge' : 'plantGuard', battery01: 1, armor: 1 });
+    e.setFacing(yaw);
+    this.enemies.push(e);
+    this.refreshRobots();
+    return e;
+  }
+
+  /** Phase 8: removes a living NPC without a wreck (boss checkpoint reset). */
+  removeEnemy(e: Enemy) {
+    const i = this.enemies.indexOf(e);
+    if (i >= 0) this.enemies.splice(i, 1);
+    if (e.alive) { e.alive = false; e.dispose(); }
+    this.refreshRobots();
+  }
+
+  /** Phase 8: game over -> back to the last boss checkpoint (no reload, no save slots). */
+  retryCheckpoint() {
+    if (this.state !== 'gameover' && !(this.state === 'playing' && !this.player.alive)) return;
+    if (!this.bosses.restore()) return;
+    this.state = 'playing';
+    this.deadT = 0;
+    this.hitstopT = 0;
+    this.accumulator = 0;
+    this.input.clearHeld();
+    this.input.endStep();
+    this.labels.clear();
+    this.showOverlay(null);
+  }
+
   /** Debug: moves the player to (x, z) (drops any action / menu) and snaps the camera. */
   debugTeleport(x: number, z: number) {
     const p = this.player;
@@ -286,18 +329,19 @@ export class Game {
     const wheel = this.input.consumeWheel();
     if (wheel) this.camera.zoom(wheel);
     // Dev: cycle camera framing presets for comparison (V)
-    if (this.input.consume('KeyL')) {
+    if (DEBUG_AVAILABLE && this.input.consume('KeyL')) {
       const m = this.labels.cycleMode();
       if (m === 'off') this.labels.clear();
       this.hud.toast(t('toast.labels', { mode: t(`labels.${m}`) }));
     }
-    if (this.input.consume('KeyV')) {
+    if (DEBUG_AVAILABLE && this.input.consume('KeyV')) {
       this.hud.toast(t('toast.camera', { name: this.camera.cyclePreset() }));
       this.updateAim();
     }
 
     if (this.state === 'title' || this.state === 'gameover' || this.state === 'cleared') {
-      if (this.input.wasPressed('Enter') || this.input.wasPressed('Space')) this.beginRun(this.state === 'title' ? 'campaign' : undefined);
+      if (this.state === 'gameover' && this.bosses.hasCheckpoint && (this.input.wasPressed('Enter') || this.input.wasPressed('Space'))) this.retryCheckpoint();
+      else if (this.input.wasPressed('Enter') || this.input.wasPressed('Space')) this.beginRun(this.state === 'title' ? 'campaign' : undefined);
       else if (this.state === 'title' && this.input.wasPressed('KeyT')) this.beginRun('test');
       this.input.endStep();
     }
@@ -318,7 +362,10 @@ export class Game {
       }
     }
 
-    this.camera.update(dt, this.player.pos, this.aimPoint);
+    // Phase 8: the final boss intro pulls the camera toward the balcony (aim offset ignored)
+    const bossFocus = this.state === 'playing' ? this.bosses.cameraFocus(_camFocus) : null;
+    if (bossFocus) this.camera.update(dt, bossFocus, bossFocus);
+    else this.camera.update(dt, this.player.pos, this.aimPoint);
     this.occlusion?.update(this.camera.camera, this.player.pos, dt);
     // re-raycast with this frame's final camera so the reticle/aim never lags a frame
     this.updateAim();
@@ -336,6 +383,10 @@ export class Game {
     for (const p of this.pickups.parts) p.highlighted = near?.kind === 'part' && near.pickup === p;
     for (const w of this.wrecks.list) w.highlighted = near?.kind === 'wreck' && near.wreck === w;
     this.hud.update(this.player, near, this.progression);
+    const boss = this.state === 'playing' ? this.bosses.hudBoss : null;
+    this.hud.bossBar(boss);
+    document.getElementById('objective')?.classList.toggle('under-boss', !!boss);
+    document.getElementById('tutorial')?.classList.toggle('under-boss', !!boss);
     if (this.state === 'playing') {
       this.labels.update(this.enemies.map((e) => e.statusInfo()), this.camera.camera, this.player.pos, this.container.clientWidth, this.container.clientHeight);
     }
@@ -359,7 +410,7 @@ export class Game {
     this.refreshRobots();
     this.nav.beginStep();
     // Phase 5: the final console takes [E] before the player's own interaction handling
-    const cleared = playing && this.progression.update(dt);
+    const cleared = playing && (this.progression.update(dt) || this.bosses.update(dt));
     this.player.update(dt, this.input);
     if (playing) this.tutorial?.update(dt, this.player);
     // Phase 5: far regions are frozen until the player comes near (state kept, no drain)
@@ -399,6 +450,7 @@ export class Game {
     this.input.endStep();
 
     if (cleared) {
+      this.progression.cleared = true;
       this.state = 'cleared';
       this.labels.clear();
       this.showOverlay('cleared');
@@ -480,8 +532,9 @@ export class Game {
     for (const e of this.enemies) {
       if (!e.alive) continue;
       const near = (e.pos.x - P.x) ** 2 + (e.pos.z - P.z) ** 2 < 18 * 18; // shadows reach in from just outside
-      this.cullSphere.center.set(e.pos.x, 1.5, e.pos.z);
-      this.cullSphere.radius = 6;
+      // (Phase 8: tall bosses / the balcony: the sphere grows with the robot)
+      this.cullSphere.center.set(e.pos.x, Math.max(1.5, e.height * 0.5 + 2), e.pos.z);
+      this.cullSphere.radius = Math.max(6, e.height + 3);
       e.rig.root.visible = near || this.cullFrustum.intersectsSphere(this.cullSphere);
     }
   }
@@ -502,6 +555,7 @@ export class Game {
         t('clear.stats', { time: `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`, kills: this.stats.kills });
     }
     if (kind === 'gameover') {
+      document.getElementById('checkpoint-btn')?.classList.toggle('hidden', !this.bosses.hasCheckpoint);
       document.getElementById('go-reason')!.textContent = this.player.deathReason;
       const sec = Math.floor(this.stats.time);
       document.getElementById('go-stats')!.textContent =

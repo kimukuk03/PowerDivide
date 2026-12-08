@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { AttackStyle, PartDef, SlotId } from '../config/parts';
+import type { RobotRig } from './rig';
 
 /**
  * Phase 6 robot contract (main agent). Shared types between the rig (main), animation (Agent A),
@@ -79,6 +80,8 @@ export interface RobotLook {
   paint?: number;
   /** Phase 7: social role costume (accessories). */
   outfit?: Outfit;
+  /** Phase 8: special body build (boss / royal guard). Absent = the normal modular body. */
+  body?: BodyKind;
 }
 
 /**
@@ -108,7 +111,7 @@ export interface PlateCarry {
 
 /** Stable key of a look (material / thumbnail caches). */
 export function lookKey(l: RobotLook): string {
-  return `${l.tier}:${l.head}:${l.torso}:${l.bodyColor.toString(16)}:${l.eyeColor.toString(16)}:${(l.paint ?? -1).toString(16)}:${l.outfit ?? ''}`;
+  return `${l.tier}:${l.head}:${l.torso}:${l.bodyColor.toString(16)}:${l.eyeColor.toString(16)}:${(l.paint ?? -1).toString(16)}:${l.outfit ?? ''}:${l.body ?? ''}`;
 }
 
 export const DEFAULT_LOOK: RobotLook = { head: 'worker', torso: 'std', tier: 'lower', bodyColor: 0xc8cdd3, eyeColor: 0x60ffb0 };
@@ -347,4 +350,91 @@ export function orientInSpace(obj: THREE.Object3D, space: THREE.Object3D, q: THR
 /** Guard raise 0..1 from a drive angle (REST -0.55 -> RAISED -1.35). */
 export function guardRaise(angle: number, rest = -0.55, raised = -1.35): number {
   return THREE.MathUtils.clamp((rest - angle) / (rest - raised), 0, 1);
+}
+
+// ------------------------------------------------------------------ Phase 8: special bodies + named clips
+/**
+ * Phase 8 special body builds (main agent owns this block; art agents implement the builders in
+ * src/robot/models/boss/*.ts, wired by models/boss/index.ts).
+ *  purge      mid boss "Purge Captain": huge shoulders, layered armour, hydraulics (Agent A)
+ *  sovereign  final boss: feminine high-end android, ceremonial coat that comes off (Agent B)
+ *  royal      royal guard: white / silver curved court armour (Agent B)
+ * A special body still uses the normal rig tree (socket > pivot > mount > part model, contract
+ * above), the normal arm solver and the normal armour tags / damage system. It may move the
+ * sockets (layout) and add a per-frame animator for named clips.
+ */
+export type BodyKind = 'purge' | 'sovereign' | 'royal';
+
+/** Socket layout in spine space (origin = waist), see layout.ts for the default values. */
+export interface SocketLayout {
+  hipHeight: number;
+  head: THREE.Vector3;
+  core: THREE.Vector3;
+  armL: THREE.Vector3;
+  armR: THREE.Vector3;
+  back: THREE.Vector3;
+}
+
+/**
+ * What a body builder returns (normal bodies: models/body.ts buildBody; special: models/boss/*).
+ * torso goes under rig.spine, head under rig.head (neck at layout.head).
+ */
+export interface BodyBuild {
+  torso: THREE.Group;
+  head: THREE.Group;
+  /** Chest core glow (battery level colour). */
+  coreMat: THREE.MeshStandardMaterial;
+  /** Phase 6 graft manipulator (null = none; bosses never graft). */
+  manipulator: import('./models/body').Manipulator | null;
+  /** Phase 8: socket positions that differ from SOCKET_LAYOUT (missing keys = default). */
+  layout?: Partial<SocketLayout>;
+  /** Phase 8: per-frame clip / idle animation of the special body. */
+  animator?: BodyAnimator;
+  /** Phase 8: named extra nodes (e.g. sovereign `coat`), kept for a GLB swap. */
+  fx?: Record<string, THREE.Object3D>;
+}
+
+/**
+ * Phase 8 named animation clip, set by gameplay (boss brains) on RobotRig.clip and read by the body
+ * animator. Gameplay owns the timing (all durations are data in config/bosses.ts); the animator only
+ * turns (name, phase, k) into a pose, so the SAME clips can be replayed by a future cutscene.
+ *
+ * phase: wind = anticipation / telegraph (k 0..1 over the windup), hold = held at the top,
+ *        strike = the fast active part (k 0..1; damage is resolved by gameplay along the real tool
+ *        path, so the tool must really travel through its arc during strike), recover = back to idle.
+ * dir:   optional signed direction (sweep: +1 = from the robot's right to its left, -1 = reverse).
+ *
+ * Clip names (keep them, a cutscene will use the same ones):
+ *  purge:     slam (vertical hammer: raise overhead -> smash to the ground in front)
+ *             sweep (horizontal hammer: wind back to one side -> wide flat swing across the front)
+ *             charge (hammer lowered forward, shoulder-first run; strike = running)
+ *             fire (brace the heavy gun arm: wind = raise / spin-up, strike = firing with recoil)
+ *             stagger (hit reaction, knocked back a step)  roar (berserk: frame-only rage pose)
+ *  sovereign: shed (ceremonial coat comes off: wind = hands to the collar, strike = coat swept off,
+ *             recover = settle)  turn (turn around elegantly, body yaw is gameplay's)  stance
+ *             (raise into the combat stance)  palm (palm beam: wind = hand opens / fingers spread,
+ *             strike = beam out)  sweepBeam (beam swept across: wind = arm drawn to the side,
+ *             strike = rotation, dir)  volley (bolt volley: precise finger flicks)  charge (charged
+ *             beam: long two-hand gather, strike = release)  strike (close energy melee: blade-hand
+ *             slash)  hover (short hover / reposition glide)  stagger
+ *  royal:     lance (beam charge + shot)  bolt (energy bolt flick)  dash (fast side step)  stagger
+ */
+export type ClipPhase = 'wind' | 'hold' | 'strike' | 'recover';
+export interface RigClip {
+  name: string;
+  phase: ClipPhase;
+  /** 0..1 progress in the phase. */
+  k: number;
+  dir?: number;
+}
+
+/**
+ * Phase 8 body animator: called by the rig every update. `arm` runs right after the arm solver /
+ * stance for each arm (overwrite or blend `pose` for the current clip); `body` runs at the end of
+ * rig.update (spine / head / extra nodes / coat). Both must do nothing harmful when rig.clip is
+ * null (idle) or rig.limp is true (wreck: no posing at all).
+ */
+export interface BodyAnimator {
+  arm?(rig: RobotRig, slot: 'armL' | 'armR', pose: ArmPose): void;
+  body?(rig: RobotRig, dt: number): void;
 }

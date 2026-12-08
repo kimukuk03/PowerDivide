@@ -6,7 +6,7 @@ import type { Terrain } from './terrain';
 import { PropBuilder, shade, type LocalBox, type Piece, type PropAnim, type PropBuildFn } from './env/builder';
 import { SLUM_BUILDERS, SLUM_COLLIDERS } from './env/slumProps';
 import { CITY_BUILDERS, CITY_COLLIDERS } from './env/cityProps';
-import { SANCTUM_BUILDERS, SANCTUM_COLLIDERS } from './env/sanctumProps';
+import { SANCTUM_ANIMS, SANCTUM_BUILDERS, SANCTUM_COLLIDERS } from './env/sanctumProps';
 
 /**
  * Phase 5 set dressing (factories, city blocks, pipes, tanks, pylons, generators, the final
@@ -35,6 +35,8 @@ import { SANCTUM_BUILDERS, SANCTUM_COLLIDERS } from './env/sanctumProps';
  * sanctum). Some kinds collide only partly (COLLIDERS: columns, crane legs, balcony towers), and
  * some request an animation (conveyors / beltRemains / beltPlates cargo, furnace glow, crane
  * trolley, press ram) returned by buildProps and played by env/runtime.ts.
+ * Phase 8: sanctum kinds may request several animated pieces (SANCTUM_ANIMS: hook rails, conduit
+ * pulses, disassembly arms, core lifts, plate press rams).
  */
 export function buildProps(world: THREE.Group, terrain: Terrain, props: PropDef[]): PropAnim[] {
   // Phase 6.1: one lit + one glow material shared by every prop mesh of the run (the occlusion
@@ -64,6 +66,8 @@ export function buildProps(world: THREE.Group, terrain: Terrain, props: PropDef[
     }
     const anim = animOf(p);
     if (anim) anims.push(anim);
+    const more = SANCTUM_ANIMS[p.kind];
+    if (more) anims.push(...more(p));
     if (!p.collide) continue;
     const custom = COLLIDERS[p.kind];
     if (custom) {
@@ -99,6 +103,8 @@ const OCCLUDER_KINDS = new Set([
   'shacks', 'walkway', 'stall', 'machineArm', 'watchtower', 'truck', 'press', 'crane', 'smelter',
   'colonnade', 'terrace', 'monument', 'tower', 'arch', 'pillar', 'naveWall', 'balcony', 'furnace',
   'disassembly', 'coreRig', 'crucible', 'cutter',
+  // Phase 8
+  'screenWall', 'sanctumGate', 'checkGate', 'watchPlatform', 'hookRail', 'platePress',
 ]);
 
 function isOccluder(p: PropDef) {

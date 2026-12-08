@@ -4,8 +4,10 @@ import { buildPartModel, type LegsOut, type PartModel } from './partModels';
 import { angleDiff, clamp, dampAngle, disposeObject, easeOut, lerp } from '../core/utils';
 import {
   DEFAULT_LOOK, NO_ACTION, guardRaise, newArmPose, newBackDrive,
-  type ArmDrive, type ArmPose, type BackDrive, type BackUpdate, type HeatState, type PartSkin, type RigAction, type RigFxSink, type RobotLook, type Stance,
+  type ArmDrive, type ArmPose, type BackDrive, type BackUpdate, type BodyAnimator, type BodyBuild, type HeatState, type PartSkin, type RigAction, type RigClip,
+  type RigFxSink, type RobotLook, type SocketLayout, type Stance,
 } from './contract';
+import { buildSpecialBody } from './models/boss';
 import { SOCKET_LAYOUT } from './layout';
 import { buildBody, type Manipulator } from './models/body';
 import { ArmorDamage } from './armorDamage';
@@ -133,6 +135,15 @@ export class RobotRig {
   readonly drives: Record<ArmSlot, ArmDrive>;
   readonly poses: Record<ArmSlot, ArmPose> = { armL: newArmPose(), armR: newArmPose() };
   hipHeight = SOCKET_LAYOUT.hipHeight;
+  /** Phase 8: socket layout of this body (special bodies move the sockets). */
+  readonly layout: SocketLayout;
+  /** Phase 8: named clip the boss brain plays (contract.ts RigClip); null = idle / normal driving. */
+  clip: RigClip | null = null;
+  /** Phase 8: special body state values (e.g. sovereign coat: 1 worn, 0 shed). Animator reads them. */
+  readonly bodyState: Record<string, number> = {};
+  /** Phase 8: special body extra nodes (BodyBuild.fx). */
+  readonly bodyFx: Record<string, THREE.Object3D>;
+  private animator: BodyAnimator | null;
   private emissives: EmissiveEntry[] = [];
   private coreMat: THREE.MeshStandardMaterial;
   private coreBase = new THREE.Color();
@@ -181,15 +192,20 @@ export class RobotRig {
 
   constructor(opts: { bodyColor: number; eyeColor: number; scale?: number; look?: Partial<RobotLook> }) {
     this.look = { ...DEFAULT_LOOK, ...opts.look, bodyColor: opts.bodyColor, eyeColor: opts.eyeColor };
-    const bm = buildBody(this.look);
+    const bm: BodyBuild = (this.look.body && buildSpecialBody(this.look)) || buildBody(this.look);
     this.coreMat = bm.coreMat;
     this.manipulator = bm.manipulator;
+    this.animator = bm.animator ?? null;
+    this.bodyFx = bm.fx ?? {};
+    const L = { ...SOCKET_LAYOUT, ...bm.layout };
+    this.layout = L;
+    this.hipHeight = L.hipHeight;
 
     // --- upper body ---
-    this.upper.position.y = SOCKET_LAYOUT.hipHeight;
+    this.upper.position.y = L.hipHeight;
     this.upper.add(this.spine);
     this.spine.add(bm.torso);
-    this.neck.position.copy(SOCKET_LAYOUT.head);
+    this.neck.position.copy(L.head);
     this.neck.add(this.head);
     this.head.add(bm.head);
     this.spine.add(this.neck);
@@ -210,11 +226,11 @@ export class RobotRig {
     const legsMount = new THREE.Group();
     this.legs.add(legsMount);
     this.sockets = {
-      armL: mkSocket(SOCKET_LAYOUT.armL, 0.1),
-      armR: mkSocket(SOCKET_LAYOUT.armR, -0.1),
-      extra: mkSocket(SOCKET_LAYOUT.back, 0),
+      armL: mkSocket(L.armL, 0.1),
+      armR: mkSocket(L.armR, -0.1),
+      extra: mkSocket(L.back, 0),
       legs: { socket: this.legs, pivot: this.legs, mount: legsMount, model: null, partId: null },
-      core: mkSocket(SOCKET_LAYOUT.core, 0),
+      core: mkSocket(L.core, 0),
     };
     this.drives = {
       armL: { style: 'jab', angle: REST_ANGLE.jab, side: 1, limp: false, time: 0 },
@@ -277,7 +293,7 @@ export class RobotRig {
       if (slot === 'legs') this.legsKind = def.legs?.kind ?? 'biped';
       if (slot === 'core') this.coreGlow = model.glow[0] ?? null;
     }
-    if (slot === 'legs') this.hipHeight = s.model?.hipHeight ?? SOCKET_LAYOUT.hipHeight;
+    if (slot === 'legs') this.hipHeight = s.model?.hipHeight ?? this.layout.hipHeight;
     else if (slot === 'armL' || slot === 'armR') {
       this.moveHeldTo(slot);
       this.setArmAngle(slot, REST_ANGLE[this.armStyle(slot)]);
@@ -371,7 +387,10 @@ export class RobotRig {
     const s = this.sockets[slot];
     const d = this.drives[slot];
     const pose = solveArmPose(d, this.poses[slot]);
-    if (!d.limp) applyStanceArm(this, slot, pose);
+    if (!d.limp) {
+      applyStanceArm(this, slot, pose);
+      this.animator?.arm?.(this, slot, pose);
+    }
     s.pivot.rotation.set(pose.shoulderPitch, pose.shoulderYaw, d.side * 0.1 + pose.shoulderRoll);
     const arm = s.model?.arm;
     if (arm) {
@@ -498,6 +517,11 @@ export class RobotRig {
       back.update(u);
     }
     this.updateOverdriveFx(dt);
+    // Phase 8: special body animator (boss clips; re-applies the arms so clip poses win)
+    if (this.animator && !this.limp) {
+      this.animator.body?.(this, dt);
+      if (this.animator.arm) { this.applyArm('armL', 0); this.applyArm('armR', 0); }
+    }
 
     this.flash = Math.max(0, this.flash - dt * 6);
     for (const e of this.emissives) {

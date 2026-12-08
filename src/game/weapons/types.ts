@@ -65,6 +65,8 @@ export interface WeaponOwner {
   lunge?(speed: number): void;
   /** Phase 6.1: the weapon just overheated (feedback). */
   onOverheat?(slot: ArmSlot): void;
+  /** Phase 8: heavy-shot recoil pushes the body back (m/s along -dir, scaled by the legs). */
+  recoil?(dir: THREE.Vector3, speed: number): void;
 }
 
 export type EffectiveWeapon = WeaponStats & { partId: string; partName: string };

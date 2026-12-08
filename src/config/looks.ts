@@ -1,4 +1,4 @@
-import type { HeadKind, Outfit, RobotLook, Tier, TorsoKind } from '../robot/contract';
+import type { BodyKind, HeadKind, Outfit, RobotLook, Tier, TorsoKind } from '../robot/contract';
 
 /**
  * Phase 6: visual identity per robot type (no stats). Head = role, torso = build class,
@@ -12,6 +12,7 @@ export interface RoleLook {
   tier: Tier;
   paint?: number;
   outfit?: Outfit;
+  body?: BodyKind;
 }
 
 export const PLAYER_LOOK: RoleLook = { head: 'worker', torso: 'std', tier: 'lower' };
@@ -37,6 +38,10 @@ export const ROLE_LOOKS: Record<string, RoleLook> = {
   vigilante: { head: 'sentinel', torso: 'std', tier: 'lower', outfit: 'vigilante', paint: 0xe8e8e0 },
   laborer: { head: 'worker', torso: 'heavy', tier: 'mid', outfit: 'laborer', paint: 0xe0a020 },
   citizen: { head: 'crest', torso: 'light', tier: 'upper', outfit: 'citizen', paint: 0xc8a050 },
+  // Phase 8: special bodies (models/boss/*); head / torso are ignored by special body builders
+  purge_captain: { head: 'heavy', torso: 'heavy', tier: 'mid', body: 'purge', paint: 0xff7a30 },
+  royal_guard: { head: 'sentinel', torso: 'light', tier: 'upper', body: 'royal', paint: 0xd8b060 },
+  sovereign: { head: 'crest', torso: 'light', tier: 'upper', body: 'sovereign', paint: 0xd8b060 },
 };
 
 export function lookFor(typeId: string | null, bodyColor: number, eyeColor: number): RobotLook {

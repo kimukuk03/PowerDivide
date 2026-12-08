@@ -21,6 +21,8 @@ interface LaserState {
   onTarget: number;
   sinceHit: number;
   tick: number;
+  /** Phase 8 charge-up (laser.charge): seconds held; the beam starts at `charge`. */
+  chg: number;
 }
 
 const C_LOW = new THREE.Color(0xff2a5a);   // pink-red at x1
@@ -33,7 +35,7 @@ const tmpC2 = new THREE.Color();
 
 function st(arm: ArmRuntime): LaserState {
   const s = arm.state as Partial<LaserState>;
-  if (s.mul === undefined) Object.assign(s, { mul: 1, target: null, onTarget: 0, sinceHit: 99, tick: 0 });
+  if (s.mul === undefined) Object.assign(s, { mul: 1, target: null, onTarget: 0, sinceHit: 99, tick: 0, chg: 0 });
   return s as LaserState;
 }
 
@@ -47,10 +49,30 @@ export const laser: WeaponBehavior = {
     s.tick++;
 
     let hitEnemy: Enemy | null = null;
+    const chargeT = L.charge ?? 0;
+    if (ctx.trigger && s.chg < chargeT) {
+      // Phase 8: charge-up -- no beam yet, the lens swells and hums (what you see is what will hit)
+      s.chg += dt;
+      ctx.owner.spend((w.energyPerSec ?? 0) * dt * 0.5);
+      ctx.game.effects.hideBeam(arm);
+      const lens = ctx.owner.rig.model(ctx.slot)?.fx?.lens;
+      const k = Math.min(1, s.chg / chargeT);
+      if (lens) lens.scale.setScalar(1 + k * 1.6 + Math.random() * 0.1);
+      if (s.tick % 4 === 0) {
+        const { from } = muzzleAndDir(ctx);
+        ctx.game.effects.glint(from, 0xffb0d0, 0.1 + 0.25 * k, 0.07);
+      }
+      if (s.tick % 10 === 0) ctx.game.audio.play('laser', 0.08, 0.3 + 0.4 * k, 0.6 + 0.8 * k);
+      if (s.chg >= chargeT) {
+        hitEnemy = fire(ctx, s, L, L.burst ?? 0); // opening pulse
+      }
+      return armAngle(w.style, null, arm.sinceStrike);
+    }
     if (ctx.trigger) {
       ctx.owner.spend((w.energyPerSec ?? 0) * dt);
       hitEnemy = fire(ctx, s, L);
     } else {
+      s.chg = 0;
       ctx.game.effects.hideBeam(arm);
     }
 
@@ -84,6 +106,7 @@ export const laser: WeaponBehavior = {
   },
   stop(ctx) {
     ctx.game.effects.hideBeam(ctx.arm);
+    (ctx.arm.state as Partial<LaserState>).chg = 0;
     ctx.arm.active = false;
     const lens = ctx.owner.rig.model(ctx.slot)?.fx?.lens;
     if (lens) lens.scale.setScalar(1);
@@ -91,7 +114,7 @@ export const laser: WeaponBehavior = {
 };
 
 /** Traces, applies damage for this step, draws the beam. Returns the enemy hit (if any). */
-function fire(ctx: WeaponCtx, s: LaserState, L: { rampTime: number; maxMul: number; resetDelay: number }): Enemy | null {
+function fire(ctx: WeaponCtx, s: LaserState, L: { rampTime: number; maxMul: number; resetDelay: number }, pulse = 0): Enemy | null {
   const { game: g, owner, w, dt, arm } = ctx;
   const { from, dir } = muzzleAndDir(ctx);
 
@@ -124,6 +147,14 @@ function fire(ctx: WeaponCtx, s: LaserState, L: { rampTime: number; maxMul: numb
 
   const end = from.clone().addScaledVector(dir, dist);
   const dps = w.damage * mul;
+  if (pulse > 0) {
+    // Phase 8 opening pulse after the charge: one hard hit + a thick flash along the real beam line
+    if (enemy) enemy.takeDamage(pulse, dir, w.knockback * 0.3, g.player, { kind: 'beam', pierce: 0.3 });
+    g.effects.flash(end, 0xffd0e0, 0.7, 0.08);
+    g.effects.sparks(end, 14, 0xffa0c0, 8);
+    g.audio.play('heavyHit', 0.05, 0.8, 1.4);
+    g.camera.addShake(0.05);
+  }
   if (enemy) {
     enemy.takeDamage(dps * dt, dir, w.knockback * dt, g.player, BEAM_HIT);
   } else if (box && box.kind === 'debris') {

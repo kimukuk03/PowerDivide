@@ -468,7 +468,9 @@ function upperArmor(torso: THREE.Group, pal: Palette, key: string, D: TorsoDims,
     const id = sx > 0 ? 'chest.L' : 'chest.R';
     plate(torso, pal, `${ok}:${id}`, V(sx * half * 0.5, ym, zf * 0.3), { id, region: 'torso', zone: 'chest', order: 0 }, (b) => {
       // sculpted pectoral shell (higher, narrower at the bottom) + flank shell + keel half + glow line
-      b.add('armor', ell(), sx * half * 0.44, ym + 0.07, 0.0, 0.28, -sx * 0.15, -sx * 0.18, true, half * 0.5, H * 0.46, zf * 0.82);
+      b.add('armor', ell(), sx * half * 0.46, ym + 0.07, 0.0, 0.28, -sx * 0.15, -sx * 0.18, true, half * 0.55, H * 0.52, zf * 0.88);
+      // silver collar-bone ridge along the top edge of the pectoral (bold read from the game camera)
+      b.add('armor2', bbox(half * 0.7, 0.045, 0.07, 0.015), sx * half * 0.46, y1 - 0.04, zf * 0.55, 0.35, 0, -sx * 0.12);
       b.add('armor2', ell(12, 8), sx * (half - 0.1), ym - 0.06, -0.06, 0, 0, sx * 0.16, true, 0.11, H * 0.46, zf * 0.7);
       b.add('rust', box(half * 0.6, 0.014, 0.03), sx * half * 0.44, ym - H * 0.06, zf * 0.72, 0.28, -sx * 0.3, -sx * 0.1, false); // pec edge inlay
       b.add('rust', prism([[-0.02, 0], [0.06, 0.02], [0.06, H * 0.72], [-0.02, H * 0.82]], 0.045), sx * 0.03, y0 + 0.0, zf * 0.62);
@@ -493,15 +495,19 @@ function upperArmor(torso: THREE.Group, pal: Palette, key: string, D: TorsoDims,
     const at = V(j.x + sx * 0.06, j.y + 0.1, 0);
     plate(torso, pal, `${ok}:${id}`, at, { id, region: 'torso', zone: 'shoulder', order: sx > 0 ? 0 : 1 }, (b) => {
       const d = D.padD;
-      // sleek layered pauldron: dome cap over the joint + two cascading lames down the outside
-      b.add('armor', ell(16, 10), j.x + sx * 0.05 * ps, j.y + 0.1 * ps, 0, 0, 0, -sx * 0.32, true, 0.2 * ps, 0.12 * ps, d * 0.5);
-      b.add('rust', box(0.03, 0.03, d * 0.86), j.x + sx * 0.05 * ps, j.y + 0.215 * ps, 0, 0, 0, -sx * 0.32, false); // graphite ridge
-      b.add('armor2', ell(14, 8), j.x + sx * 0.17 * ps, j.y - 0.02 * ps, 0, 0, 0, -sx * 0.85, true, 0.16 * ps, 0.05 * ps, d * 0.46);
-      b.add('armor', ell(14, 8), j.x + sx * 0.22 * ps, j.y - 0.13 * ps, 0, 0, 0, -sx * 1.15, true, 0.12 * ps, 0.04 * ps, d * 0.42);
-      b.add('rust', torus(1, 0.014, 4, 20), j.x + sx * 0.17 * ps, j.y - 0.02 * ps, 0, Math.PI / 2, -sx * 0.85, 0, false, 0.16 * ps, d * 0.46, 1);
-      if (kind === 'heavy') b.add('armor2', ell(14, 8), j.x + sx * 0.25 * ps, j.y - 0.24 * ps, 0, 0, 0, -sx * 1.35, true, 0.11 * ps, 0.04 * ps, d * 0.4);
-      b.add('paint', box(0.05, 0.012, d * 0.66), j.x + sx * 0.08 * ps, j.y + 0.2 * ps, 0, 0, 0, -sx * 0.32, false);
-      padMarks(b, o, sx, V(j.x + sx * 0.05 * ps, j.y + 0.21 * ps, 0), d);
+      // bold layered pauldron (Phase 8): broad white dome over the joint with a silver flange rim and
+      // raised crest, two silver / white lames cascading down the outside
+      const cx = j.x + sx * 0.06 * ps, cy = j.y + 0.1 * ps;
+      b.add('armor', ell(16, 10), cx, cy, 0, 0, 0, -sx * 0.3, true, 0.27 * ps, 0.16 * ps, d * 0.56);
+      b.add('armor2', torus(1, 0.022, 4, 22), cx, cy - 0.01 * ps, 0, Math.PI / 2, -sx * 0.3, 0, false, 0.272 * ps, d * 0.565, 1);
+      b.add('armor2', bbox(0.06 * ps, 0.05 * ps, d * 0.92, 0.015), cx - sx * 0.045 * ps, cy + 0.15 * ps, 0, 0, 0, -sx * 0.3); // crest
+      b.add('rust', box(0.025, 0.02, d * 0.96), cx - sx * 0.045 * ps, cy + 0.18 * ps, 0, 0, 0, -sx * 0.3, false); // graphite ridge line
+      b.add('armor2', ell(14, 8), j.x + sx * 0.23 * ps, j.y - 0.04 * ps, 0, 0, 0, -sx * 0.85, true, 0.2 * ps, 0.06 * ps, d * 0.52);
+      b.add('armor', ell(14, 8), j.x + sx * 0.29 * ps, j.y - 0.17 * ps, 0, 0, 0, -sx * 1.15, true, 0.15 * ps, 0.05 * ps, d * 0.47);
+      b.add('rust', torus(1, 0.014, 4, 20), j.x + sx * 0.23 * ps, j.y - 0.04 * ps, 0, Math.PI / 2, -sx * 0.85, 0, false, 0.2 * ps, d * 0.52, 1);
+      if (kind === 'heavy') b.add('armor2', ell(14, 8), j.x + sx * 0.33 * ps, j.y - 0.29 * ps, 0, 0, 0, -sx * 1.35, true, 0.13 * ps, 0.045 * ps, d * 0.43);
+      b.add('paint', box(0.05, 0.012, d * 0.7), cx + sx * 0.07 * ps, cy + 0.13 * ps, 0, 0, 0, -sx * 0.3, false);
+      padMarks(b, o, sx, V(cx - sx * 0.04 * ps, cy + 0.17 * ps, 0), d);
     });
   }
 

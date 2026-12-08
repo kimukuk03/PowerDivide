@@ -51,4 +51,6 @@ function fire(ctx: WeaponCtx) {
   kickTool(ctx.owner.rig.model(ctx.slot));
   g.audio.play('cannonShot');
   g.camera.addShake(0.05);
+  // Phase 8: the heavy shell kicks the shooter back a step
+  ctx.owner.recoil?.(dir, 3.2);
 }

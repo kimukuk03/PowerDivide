@@ -1,6 +1,12 @@
 // Global tuning values. Every gameplay number that is not part- or enemy-specific lives here.
 
 export const BALANCE = {
+  /**
+   * Phase 8 generic stagger (normal NPCs): heavy hits build poise damage (frame dmg + 30 % of the hit,
+   * x kind multiplier); past `threshold` x max(1, mass / refMass) the robot loses its windup and stands
+   * for `time` s; `cooldown` prevents stun-locks. Bullets barely count.
+   */
+  stagger: { threshold: 22, refMass: 30, time: 0.4, cooldown: 1.8, slamMul: 1.7, blastMul: 0.8, otherMul: 0.2, comboMul: 1.3 },
   battery: {
     /** Legacy fallback max; Phase 6.1: the player's max = their core's capacity (config/parts.ts cores). */
     max: 100,
