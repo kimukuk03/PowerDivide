@@ -400,14 +400,23 @@ function hood(g: THREE.Group, pal: Palette, k: string) {
     b.hinge(0.035, 0.27, 0, 0.2, -0.02, 'frame', 'inner');
     b.hose('rubber', [V(0.05, 0.12, 0.12), V(0.12, 0.06, 0.05), V(0.1, 0.0, -0.06)], 0.014, 6);
   });
-  // cloth cowl: peaked shell open at the face, dark lining, drape falling onto the shoulders
+  // cloth hood (Phase 8): closed rounded crown with a soft brim over the lens (no pole cut, no peak:
+  // the old wedge-cut shell + cone read as animal ears), open sides falling to a wrapped scarf
   plate(g, pal, k + ':hood', V(0, 0.3, -0.04), tag('head.hood', 1), (b) => {
-    b.add('cloth', openShell(0.62), 0, 0.24, -0.02, 0.12, 0, 0, true, 0.21, 0.27, 0.23);
-    b.add('inner', openShell(0.66), 0, 0.24, -0.02, 0.12, 0, 0, false, -0.195, 0.255, 0.215); // lining (mirrored = inward)
-    b.add('cloth', new THREE.ConeGeometry(0.1, 0.2, 8), 0, 0.5, -0.11, -0.7, 0, 0.12); // limp peak
-    b.add('cloth2', torus(0.16, 0.028, 5, 12, Math.PI * 1.25), 0, 0.27, 0.13, 0.25, 0, Math.PI * 0.375, false, 1, 1.25, 1); // folded rim
+    const crown = (r: number) => new THREE.SphereGeometry(r, 14, 5, 0, Math.PI * 2, 0, Math.PI * 0.36);
+    const side = (open: number) => new THREE.SphereGeometry(1, 14, 4, Math.PI / 2 + open, Math.PI * 2 - open * 2, Math.PI * 0.34, Math.PI * 0.3);
+    b.add('cloth', crown(1), 0, 0.23, -0.03, 0.22, 0, 0, true, 0.215, 0.26, 0.24);
+    b.add('inner', crown(1), 0, 0.23, -0.03, 0.22, 0, 0, false, -0.2, 0.245, 0.225); // lining (mirrored = inward)
+    b.add('cloth', side(0.75), 0, 0.23, -0.03, 0.12, 0, 0, true, 0.215, 0.27, 0.24);
+    b.add('inner', side(0.78), 0, 0.23, -0.03, 0.12, 0, 0, false, -0.2, 0.255, 0.225);
+    b.add('cloth2', torus(0.17, 0.026, 5, 12, Math.PI * 0.9), 0, 0.33, 0.1, 0.55, 0, Math.PI * 0.05, false, 1.1, 0.55, 1); // rolled brim
+    b.add('cloth', sph(1, 8, 5), 0, 0.3, -0.24, 0.5, 0, 0, true, 0.13, 0.11, 0.06); // soft fold at the back
+    // wrapped scarf round the neck + hanging tail; back drape onto the shoulders
+    b.add('cloth2', torus(0.15, 0.045, 6, 14), 0, 0.07, 0.0, Math.PI / 2, 0, 0, false, 1.05, 1, 1);
+    b.add('cloth2', torus(0.14, 0.035, 6, 14), 0, 0.11, 0.01, Math.PI / 2 + 0.15, 0, 0, false, 1, 1, 1);
+    b.add('cloth2', prism([[0.0, 0.02], [0.05, 0.0], [0.07, -0.22], [0.02, -0.24]], 0.08, 0.006), 0.09, 0.04, 0.11, 0, 0, 0.18);
     b.add('cloth', prism([[0.06, 0.02], [-0.22, 0.06], [-0.3, -0.16], [0.02, -0.12]], 0.46, 0.008), 0, 0.12, -0.04);
-    b.add('cloth2', box(0.1, 0.09, 0.012), 0.15, 0.32, 0.06, 0, 0.9, 0.2, false); // stitched patch
+    b.add('cloth2', box(0.1, 0.09, 0.012), 0.15, 0.33, 0.04, 0, 0.9, 0.2, false); // stitched patch
   });
   // scrap half-mask under the lens (metal)
   plate(g, pal, k + ':mask', V(0, 0.13, 0.1), tag('head.mask', 0), (b) => {
