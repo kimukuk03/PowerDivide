@@ -272,6 +272,27 @@ const purgeProps: PropDef[] = [
   { kind: 'vista', x: 12, z: 226, w: 7, d: 1.4, h: 3, collide: true },
 ];
 
+// ---------------------------------------------------------------- Phase 9 cutscene stage (start pocket)
+// Opening / ending happen around the start. VANTAGE_PILE: a high scrap pile against the south fence
+// right behind the (13,245) junk stack (they read as one stepped heap); a flung robot lands on its flat
+// top slab (y = h) and looks down on the start yard. COLLECTION_LANE: the collection vehicle's path
+// from the start yard north (x 0) then east (z 203.5) to the truck lane (x 45) - kept clear of
+// colliders, marked with tyre tracks. Dead street lamps (supplyLamp) light up when the supply opens.
+export const VANTAGE_PILE = { x: 13, z: 248.25, w: 8, d: 3.5, h: 5 };
+export const COLLECTION_LANE = [{ x: 0, z: 247 }, { x: 0, z: 203.5 }, { x: 45, z: 203.5 }, { x: 45, z: 110 }];
+const stageProps: PropDef[] = [
+  { kind: 'scrapMountain', ...VANTAGE_PILE, collide: true },
+  { kind: 'tracks', x: 0, z: 225, w: 42, d: 2.4, rot: PI / 2 },
+  { kind: 'tracks', x: 22.5, z: 203.5, w: 45, d: 2.4 },
+  { kind: 'supplyLamp', x: -4, z: 243.5, rot: 0 },
+  { kind: 'supplyLamp', x: 4, z: 229, rot: PI },
+  { kind: 'supplyLamp', x: -4, z: 216, rot: 0 },
+  { kind: 'supplyLamp', x: 4.2, z: 207, rot: PI },
+  { kind: 'supplyLamp', x: 16, z: 200.8, rot: PI / 2 },
+  { kind: 'supplyLamp', x: 30, z: 206.2, rot: -PI / 2 },
+  { kind: 'supplyLamp', x: 10.4, z: 244.8, h: 4.6, rot: PI },
+];
+
 // ---------------------------------------------------------------- danger alleys (x -50..-4, z 108..146)
 // Taller, darker blocks with 4 m lanes (x -44 / -31 / -18.5 / -6, z 139 / 127 / 115), two gang yards.
 // (4 m: narrow for the camera, but wide enough for the NPC nav grid's 0.6 m clearance.)
@@ -703,9 +724,9 @@ const PILLAR_RING = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => {
 
 const plantProps: PropDef[] = [
   // floors: pale stone, gold inlays, a white runner up the approach
-  { kind: 'paving', x: 0, z: -96, w: 16, d: 20, color: 0xd2d6dc },
+  { kind: 'paving', x: 0, z: -96, w: 16, d: 20, color: 0x9c958c },
   { kind: 'inlay', x: 0, z: -97, w: 20, d: 5, rot: PI / 2 },
-  { kind: 'paving', x: 0, z: -133, w: 46, d: 32, color: 0xc8ccd2 },
+  { kind: 'paving', x: 0, z: -133, w: 46, d: 32, color: 0x625a52 },
   { kind: 'inlay', x: 0, z: -133, w: 30 },
   // outer nave walls (tall, white, pilasters + slit windows)
   { kind: 'naveWall', x: -48.6, z: -127.5, w: 84, h: 11, d: 1.4, rot: PI / 2, collide: true },
@@ -718,18 +739,22 @@ const plantProps: PropDef[] = [
   // (1) collected bodies arrive hanging from a hook rail through the south wall, dropped on the belt
   { kind: 'hatch', x: -40, z: -85, w: 2.6, d: 1.2, h: 5.2 },
   { kind: 'hookRail', x: -40, z: -91, w: 10, h: 5.2, rot: PI / 2 },
-  { kind: 'beltRemains', x: -40, z: -124, w: 64, d: 1.4, rot: PI / 2, collide: true },
+  // Phase 9: the main belt (z -92..-156) is split by stage: whole bodies -> opened frames (core still
+  // inside) after the disassembly rigs -> empty hulls after the core lift (same footprint as before)
+  { kind: 'beltRemains', x: -40, z: -102, w: 20, d: 1.4, rot: PI / 2, collide: true },
+  { kind: 'beltFrames', x: -40, z: -124.5, w: 25, d: 1.4, rot: PI / 2, collide: true },
+  { kind: 'beltHulls', x: -40, z: -146.5, w: 19, d: 1.4, rot: PI / 2, collide: true },
   // (2) disassembly rigs straddle the belt: cutting arms split the bodies, limbs leave on a side belt
   { kind: 'disassembly', x: -40, z: -99, w: 8, d: 4, h: 6.5, rot: PI / 2, collide: true },
   { kind: 'disassembly', x: -40, z: -109, w: 8, d: 4, h: 6.5, rot: PI / 2, collide: true },
-  { kind: 'beltRemains', x: -34, z: -104, w: 8, d: 1.2, collide: true },
+  { kind: 'beltLimbs', x: -34, z: -104, w: 8, d: 1.2, collide: true },
   { kind: 'partsPile', x: -28.4, z: -104, w: 2.4, d: 2, h: 1.1, collide: true },
   // (3) core recovery: glowing cores are lifted out into the rig; energy pulses run to the balcony
   { kind: 'coreRig', x: -34, z: -137, w: 5, d: 6, h: 5.5, rot: PI, collide: true },
   { kind: 'conduit', x: -31, z: -144.5, w: 11, rot: PI / 2 },
   { kind: 'conduit', x: -23.25, z: -150, w: 15.5, h: 5.6 },
   // (4) armour and frames go into the furnace
-  { kind: 'beltRemains', x: -24.25, z: -158.75, w: 31.5, d: 1.4, collide: true },
+  { kind: 'beltHulls', x: -24.25, z: -158.75, w: 31.5, d: 1.4, collide: true },
   // (5) clean white armour plates leave the furnace, are stamped and stacked
   { kind: 'beltPlates', x: 24.25, z: -158.75, w: 31.5, d: 1.4, collide: true },
   { kind: 'beltPlates', x: 40, z: -124, w: 64, d: 1.4, rot: -PI / 2, collide: true },
@@ -764,8 +789,20 @@ const plantProps: PropDef[] = [
   { kind: 'slagTrough', x: 11, z: -133, w: 1, d: 6, h: 0.8 },
   { kind: 'balcony', x: 0, z: -150, w: 22, d: 4, h: 5.5, collide: true },
   { kind: 'furnace', x: 0, z: -161, w: 15, h: 15, collide: true },
-  // the old control console (no longer the goal) is now a furnace-side control desk
-  { kind: 'console', x: -22, z: -154.5, w: 5, d: 1.6, h: 1.1, collide: true },
+  // Phase 9: high rib arches between the ring pillars (above the gameplay camera: cutscenes / wide
+  // shots), the shrine wall + spires behind the furnace, dormant supply lines from the furnace to the
+  // sanctum exit (they light up when the refinery stops)
+  ...PILLAR_RING.map((p, i) => {
+    const q = PILLAR_RING[(i + 1) % PILLAR_RING.length], dx = q.x - p.x, dz = q.z - p.z;
+    return { kind: 'archSpan', x: (p.x + q.x) / 2, z: (p.z + q.z) / 2, w: Math.hypot(dx, dz), h: 21.6, rot: Math.atan2(-dz, dx) };
+  }),
+  { kind: 'apse', x: 0, z: -169.3, w: 36, h: 26, d: 1.2, collide: true },
+  { kind: 'supplyLine', x: 0, z: -119.5, w: 67, rot: -PI / 2 },
+  { kind: 'supplyLine', x: -11, z: -153, w: 22 },
+  { kind: 'supplyLine', x: 11, z: -153, w: 22, rot: PI },
+  // the old control console (no longer the goal): the furnace control station (Phase 9 ending console;
+  // the operator stands south of the desk at about (-22, -152.4) facing north)
+  { kind: 'controlStation', x: -22, z: -154.5, w: 5, d: 1.6, h: 1.1, collide: true },
   // Phase 6.1 (12.2): the white skyline beyond the north edge (intro / ending camera only)
   { kind: 'skyline', x: 0, z: -215, w: 110 },
 ];
@@ -782,7 +819,7 @@ export const CAMPAIGN_LEVEL: LevelDef = {
     { id: 'c_junk', x: 0, z: 167.5, w: 100, d: 165, color: 0x4e4436 },
     { id: 'c_ind', x: 0, z: 45, w: 100, d: 80, color: 0x3a3c3c },
     { id: 'c_upper', x: 0, z: -40, w: 100, d: 90, color: 0x7a8088 },
-    { id: 'c_plant', x: 0, z: -127.5, w: 100, d: 85, color: 0x9ca2aa },
+    { id: 'c_plant', x: 0, z: -127.5, w: 100, d: 85, color: 0x7e7870 },
     // landmark labels
     { id: 'c_startPlate', x: 3.5, z: 237.5, w: 8, d: 2, color: 0, small: true },
     { id: 'c_purge', x: 30, z: 206, w: 8, d: 4, color: 0, small: true },
@@ -867,7 +904,7 @@ export const CAMPAIGN_LEVEL: LevelDef = {
   decals: [...gateDecals(0, 85, 10), ...gateDecals(0, 5, 10), { kind: 'hazard', x: 45, z: 106, w: 9, d: 1.2 }, { kind: 'hazard', x: 8, z: 106, w: 8, d: 1.2 }],
   junkCount: 300,
   props: [
-    ...livingProps, ...marketProps, ...purgeProps, ...alleyProps, ...checkProps,
+    ...livingProps, ...marketProps, ...purgeProps, ...stageProps, ...alleyProps, ...checkProps,
     ...indProps, ...upProps, ...plantProps,
     ...caps([...startObstacles, ...outerObstacles, ...yardObstacles, ...checkObstacles, ...indObstacles]),
   ],
