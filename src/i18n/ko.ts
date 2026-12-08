@@ -257,6 +257,14 @@ export const KO: Record<string, string> = {
   'boss.move.strike': '근접 일격',
   'boss.armor': '장갑',
   'hud.detailHint': 'F1 상세 정보·조작',
+  // Phase 9 cutscenes: UI only (no story text)
+  'cine.skip': 'Space / Enter 길게 눌러 건너뛰기',
+  'cine.title': 'POWER DIVIDE',
+  'credits.title': 'POWER DIVIDE',
+  'credits.line1': 'OpenGame Game Jam #1',
+  'credits.line2': '기획 · 플레이 검수  kimukuk03',
+  'credits.line3': '개발  Claude Code (Three.js · TypeScript · Vite)',
+  'credits.thanks': '플레이해 주셔서 감사합니다',
 
   // ---- controls (title grid + in-game panel)
   'ctl.title': '조작',

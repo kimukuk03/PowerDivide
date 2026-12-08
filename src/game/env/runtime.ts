@@ -16,6 +16,8 @@ import type { BeltCargo, PropAnim } from './builder';
  */
 export interface EnvRuntime {
   update(dt: number, focus: THREE.Vector3): void;
+  /** Phase 9: see LevelRuntime.setRefinery. */
+  setRefinery?(running: boolean): void;
 }
 
 const SPACING: Record<BeltCargo, number> = { crate: 2.4, remains: 2.1, plate: 1.5, core: 1.6, pulse: 3.2, carcass: 2.6 };

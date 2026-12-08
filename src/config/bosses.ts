@@ -66,5 +66,5 @@ export const SOVEREIGN = {
   gap: [0.6, 1.2] as [number, number],
   stagger: { threshold: 70, window: 2.5, time: 0.8, cooldown: 8 },
   /** Seconds after her death before the campaign clear overlay. */
-  clearDelay: 6,
+  clearDelay: 3,
 };

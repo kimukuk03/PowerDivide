@@ -98,6 +98,7 @@ export class BossDirector {
   private checkpoint: Checkpoint | null = null;
   private clearT = -1;
   private campaign = false;
+  private endingDone = false;
 
   constructor(private game: Game) {}
 
@@ -109,7 +110,7 @@ export class BossDirector {
    */
   cameraFocus(out: THREE.Vector3): THREE.Vector3 | null {
     const s = this.sovereign;
-    if (!s?.alive) return null;
+    if (!s?.alive || this.game.cine.active) return null;
     const b = s.brain as SovereignBrain;
     if (b.intro === 'wait' || b.intro === 'done') return null;
     const p = this.game.player.pos;
@@ -135,6 +136,7 @@ export class BossDirector {
     this.escorts = [];
     this.checkpoint = null;
     this.clearT = -1;
+    this.endingDone = false;
     this.gates = null;
     if (!this.campaign) return;
     this.gates = {
@@ -183,7 +185,10 @@ export class BossDirector {
     if (pb && this.purge?.alive && p.alive && inRect(ENCOUNTERS.purge.arena, p.pos.x, p.pos.z)) {
       if (!pb.isActive) {
         pb.activate();
-        g.hud.banner(t('boss.purge.name'), t('boss.purge.sub'));
+        // Phase 9: first arrival = short recognition cutscene (same captain, same hammer); banner after it
+        const banner = () => g.hud.banner(t('boss.purge.name'), t('boss.purge.sub'));
+        if (!g.cine.seen('midboss')) g.cine.play('midboss', banner);
+        else banner();
       }
       if (!this.checkpoint) this.take('purge');
     }
@@ -200,11 +205,15 @@ export class BossDirector {
     // ---- final boss
     const sb = this.sovereign?.brain as SovereignBrain | undefined;
     if (sb && this.sovereign?.alive && p.alive && this.gates.sanct.open && inRect(ENCOUNTERS.sovereign.arena, p.pos.x, p.pos.z)) {
-      if (sb.intro === 'wait') sb.begin();
+      if (sb.intro === 'wait') {
+        sb.begin();
+        // Phase 9: the entrance is shot by the cinematic camera (her brain keeps running the intro)
+        if (!g.cine.seen('sovereign')) g.cine.play('sovereign');
+      }
       if (!this.checkpoint) this.take('sovereign');
     }
     // her name comes up once she has turned to face the hall (the shed itself stays unobstructed)
-    if (sb && this.sovereign?.alive && !this.sovBanner && (sb.intro === 'stance' || sb.intro === 'descend' || sb.intro === 'done')) {
+    if (sb && this.sovereign?.alive && !this.sovBanner && !g.cine.active && (sb.intro === 'stance' || sb.intro === 'descend' || sb.intro === 'done')) {
       this.sovBanner = true;
       g.hud.banner(t('boss.sovereign.name'), t('boss.sovereign.sub'));
     }
@@ -212,13 +221,16 @@ export class BossDirector {
       this.sovereignDead = true;
       this.checkpoint = null;
       this.clearT = SOVEREIGN.clearDelay;
+      this.endingDone = false;
       // campaign combat ends: the remaining hostiles stand down
       for (const e of g.enemies) if (e.alive && e !== this.sovereign) e.bossEngage(null);
     }
+    // Phase 9: after a short beat the ending cutscene plays; the run is cleared when it ends (or is skipped)
     if (this.clearT > 0) {
       this.clearT -= dt;
-      if (this.clearT <= 0) return true;
+      if (this.clearT <= 0) g.cine.play('ending', () => { this.endingDone = true; });
     }
+    if (this.endingDone) { this.endingDone = false; return true; }
     return false;
   }
 

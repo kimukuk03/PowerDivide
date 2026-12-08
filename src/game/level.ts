@@ -19,6 +19,11 @@ import { t } from '../i18n';
  */
 export interface LevelRuntime {
   update(dt: number, focus: THREE.Vector3): void;
+  /**
+   * Phase 9 (ending): false = the refinery's disassembly arms, collection belts and furnace feed stop
+   * (lights change to the "open supply" state); true = normal running. Optional (env group implements).
+   */
+  setRefinery?(running: boolean): void;
 }
 
 export function buildLevel(world: THREE.Group, terrain: Terrain, L: LevelDef): LevelRuntime | null {

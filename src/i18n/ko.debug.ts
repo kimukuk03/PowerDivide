@@ -64,6 +64,11 @@ export const KO_DEBUG: Record<string, string> = {
 
   // world
   'debug.sec.boss': '보스 (캠페인)',
+  'debug.sec.cine': '컷씬 (Phase 9)',
+  'debug.cine.opening': '오프닝 재생 (시작 지점)',
+  'debug.cine.midboss': '중간 보스 등장 재생',
+  'debug.cine.sovereign': '최종 보스 등장 (입구로 이동 후 진입)',
+  'debug.cine.ending': '엔딩 (최종 보스 즉시 처치)',
   'debug.boss.gotoPurge': '중간 보스 입구로',
   'debug.boss.gotoSov': '최종 보스 입구로 (근위대 제거·관문 개방)',
   'debug.boss.purgeArmor': '중간 보스 장갑 0%',

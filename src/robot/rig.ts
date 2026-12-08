@@ -137,6 +137,12 @@ export class RobotRig {
   hipHeight = SOCKET_LAYOUT.hipHeight;
   /** Phase 8: socket layout of this body (special bodies move the sockets). */
   readonly layout: SocketLayout;
+  /**
+   * Phase 9 cinematic expression (visual only, additive, default 0): head look offsets (rad) and a
+   * smile 0..1 (the head model's child named 'eyes' squints into happy arcs: scale y down, lifted).
+   */
+  readonly expr = { headYaw: 0, headPitch: 0, headRoll: 0, smile: 0 };
+  private eyes: THREE.Object3D | null | undefined;
   /** Phase 8: named clip the boss brain plays (contract.ts RigClip); null = idle / normal driving. */
   clip: RigClip | null = null;
   /** Phase 8: special body state values (e.g. sovereign coat: 1 worn, 0 shed). Animator reads them. */
@@ -523,6 +529,8 @@ export class RobotRig {
       if (this.animator.arm) { this.applyArm('armL', 0); this.applyArm('armR', 0); }
     }
 
+    this.applyExpr();
+
     this.flash = Math.max(0, this.flash - dt * 6);
     for (const e of this.emissives) {
       const hs = this.heatMats.get(e.mat);
@@ -537,6 +545,20 @@ export class RobotRig {
       if (t > 0) tmpColor.lerp(RED, clamp(t, 0, 1));
       if (this.flash > 0) tmpColor.lerp(WHITE, this.flash);
       e.mat.emissive.copy(tmpColor);
+    }
+  }
+
+  private applyExpr() {
+    const x = this.expr;
+    if (!x.headYaw && !x.headPitch && !x.headRoll && !x.smile && !this.eyes) return;
+    this.head.rotation.x += x.headPitch;
+    this.head.rotation.y += x.headYaw;
+    this.head.rotation.z += x.headRoll;
+    if (this.eyes === undefined) this.eyes = this.head.getObjectByName('eyes') ?? null;
+    if (this.eyes) {
+      const k = THREE.MathUtils.clamp(x.smile, 0, 1);
+      this.eyes.scale.y = 1 - 0.7 * k;
+      this.eyes.position.y = (this.eyes.userData.baseY ??= this.eyes.position.y) + 0.012 * k;
     }
   }
 
