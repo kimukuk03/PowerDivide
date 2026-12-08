@@ -295,10 +295,14 @@ export class ArmorDamage {
 
   /** Fraction of plate SLOTS that hold a plate (bulk / coverage). */
   coverage01(): number {
+    if (this.covCache >= 0) return this.covCache;
     let n = 0, k = 0;
     for (const p of this.plates.values()) { n++; if (p.st.present) k++; }
-    return n ? k / n : 0;
+    return (this.covCache = n ? k / n : 0);
   }
+
+  /** Cached coverage01 (the stage getter runs every frame per robot); reset on any plate change. */
+  private covCache = -1;
 
   plateCount(): { present: number; total: number } {
     let n = 0, k = 0;
@@ -331,6 +335,7 @@ export class ArmorDamage {
    */
   absorb(amount: number, hitDirLocal: THREE.Vector3 | null, pierce: number, fx: RigFxSink | null, world: THREE.Object3D | null): ArmorHit {
     const res: ArmorHit = { toFrame: 0, absorbed: 0, broke: 0 };
+    this.covCache = -1;
     if (!this.plateMode || amount <= 0) { res.toFrame = amount; return res; }
     if (hitDirLocal && hitDirLocal.lengthSq() > 1e-6) {
       this.hitDir.copy(hitDirLocal).setY(0);
@@ -378,6 +383,7 @@ export class ArmorDamage {
    */
   weld(donor: RobotLook | null, fx: RigFxSink | null): WeldResult {
     if (!this.plateMode) return null;
+    this.covCache = -1;
     let best: Plate | null = null;
     for (const p of this.plates.values()) {
       if (p.st.present || !isShownParent(p.obj, this.root)) continue;
@@ -422,6 +428,7 @@ export class ArmorDamage {
 
   /** Wreck salvage: hides one present plate (outer first, no debris). Returns its world position or null. */
   takePlate(out: THREE.Vector3): boolean {
+    this.covCache = -1;
     let pick: Plate | null = null;
     for (const p of this.plates.values()) {
       if (!p.st.present || !isShown(p.obj, this.root)) continue;
@@ -501,6 +508,7 @@ export class ArmorDamage {
    * without debris. Plate mode: real state (NPC spawn coverage, debug). Legacy: review look. null = all.
    */
   setCoverage(frac: number | null) {
+    this.covCache = -1;
     this.coverage = frac === null ? null : clamp01(frac);
     const list = [...this.plates.values()].sort((a, b) => DAMAGE.zoneStage[a.tag.zone] - DAMAGE.zoneStage[b.tag.zone]
       || hashStr(a.st.key) % 97 - hashStr(b.st.key) % 97);
@@ -526,6 +534,7 @@ export class ArmorDamage {
 
   // ================================================================ scan / legacy stage look
   rescan() {
+    this.covCache = -1;
     const old = this.plates;
     this.plates = new Map();
     this.upperNode = null;
