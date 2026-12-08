@@ -1,41 +1,80 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { tagArmor, tagFrame, type ArmorTag, type RobotLook } from '../contract';
+import { tagArmor, tagFrame, type ArmorTag, type RobotLook, type Tier } from '../contract';
 
 /**
- * Phase 6 robot body kit (Agent B): per-robot palettes + merged, cached primitive geometry.
+ * Robot body kit: per-robot palettes + merged, cached primitive geometry (Phase 6, Phase 6.1 art pass).
  *
  * Performance model (50+ robots on the campaign map):
- * - A "segment" (frame of one rigid node, or one detachable armour plate) is described by a recipe
- *   that adds primitives to a Bucket. All primitives of one material are merged into ONE mesh, so a
- *   plate is 1-3 draw calls. The merged geometry is cached by a deterministic key and shared by every
- *   robot that uses the same kind / tier / spec.
+ * - A "segment" (frame of one rigid node, one detachable armour plate, or one moving sub-part of a
+ *   tool / back part / core) is described by a recipe that adds primitives to a Bucket. All
+ *   primitives of one material are merged into ONE mesh, so a segment is 1-4 draw calls. The merged
+ *   geometry is cached by a deterministic key (kind / tier / spec) and shared by every robot.
  * - Cached geometries get a no-op `dispose()`: rig.dispose / part swaps call disposeObject(), which
- *   then frees the per-robot MATERIALS (rig flashes emissive per robot) but keeps the shared
- *   geometry alive. No `userData.sharedResources` needed (that flag would also skip the materials).
- * - Materials are created per palette = per robot body / per arm part (never shared across robots,
- *   and never shared between an arm and the torso: the rig tints materials per slot for telegraphs).
+ *   then frees the per-robot MATERIALS but keeps the shared geometry alive.
+ * - Materials are created per palette = per robot body / per part instance (never shared across
+ *   robots: the rig flashes / tints emissives per robot and per slot). Surface wear comes from a few
+ *   module-wide procedural canvas textures (shared; material.dispose() does not free textures).
+ * - Merged geometry gets box-projected UVs in metres (per triangle), so the wear textures have the
+ *   same density on a bolt and on a chest plate.
+ *
+ * Tiers (Phase 6.1): lower = slum scrap (mismatched salvage colours, rust, grime, scratches),
+ * mid = industrial work machines (maintained paint, hazard stripes, oil stains),
+ * upper = clean military (white / silver / grey shells, graphite inlays, role colour as accent).
  */
 
 // ------------------------------------------------------------------ palette
 export type MatKey =
   | 'armor' | 'armor2' | 'rust' | 'frame' | 'inner' | 'rod' | 'trim' | 'paint'
-  | 'eye' | 'glow' | 'lamp';
+  | 'eye' | 'glow' | 'lamp'
+  /** Phase 6.1 art pass: black rubber (hoses, tyres, grips). */
+  | 'rubber'
+  /** Yellow / black hazard stripes (texture). Industrial marking, not repainted by donors. */
+  | 'hazard'
+  /** Part body colour (def.visual.color, tier finish) and part accent paint (def.visual.accent). */
+  | 'part' | 'part2' | 'accent'
+  /** Strong emissive in the part accent colour (laser coils, energy cells). */
+  | 'energy'
+  /** Heated barrel (the rig drives its emissive; one per part instance). */
+  | 'heat';
+
+export interface PaletteOpts {
+  /** Part body colour (tools / back parts / cores / vehicles). Default: look.bodyColor. */
+  part?: number;
+  /** Part accent colour. Default: role paint. */
+  accent?: number;
+}
 
 const WHITE = new THREE.Color(0xffffff);
-const CHAMPAGNE = new THREE.Color(0xeae4d2);
-const RUST = new THREE.Color(0x8c5230);
+const RUST = new THREE.Color(0x8c4a26);
+const UPPER_WHITE = new THREE.Color(0xeef1f4);
+const UPPER_SILVER = new THREE.Color(0xa7afb9);
+const GRAPHITE = new THREE.Color(0x2c3036);
+/** Lower tier: the secondary plates are salvaged from other robots -> a different colour. */
+const SALVAGE = [0x6c6a4c, 0x5b6670, 0x7a4a3a, 0x8f8045, 0x646058, 0x4f5a4a, 0x7a6a58];
 
-/** Lazily created material set for ONE robot body or ONE arm part. */
+/** Short tier code for geometry cache keys. */
+export function tierCode(t: Tier | undefined): 'l' | 'm' | 'u' {
+  return t === 'upper' ? 'u' : t === 'mid' ? 'm' : 'l';
+}
+
+/** Lazily created material set for ONE robot body or ONE part instance. */
 export class Palette {
   readonly up: boolean;
   /** Phase 6.1: industrial tier (between salvaged lower and clean upper). */
   readonly mid: boolean;
+  readonly low: boolean;
+  readonly tier: Tier;
+  /** 'l' | 'm' | 'u' (geometry cache keys). */
+  readonly tk: 'l' | 'm' | 'u';
   private mats = new Map<MatKey, THREE.MeshStandardMaterial>();
-  constructor(readonly look: RobotLook) {
-    this.up = look.tier === 'upper';
-    this.mid = look.tier === 'mid';
+  constructor(readonly look: RobotLook, readonly opts: PaletteOpts = {}) {
+    this.tier = look.tier === 'upper' || look.tier === 'mid' ? look.tier : 'lower';
+    this.up = this.tier === 'upper';
+    this.mid = this.tier === 'mid';
+    this.low = this.tier === 'lower';
+    this.tk = tierCode(this.tier);
   }
 
   get(k: MatKey): THREE.MeshStandardMaterial {
@@ -47,40 +86,189 @@ export class Palette {
     return m;
   }
 
-  /** Lighter secondary armour colour (top faces read on dark floors). */
-  static armor2Color(look: RobotLook) {
+  /** Main armour colour after the tier finish (upper = white shell tinted by the body colour). */
+  static armorColor(look: RobotLook) {
     const c = new THREE.Color(look.bodyColor);
-    return look.tier === 'upper' ? c.lerp(CHAMPAGNE, 0.34) : c.lerp(WHITE, 0.26);
+    return look.tier === 'upper' ? c.lerp(UPPER_WHITE, 0.72) : c;
   }
 
-  /** Role paint; without one: heavy = hazard orange, upper = brass, lower = light armour tone. */
+  /** Secondary armour colour (top faces / layered plates). Lower: a mismatched salvaged colour. */
+  static armor2Color(look: RobotLook) {
+    const c = new THREE.Color(look.bodyColor);
+    if (look.tier === 'upper') return c.lerp(UPPER_SILVER, 0.8);
+    if (look.tier === 'mid') return c.lerp(WHITE, 0.3);
+    return c.lerp(new THREE.Color(SALVAGE[hash(look.bodyColor.toString(16)) % SALVAGE.length]), 0.55).lerp(WHITE, 0.14);
+  }
+
+  /** Role paint; without one: lower = pale armour tone, mid = hazard yellow, upper = body colour accent. */
   static paintColor(look: RobotLook): THREE.ColorRepresentation {
     if (look.paint !== undefined) return look.paint;
-    if (look.head === 'heavy') return 0xe08a1c;
-    return look.tier === 'upper' ? 0xe0b050 : Palette.armor2Color(look).lerp(WHITE, 0.25);
+    if (look.tier === 'mid') return 0xe0a020;
+    if (look.tier === 'upper') {
+      const c = new THREE.Color(look.bodyColor);
+      const hsl = { h: 0, s: 0, l: 0 };
+      c.getHSL(hsl);
+      // grey bodies (warden) take a dimmed eye colour as their accent
+      if (hsl.s < 0.18) return new THREE.Color(look.eyeColor).lerp(GRAPHITE, 0.35);
+      return c.setHSL(hsl.h, Math.min(1, hsl.s * 1.3), THREE.MathUtils.clamp(hsl.l, 0.32, 0.5));
+    }
+    if (look.head === 'heavy') return 0xd08a24;
+    return Palette.armor2Color(look).lerp(WHITE, 0.25);
   }
 
   private make(k: MatKey): THREE.MeshStandardMaterial {
-    const { look, up } = this;
+    const { look, tier } = this;
+    const up = tier === 'upper', mid = tier === 'mid';
+    const wear = wearTex(tier);
     const std = (color: THREE.ColorRepresentation, roughness: number, metalness: number, extra: Partial<THREE.MeshStandardMaterialParameters> = {}) =>
       new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extra });
+    const partCol = new THREE.Color(this.opts.part ?? look.bodyColor);
+    const accent = this.opts.accent ?? Palette.paintColor(look);
     // No env map in the game: keep metalness low or the faces turn black.
     switch (k) {
-      case 'armor': return std(look.bodyColor, up ? 0.42 : 0.74, up ? 0.32 : 0.2);
-      case 'armor2': return std(Palette.armor2Color(look), up ? 0.38 : 0.7, up ? 0.3 : 0.18);
+      case 'armor': return std(Palette.armorColor(look), up ? 0.34 : mid ? 0.58 : 0.82, up ? 0.22 : mid ? 0.28 : 0.2, { map: wear });
+      case 'armor2': return std(Palette.armor2Color(look), up ? 0.3 : mid ? 0.6 : 0.8, up ? 0.45 : 0.22, { map: wear });
       case 'rust': return up
-        ? std(new THREE.Color(look.bodyColor).multiplyScalar(0.62), 0.45, 0.35)
-        : std(new THREE.Color(look.bodyColor).lerp(RUST, 0.5), 0.92, 0.15);
-      case 'frame': return std(up ? 0x6a717c : 0x6e6a63, 0.5, 0.45);
-      case 'inner': return std(up ? 0x2c3038 : 0x302d2a, 0.65, 0.35);
-      case 'rod': return std(0xd0d4d8, 0.28, 0.6);
-      case 'trim': return up ? std(0xe0b050, 0.32, 0.5) : std(0xa2a4a6, 0.5, 0.45);
-      case 'paint': return std(Palette.paintColor(look), up ? 0.36 : 0.75, 0.2);
-      case 'eye': return std(0x151515, 0.4, 0.1, { emissive: look.eyeColor, emissiveIntensity: up ? 2.0 : 1.4 });
-      case 'glow': return std(0x202020, 0.4, 0.1, { emissive: look.eyeColor, emissiveIntensity: up ? 1.1 : 0.5 });
-      case 'lamp': return std(0x303030, 0.4, 0.1, { emissive: 0xfff0c0, emissiveIntensity: up ? 0.9 : 1.1 });
+        ? std(new THREE.Color(look.bodyColor).lerp(GRAPHITE, 0.82), 0.4, 0.4, { map: wear })
+        : mid
+          ? std(new THREE.Color(look.bodyColor).multiplyScalar(0.55), 0.72, 0.3, { map: wear })
+          : std(new THREE.Color(look.bodyColor).lerp(RUST, 0.68), 0.95, 0.12, { map: wearTex('rust') });
+      case 'frame': return std(up ? 0x4e545c : mid ? 0x55585d : 0x5c5852, up ? 0.42 : 0.62, 0.5, { map: up ? null : wear });
+      case 'inner': return std(up ? 0x1c1f24 : mid ? 0x26282b : 0x2b2825, 0.7, 0.35);
+      case 'rod': return std(0xd0d4d8, 0.26, 0.65);
+      case 'trim': return up ? std(0x8d949d, 0.3, 0.65) : mid ? std(0x3c3f44, 0.5, 0.5, { map: wear }) : std(0x9a9a96, 0.55, 0.5, { map: wear });
+      case 'paint': return std(Palette.paintColor(look), up ? 0.32 : mid ? 0.55 : 0.85, 0.2, { map: up ? null : wear });
+      case 'eye': return std(0x151515, 0.4, 0.1, { emissive: look.eyeColor, emissiveIntensity: up ? 2.2 : mid ? 1.6 : 1.3 });
+      case 'glow': return std(0x202020, 0.4, 0.1, { emissive: look.eyeColor, emissiveIntensity: up ? 1.2 : mid ? 0.7 : 0.45 });
+      case 'lamp': return std(0x303030, 0.4, 0.1, { emissive: 0xfff0c0, emissiveIntensity: up ? 0.9 : 1.15 });
+      case 'rubber': return std(0x1e1d1c, 0.92, 0.05);
+      case 'hazard': return std(up ? 0xffffff : mid ? 0xf4f0e8 : 0xb8b0a0, mid ? 0.6 : 0.85, 0.15, { map: wearTex(up || mid ? 'hazard' : 'hazardL') });
+      case 'part': return std(up ? partCol.clone().lerp(UPPER_SILVER, 0.45) : partCol, up ? 0.36 : mid ? 0.58 : 0.78, up ? 0.45 : 0.35, { map: wear });
+      case 'part2': return std(up ? partCol.clone().lerp(UPPER_WHITE, 0.55) : partCol.clone().multiplyScalar(0.72), up ? 0.34 : 0.75, 0.35, { map: wear });
+      case 'accent': return std(accent, up ? 0.38 : mid ? 0.55 : 0.8, 0.25, { emissive: accent, emissiveIntensity: up ? 0.22 : 0.1, map: up ? null : wear });
+      case 'energy': return std(0x301018, 0.4, 0.1, { emissive: accent, emissiveIntensity: up ? 1.6 : 1.1 });
+      case 'heat': return std(0x34363a, 0.5, 0.7, { emissive: 0x000000 });
     }
   }
+}
+
+// ------------------------------------------------------------------ shared wear textures
+type TexKind = Tier | 'rust' | 'hazard' | 'hazardL';
+const TEX = new Map<TexKind, THREE.Texture | null>();
+
+function rng(seed: number) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Tileable 256 px wear map (multiplied with the material colour): grime blotches, rust streaks,
+ * scratches, panel seams, pixel noise. Strength by tier. null outside the browser.
+ */
+export function wearTex(kind: TexKind): THREE.Texture | null {
+  if (TEX.has(kind)) return TEX.get(kind)!;
+  if (typeof document === 'undefined') { TEX.set(kind, null); return null; }
+  const S = 256;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = S;
+  const c = cv.getContext('2d')!;
+  const r = rng(kind.length * 7919 + kind.charCodeAt(0));
+  const P = {
+    lower: { base: '#dcd7cf', blot: 70, blotA: 0.32, streak: 26, scratch: 90, seam: 0, noise: 22 },
+    mid: { base: '#ebe9e5', blot: 34, blotA: 0.2, streak: 6, scratch: 45, seam: 0.22, noise: 12 },
+    upper: { base: '#f7f8f9', blot: 6, blotA: 0.06, streak: 0, scratch: 6, seam: 0.16, noise: 5 },
+    rust: { base: '#d8c4b0', blot: 110, blotA: 0.42, streak: 30, scratch: 20, seam: 0, noise: 30 },
+    hazard: { base: '#000', blot: 14, blotA: 0.15, streak: 0, scratch: 30, seam: 0, noise: 10 },
+    hazardL: { base: '#000', blot: 60, blotA: 0.35, streak: 12, scratch: 70, seam: 0, noise: 24 },
+  }[kind];
+  c.fillStyle = P.base;
+  c.fillRect(0, 0, S, S);
+  if (kind === 'hazard' || kind === 'hazardL') {
+    // 45° yellow / black stripes, period 64 px (tileable)
+    c.fillStyle = '#f0b020';
+    c.fillRect(0, 0, S, S);
+    c.fillStyle = '#1c1c1c';
+    for (let i = -S; i < S * 2; i += 64) {
+      c.beginPath();
+      c.moveTo(i, 0); c.lineTo(i + 32, 0); c.lineTo(i + 32 - S, S); c.lineTo(i - S, S);
+      c.closePath();
+      c.fill();
+    }
+  }
+  // wrap-around drawing helper (keeps the tile seamless)
+  const wrap = (x: number, y: number, rad: number, f: (x: number, y: number) => void) => {
+    for (const ox of [0, -S, S]) for (const oy of [0, -S, S]) {
+      if (x + ox + rad < 0 || x + ox - rad > S || y + oy + rad < 0 || y + oy - rad > S) continue;
+      f(x + ox, y + oy);
+    }
+  };
+  const dirt = kind === 'rust' ? [70, 34, 14] : [46, 38, 30];
+  for (let i = 0; i < P.blot; i++) {
+    const x = r() * S, y = r() * S, rad = 6 + r() * (kind === 'rust' ? 30 : 38), a = P.blotA * (0.3 + r() * 0.7);
+    wrap(x, y, rad, (px, py) => {
+      const gr = c.createRadialGradient(px, py, 0, px, py, rad);
+      gr.addColorStop(0, `rgba(${dirt[0]},${dirt[1]},${dirt[2]},${a})`);
+      gr.addColorStop(1, `rgba(${dirt[0]},${dirt[1]},${dirt[2]},0)`);
+      c.fillStyle = gr;
+      c.fillRect(px - rad, py - rad, rad * 2, rad * 2);
+    });
+  }
+  // rust / oil streaks running down (canvas y down = texture v down on side faces)
+  for (let i = 0; i < P.streak; i++) {
+    const x = r() * S, y = r() * S, len = 20 + r() * 70, w = 1.5 + r() * 4;
+    wrap(x, y + len / 2, len, (px, py) => {
+      const gr = c.createLinearGradient(px, py - len / 2, px, py + len / 2);
+      const col = kind === 'mid' ? '30,28,26' : '110,56,24';
+      gr.addColorStop(0, `rgba(${col},${0.35 + r() * 0.2})`);
+      gr.addColorStop(1, `rgba(${col},0)`);
+      c.fillStyle = gr;
+      c.fillRect(px - w / 2, py - len / 2, w, len);
+    });
+  }
+  // scratches: short bright (bare metal) and dark lines
+  for (let i = 0; i < P.scratch; i++) {
+    const x = r() * S, y = r() * S, len = 4 + r() * 18, a = r() * Math.PI;
+    const light = r() < 0.65;
+    c.strokeStyle = light ? `rgba(255,255,255,${0.35 + r() * 0.35})` : `rgba(20,18,16,${0.25 + r() * 0.3})`;
+    c.lineWidth = light ? 1 : 1.2;
+    wrap(x, y, len, (px, py) => {
+      c.beginPath();
+      c.moveTo(px, py);
+      c.lineTo(px + Math.cos(a) * len, py + Math.sin(a) * len);
+      c.stroke();
+    });
+  }
+  // panel seams (one tile = 0.55 m: seams every ~0.27 m) + rivet dots
+  if (P.seam > 0) {
+    c.fillStyle = `rgba(0,0,0,${P.seam})`;
+    c.fillRect(0, 0, S, 2);
+    c.fillRect(0, 0, 2, S);
+    c.fillStyle = `rgba(0,0,0,${P.seam * 0.6})`;
+    c.fillRect(0, S / 2, S, 1);
+    for (const [x, y] of [[8, 8], [S - 8, 8], [8, S / 2 + 7], [S - 8, S / 2 + 7]]) c.fillRect(x - 1.5, y - 1.5, 3, 3);
+  }
+  // pixel noise
+  const img = c.getImageData(0, 0, S, S);
+  const d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const n = (r() - 0.5) * P.noise;
+    d[i] = Math.max(0, Math.min(255, d[i] + n));
+    d[i + 1] = Math.max(0, Math.min(255, d[i + 1] + n));
+    d[i + 2] = Math.max(0, Math.min(255, d[i + 2] + n));
+  }
+  c.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  TEX.set(kind, tex);
+  return tex;
 }
 
 // ------------------------------------------------------------------ primitives (fresh geometry, mutated by the bucket)
@@ -224,6 +412,7 @@ export function segmentGeo(key: string, origin: THREE.Vector3, recipe: (b: Bucke
     const merged = mergeGeometries(list.map(normalise), false);
     for (const g of list) g.dispose();
     if (!merged) continue;
+    boxUV(merged);
     merged.computeBoundingBox();
     merged.computeBoundingSphere();
     merged.dispose = noop; // shared across robots: never freed by disposeObject
@@ -231,6 +420,30 @@ export function segmentGeo(key: string, origin: THREE.Vector3, recipe: (b: Bucke
   }
   CACHE.set(key, set);
   return set;
+}
+
+/**
+ * Box-projected UVs in metres, chosen per triangle from its face normal (no stretching on curved
+ * primitives, same wear-texture density everywhere). One texture tile = 1 / UV_SCALE m.
+ */
+const UV_SCALE = 1.8;
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _n = new THREE.Vector3();
+function boxUV(g: THREE.BufferGeometry) {
+  const pos = g.attributes.position;
+  const uv = new Float32Array(pos.count * 2);
+  for (let i = 0; i + 2 < pos.count; i += 3) {
+    _a.fromBufferAttribute(pos, i); _b.fromBufferAttribute(pos, i + 1); _c.fromBufferAttribute(pos, i + 2);
+    _n.subVectors(_c, _b).cross(_b.clone().sub(_a));
+    const ax = Math.abs(_n.x), ay = Math.abs(_n.y), az = Math.abs(_n.z);
+    for (let j = 0; j < 3; j++) {
+      const v = j === 0 ? _a : j === 1 ? _b : _c;
+      let u: number, w: number;
+      if (ax >= ay && ax >= az) { u = v.z; w = v.y; } else if (ay >= az) { u = v.x; w = v.z; } else { u = v.x; w = v.y; }
+      uv[(i + j) * 2] = u * UV_SCALE;
+      uv[(i + j) * 2 + 1] = w * UV_SCALE;
+    }
+  }
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
 }
 
 /** Number of cached segment geometries (debug). */
@@ -242,7 +455,7 @@ function instantiate(set: GeoSet, pal: Palette, parent: THREE.Object3D) {
     // Phase 6.1 contract: armour recolouring (donor paint) swaps materials by this key.
     mesh.userData.mk = mk;
     // emissive accents / tiny trims do not need to cast shadows
-    const small = mk === 'eye' || mk === 'glow' || mk === 'lamp' || mk === 'paint';
+    const small = mk === 'eye' || mk === 'glow' || mk === 'lamp' || mk === 'paint' || mk === 'energy' || mk === 'hazard' || mk === 'rod';
     mesh.castShadow = !small;
     mesh.receiveShadow = !small;
     parent.add(mesh);
@@ -267,6 +480,18 @@ export function plate(parent: THREE.Object3D, pal: Palette, key: string, at: THR
   g.position.copy(at);
   instantiate(segmentGeo(key, at, recipe), pal, g);
   tagArmor(g, tag);
+  parent.add(g);
+  return g;
+}
+
+/**
+ * Generic rigid sub-part (moving tool barrel, turret, ...): a group at `at`; recipe coordinates are in
+ * the PARENT's space (like plate(), without an armour tag).
+ */
+export function part(parent: THREE.Object3D, pal: Palette, key: string, at: THREE.Vector3, recipe: (b: Bucket) => void) {
+  const g = new THREE.Group();
+  g.position.copy(at);
+  instantiate(segmentGeo(key, at, recipe), pal, g);
   parent.add(g);
   return g;
 }
