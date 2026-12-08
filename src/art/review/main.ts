@@ -79,7 +79,7 @@ const HEAD_LABEL: Record<HeadKind, string> = {
 };
 const MODE_LABEL: Record<Mode, string> = {
   single: '단일 모델', heads: '역할 머리 비교', legs: '하체 비교', weapons: '무기 조합 비교',
-  armorFrame: '장갑 vs 골격', stages: '손상 단계 0~4', lower: '하층 라인업', upper: '상층 라인업', custom: '캡처 프리셋',
+  armorFrame: '장갑 vs 골격', stages: '손상 단계 0~4', lower: '하층 라인업', mid: '중층 라인업', upper: '상층 라인업', custom: '캡처 프리셋',
 };
 const VIEW_LABEL: Record<View, string> = {
   game: '게임 시점 45°', front: '정면', side: '측면 (왼쪽)', back: '후면', quarter: '쿼터뷰 45°', backq: '후면 쿼터',
