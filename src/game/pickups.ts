@@ -255,7 +255,9 @@ export class Pickups {
     const P = BALANCE.pickups;
     for (const p of this.parts) {
       const wasFlying = p.flying || p.vel.lengthSq() > 1e-4;
+      const wasAir = p.flying;
       p.update(dt);
+      if (wasAir && !p.flying) this.game.audio.playAt('heavyFall', p.group.position, 0.05, 0.8); // Phase 10A: part lands
       if (wasFlying) {
         // keep ejected parts out of walls and inside the map
         const gp = p.group.position;

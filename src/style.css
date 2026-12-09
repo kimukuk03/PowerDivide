@@ -253,3 +253,12 @@ body.cine-on canvas { cursor: none; }
 #cine .cine-skip { position: absolute; right: 24px; bottom: calc(10vh + 14px); color: rgba(240,236,228,0.75); font-size: 13px; opacity: 0; transition: opacity 0.4s; padding-bottom: 4px; }
 #cine .cine-skip.show { opacity: 1; }
 #cine .cine-skip-bar { position: absolute; left: 0; bottom: 0; height: 2px; width: 0; background: #f0ece4; }
+
+/* ---- Phase 10A: sound settings / pause panel (ui/settings.ts) ---- */
+#settings { z-index: 60; }
+#settings .settings-card { min-width: 360px; }
+#settings .settings-grid { display: grid; grid-template-columns: auto 1fr 3em; gap: 12px 14px; align-items: center; margin: 18px auto 6px; text-align: left; }
+#settings .settings-grid label { color: var(--text); white-space: nowrap; }
+#settings .settings-grid input[type="range"] { width: 220px; accent-color: var(--battery); pointer-events: auto; cursor: pointer; }
+#settings .vol-val { color: var(--battery); font-weight: bold; text-align: right; font-variant-numeric: tabular-nums; }
+#settings .settings-note { font-size: 12px; color: var(--dim); margin: 6px 0 0; }

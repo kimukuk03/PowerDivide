@@ -113,7 +113,7 @@ export class SovereignScene implements Cinematic {
 
   private onPhase(p: string) {
     const h = this.h;
-    if (p === 'stance') h.sfx('energyCharge', 1, 1);
+    if (p === 'stance') { h.sfx('energyCharge', 1, 1); h.game.audio.music.cue('sovereign', 2.5); } // Phase 10A: her theme rises
     if (p === 'descend') h.sfx('boost', 0.5, 0.7);
   }
 

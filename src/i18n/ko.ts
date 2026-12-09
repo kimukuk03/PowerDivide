@@ -206,6 +206,18 @@ export const KO: Record<string, string> = {
     '<b>약탈꾼 무리</b>는 싸움 소리를 듣고 몰려옵니다. 화면 가장자리의 경고 표시를 주시하세요.',
   'title.start': '게임 시작 (Enter)',
   'title.test': '개발 테스트 맵 (T)',
+  // ---- Phase 10A: sound settings / pause (ui/settings.ts)
+  'title.sound': '사운드 설정',
+  'settings.title': '사운드 설정',
+  'settings.paused': '일시정지',
+  'settings.master': '전체 음량',
+  'settings.sfx': '효과음 · 환경음',
+  'settings.music': '음악',
+  'settings.note': '설정은 이 브라우저에 저장됩니다.',
+  'settings.close': '닫기 (ESC)',
+  'settings.resume': '계속하기 (P / ESC)',
+  'key.p': 'P',
+  'ctl.pause': '일시정지 · 사운드 설정',
   // ---- Phase 5: campaign / progression / battery absorb
   'clear.title': '임시 클리어',
   'clear.sub': '최종 보스 격파. 엔딩은 다음 단계에서 추가됩니다.',

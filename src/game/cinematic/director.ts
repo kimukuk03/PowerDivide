@@ -3,6 +3,7 @@ import { ENEMIES } from '../../config/enemies';
 import { lookFor } from '../../config/looks';
 import type { SlotId } from '../../config/parts';
 import type { SfxName } from '../../core/audio';
+import type { MusicId } from '../../core/music';
 import { t } from '../../i18n';
 import { RobotRig } from '../../robot/rig';
 import type { Enemy } from '../enemy';
@@ -13,6 +14,14 @@ import { CINEMATICS } from './scenes';
 import type { ActorSpec, CineActor, CineHost, CineId, Cinematic } from './types';
 
 const SKIP_HOLD = 0.7;
+/**
+ * Phase 10A (sound): music when a scene starts ('none' = silence; the region ambience goes on).
+ * Scenes may cue changes mid-scene (game.audio.music.cue). When a scene ends or is skipped the
+ * override is dropped and the gameplay choice (core/soundDirector.ts) takes over again.
+ */
+const CINE_MUSIC: Record<CineId, [MusicId, number]> = {
+  opening: ['opening', 3], midboss: ['none', 1.2], sovereign: ['none', 2], ending: ['ending', 4],
+};
 const _v = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 1, 0);
 const _q = new THREE.Quaternion();
@@ -136,6 +145,8 @@ export class CineDirector implements CineHost {
     this.game.projectiles.clear();
     document.body.classList.add('cine-on');
     this.game.input.clearHeld();
+    const [mus, fade] = CINE_MUSIC[id] ?? ['none', 1.5];
+    this.game.audio.music.cue(mus, fade); // Phase 10A: scene music cue
     this.scene.start(this);
   }
 
@@ -175,6 +186,7 @@ export class CineDirector implements CineHost {
     try { sc.dispose(); } catch (err) { console.error('[cine]', err); }
     this.scene = null;
     const g = this.game;
+    g.audio.music.cine = undefined; // Phase 10A: music follows gameplay again
     for (const a of this.actors) {
       if (a === this.playerActor) continue;
       a.rig.root.parent?.remove(a.rig.root);
