@@ -453,6 +453,20 @@ export class Effects {
     }
   }
 
+  /**
+   * Phase 10A perf: spawns one of every effect kind at `at` (out of sight) so its shared materials, fade
+   * steps and geometries exist when the game pre-compiles the scene (game.ts prewarm). Call clear()
+   * right after: the meshes go back to the pool (pool warm-up), the cached materials stay.
+   */
+  warmUp(at: THREE.Vector3) {
+    const d = new THREE.Vector3(0, 0, 1), owner = {};
+    this.energyMote(at, at); this.sparks(at, 1); this.debris(at, 1, 0x808080); this.flash(at); this.ringPulse(at, 0xffffff, 1);
+    this.explosion(at, 1); this.blastRing(at, 0xffffff, 1); this.glowBurst(at, 0xffffff, 0.2, 1); this.muzzleFlash(at, d);
+    this.smoke(at, 1); this.fragments(at, 1); this.casing(at, d, 1); this.casing(at, d, 1, true); this.impactDust(at, true);
+    this.shellBlast(at, 1); this.glint(at, 0xffffff, 0.2);
+    this.beam(owner, at, at.clone().add(d), { color: 0xffffff, coreColor: 0xffffff, width: 0.05, glowWidth: 0.2, glowOpacity: 0.5, tipSize: 0.2 });
+  }
+
   clear() {
     for (const p of this.particles) this.kill(p);
     this.particles = [];

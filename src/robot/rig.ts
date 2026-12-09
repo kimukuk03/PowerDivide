@@ -260,6 +260,12 @@ export class RobotRig {
       return 'body';
     };
     this.setPart('legs', null); // default chassis; also collects emissive materials
+    // Phase 10A perf: a rig the render culling hid (root.visible = false) is skipped by the renderer's
+    // scene-wide matrix pass (a robot is ~250 nodes; most of the map's robots are off screen). Gameplay
+    // reads never depend on that pass: they refresh their own chain (getWorldPosition / updateWorldMatrix /
+    // updateMatrixWorld(true), which passes force). Showing the root again re-composes it and forces its subtree.
+    const rootUpdate = this.root.updateMatrixWorld.bind(this.root);
+    this.root.updateMatrixWorld = (force?: boolean) => { if (force || this.root.visible) rootUpdate(force); };
   }
 
   /** Style the arm currently fights with (held item overrides the part). */
@@ -532,6 +538,8 @@ export class RobotRig {
     this.applyExpr();
 
     this.flash = Math.max(0, this.flash - dt * 6);
+    // Phase 10A perf: emissive tints are visual only; a culled rig (not drawn) skips them until it is shown again
+    if (!this.root.visible) return;
     for (const e of this.emissives) {
       const hs = this.heatMats.get(e.mat);
       if (hs) {

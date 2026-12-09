@@ -99,6 +99,31 @@ export class Occlusion {
   clear() {
     for (const o of this.list) { o.alpha = 1; this.apply(o); }
     this.list = [];
+    for (const m of this.warm) (m.material as THREE.Material).dispose();
+    this.warm = [];
+  }
+
+  private warm: THREE.Mesh[] = [];
+  /**
+   * Phase 10A perf: one fade clone per distinct occluder material on a proxy mesh (not in the scene), for the
+   * run pre-warm (game/perf.ts). Fading switches to the transparent program variant; compiled here, the
+   * first fade does not stall on the shader compiler. The clones live until clear(), so the programs stay.
+   */
+  warmProxies(): THREE.Object3D[] {
+    const seen = new Set<THREE.Material>();
+    for (const o of this.list) for (const m of o.meshes) {
+      for (const base of Array.isArray(m.material) ? m.material : [m.material]) {
+        if (seen.has(base)) continue;
+        seen.add(base);
+        const fade = base.clone();
+        fade.transparent = true;
+        fade.depthWrite = false;
+        const proxy = new THREE.Mesh(m.geometry, fade);
+        proxy.receiveShadow = m.receiveShadow;
+        this.warm.push(proxy);
+      }
+    }
+    return this.warm;
   }
 
   private apply(o: Occluder) {

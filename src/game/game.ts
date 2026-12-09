@@ -35,6 +35,7 @@ import { LIGHTING } from '../config/lighting';
 import { Atmosphere } from './atmosphere';
 import { BossDirector } from './boss/director';
 import { CineDirector } from './cinematic/director';
+import { MaterialWarmer } from './perf';
 const _camFocus = new THREE.Vector3();
 
 type State = 'title' | 'playing' | 'gameover' | 'cleared';
@@ -68,6 +69,8 @@ export class Game {
   readonly aimPoint = new THREE.Vector3();
   /** Phase 6: developer debug switches (debug/flags.ts). Always present; only the panel is optional. */
   readonly debug = new DebugState();
+  /** Phase 10A perf: shader / material pre-warm per run (game/perf.ts). */
+  readonly warmer: MaterialWarmer;
 
   /** All terrain colliders of the current run (alias kept from Phase 1). */
   get obstacles() { return this.terrain.boxes; }
@@ -110,6 +113,7 @@ export class Game {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     container.appendChild(this.renderer.domElement);
+    this.warmer = new MaterialWarmer(this.renderer);
 
     this.scene.background = new THREE.Color(0x15171a);
     this.scene.fog = new THREE.Fog(0x15171a, 35, 70);
@@ -219,9 +223,13 @@ export class Game {
     this.deadT = 0;
     this.hitstopT = 0;
     this.accumulator = 0;
+    // Phase 10A perf: every shader program of the new run compiles in the background, the remaining
+    // materials are prepared in idle time (game/perf.ts): no first-sight stalls (sanctum, new crowds)
+    this.warmer.start(this.scene, this.camera.camera, this.player.pos, this.occlusion.warmProxies(), this.effects);
   }
 
   private teardownRun() {
+    this.warmer.stop();
     for (const e of this.enemies) if (e.alive) e.dispose();
     this.enemies = [];
     this.pickups.clear();
@@ -556,6 +564,13 @@ export class Game {
       this.cullSphere.center.set(e.pos.x, Math.max(1.5, e.height * 0.5 + 2), e.pos.z);
       this.cullSphere.radius = Math.max(6, e.height + 3);
       e.rig.root.visible = !this.cine.hides(e) && (near || this.cullFrustum.intersectsSphere(this.cullSphere));
+    }
+    // Phase 10A: wrecks too (a wreck keeps its whole rig: ~200 nodes each). Their flying plates / markers live in the world.
+    for (const w of this.wrecks.list) {
+      if (w.disposed) continue;
+      const near = (w.pos.x - P.x) ** 2 + (w.pos.z - P.z) ** 2 < 18 * 18;
+      w.boundingSphere(this.cullSphere).radius += 1.5; // (+ shadow reach)
+      w.rig.root.visible = near || this.cullFrustum.intersectsSphere(this.cullSphere);
     }
   }
 
