@@ -268,12 +268,12 @@ def tube(name, pts, r, material='frame', res=6, sides=6):
     return o
 
 
-def ram(name, A, B, r, body='frame', rod='rod', split=0.55):
+def ram(name, A, B, r, body='frame', rod='rod', split=0.55, seg=8):
     """Hydraulic ram: barrel (body) from A, polished rod to B, eye lugs at both ends."""
     a = Vector(A); b = Vector(B)
     m = a.lerp(b, split)
-    parts = [cylAB(name + '_b', tuple(a), tuple(m), r, body, 8),
-             cylAB(name + '_g', tuple(m), tuple(m.lerp(b, 0.08)), r * 1.12, 'trim', 8, bev=0),
+    parts = [cylAB(name + '_b', tuple(a), tuple(m), r, body, seg),
+             cylAB(name + '_g', tuple(m), tuple(m.lerp(b, 0.08)), r * 1.12, 'trim', seg, bev=0),
              cylAB(name + '_r', tuple(m), tuple(b), r * 0.5, rod, 6, bev=0)]
     return parts
 
@@ -360,3 +360,112 @@ def sellP(c, r, e=0.8):
         ux, uy, uz = math.sin(s) * math.sin(t), math.sin(s) * math.cos(t), math.cos(s)
         return (c[0] + (r[0] + off) * pw(ux), c[1] + (r[1] + off) * pw(uy), c[2] + (r[2] + off) * pw(uz))
     return P
+
+
+# ------------------------------------------------------------------ stage 2: limbs, mirroring, material folding
+def limbP(rows, n=2.6):
+    """Tapered superelliptic tube around a bone that runs along -Y: rows [(y, rx, rz, cx, cz)] (Catmull-Rom
+    in y). s = angle around the bone (0 = front +Z, + = toward +X), t = y. n > 2 = boxier section."""
+    e = 2.0 / n
+
+    def P(s, t, off):
+        rx, rz, cx, cz = catmull(rows, t)
+        sn, cs = math.sin(s), math.cos(s)
+        x = math.copysign(abs(sn) ** e, sn)
+        z = math.copysign(abs(cs) ** e, cs)
+        return (cx + (rx + off) * x, t, cz + (rz + off) * z)
+    return P
+
+
+def mirror_seg(segL, nameR, rename):
+    """Right-hand copy of a left-hand segment (mirrored across game X = 0 in segment space, normals
+    flipped: no negative scale in the GLB). rename(str) maps names / tag ids / regions L -> R."""
+    segR = K.segment(nameR)
+    S = Matrix.Scale(-1, 4, Vector((1, 0, 0)))
+    for o in list(segL.children):
+        if o.type != 'MESH':
+            continue
+        K.apply_mods(o)
+        c = o.copy()
+        c.data = o.data.copy()
+        bpy.context.scene.collection.objects.link(c)
+        B = o.matrix_basis.copy()
+        c.data.transform(B)
+        c.data.transform(S)
+        bm = bmesh.new()
+        bm.from_mesh(c.data)
+        bmesh.ops.reverse_faces(bm, faces=bm.faces)
+        bm.to_mesh(c.data)
+        bm.free()
+        p = S @ B.to_translation()
+        c.data.transform(Matrix.Translation(-p))
+        c.parent = segR
+        c.matrix_parent_inverse = Matrix.Identity(4)
+        c.matrix_basis = Matrix.Translation(p)
+        c.name = rename(o.name)
+        for key in ('pd_tag', 'pd_region'):
+            if key in o:
+                c[key] = rename(o[key])
+    return segR
+
+
+# Material folding (draw calls): a mesh keeps ONE material (its base palette key) and the other tones
+# become a per-vertex factor multiplied into the baked AO (COLOR_0). Factors are LINEAR colour ratios
+# against the upper-tier palette (armor2 silver / armor white ~0.56, graphite inlay ~0.09, inner ~0.11).
+FOLD_PLATE = {'armor2': 0.56, 'rust': 0.09, 'frame': 0.12, 'inner': 0.05, 'trim': 0.3, 'rod': 0.5}
+FOLD_FRAME = {'inner': 0.13, 'trim': 1.0, 'rod': 1.0, 'rubber': 0.1}
+FOLD_FRAME_TRIM = {'inner': 0.13, 'rubber': 0.1}  # torso frame keeps its silver 'trim' (rod folds into it)
+NEVER = {'eye', 'glow', 'core', 'lamp', 'energy', 'gold', 'paint'}
+
+
+def fold(o, base, table, extra=None):
+    """Collapse the materials of mesh `o` onto `base` (+ `extra` kept keys) with per-vertex tint factors
+    (attribute pd_tint, applied after the AO bake by apply_tint)."""
+    if o.type != 'MESH':
+        return
+    K.apply_mods(o)
+    me = o.data
+    names = [m.name.split('.')[0] if m else 'frame' for m in me.materials]
+    keep = [base] + [k for k in (extra or []) if k in names and k != base]
+    slot_of = {}
+    for i, n in enumerate(names):
+        if n in keep:
+            slot_of[i] = keep.index(n)
+        elif n in NEVER:
+            keep.append(n)
+            slot_of[i] = len(keep) - 1
+        else:
+            slot_of[i] = 0
+    tint = [1.0] * len(me.vertices)
+    new_idx = []
+    for p in me.polygons:
+        n = names[p.material_index] if p.material_index < len(names) else base
+        f = 1.0 if n in keep else table.get(n, 1.0)
+        if f != 1.0:
+            for v in p.vertices:
+                tint[v] = min(tint[v], f)
+        new_idx.append(slot_of.get(p.material_index, 0))
+    me.materials.clear()
+    for k in keep:
+        me.materials.append(K.mat(k))
+    # (materials.clear() resets the polygon indices: assign them afterwards)
+    for p, i in zip(me.polygons, new_idx):
+        p.material_index = i
+    a = me.attributes.get('pd_tint') or me.attributes.new('pd_tint', 'FLOAT', 'POINT')
+    for i, d in enumerate(a.data):
+        d.value = tint[i]
+
+
+def apply_tint(o):
+    """Multiply the baked AO colour by pd_tint and drop the helper attribute (never exported)."""
+    me = o.data
+    a = me.attributes.get('pd_tint')
+    ca = me.color_attributes.get('ao')
+    if a is None or ca is None:
+        return
+    vals = [d.value for d in a.data]
+    for i, d in enumerate(ca.data):
+        f = vals[i]
+        c = d.color
+        d.color = (c[0] * f, c[1] * f, c[2] * f, 1.0)
+    me.attributes.remove(me.attributes['pd_tint'])
