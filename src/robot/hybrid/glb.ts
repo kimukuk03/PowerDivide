@@ -58,6 +58,7 @@ export async function preloadKits(): Promise<void> {
         meshes++;
         const g = m.geometry;
         tris += (g.index ? g.index.count : g.attributes.position.count) / 3;
+        if (!g.attributes.uv) boxUV(g); // palette wear / hazard maps need UVs (kits may export none)
         g.computeBoundingSphere();
         g.computeBoundingBox();
         g.dispose = () => {}; // shared by every robot built from this kit
@@ -69,6 +70,19 @@ export async function preloadKits(): Promise<void> {
       console.warn(`[hybrid] kit ${name} failed to load, procedural fallback`, err);
     }
   }));
+}
+
+/** Box-projected UVs in metres by the dominant vertex-normal axis (same density as bodyKit, 1.8 / m). */
+function boxUV(g: THREE.BufferGeometry) {
+  const p = g.attributes.position, n = g.attributes.normal;
+  const uv = new Float32Array(p.count * 2);
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const ax = n ? Math.abs(n.getX(i)) : 0, ay = n ? Math.abs(n.getY(i)) : 1, az = n ? Math.abs(n.getZ(i)) : 0;
+    const [u, v] = ax >= ay && ax >= az ? [z, y] : ay >= az ? [x, z] : [x, y];
+    uv[i * 2] = u * 1.8; uv[i * 2 + 1] = v * 1.8;
+  }
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
 }
 
 export const hasKit = (name: string) => KITS.has(name);
