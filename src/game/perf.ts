@@ -12,7 +12,9 @@ import type { Effects } from './effects';
  *  1. one representative object per material "kind" (signature below) is compiled with
  *     renderer.compileAsync: every program variant the run uses (far regions, both bosses, cutscene sets
  *     already in the scene, occlusion fade variants, one of every effect kind) is requested at once and
- *     KHR_parallel_shader_compile builds them in the background while the title / first frames run;
+ *     KHR_parallel_shader_compile builds them in the background while the title / first frames run
+ *     (compiled on proxy meshes holding material CLONES, kept until the next run: the programs stay alive
+ *     even if the robot they were taken from dies first);
  *  2. every other material is queued (nearest to the start first) and prepared a few at a time in browser
  *     idle time (requestIdleCallback, after the frame), so robots / regions seen later cost nothing new.
  * A signature that misses a program difference only means that variant compiles lazily as before.
