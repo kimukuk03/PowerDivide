@@ -4,17 +4,23 @@ import { sph } from '../../models/bodyKit';
 import { SOV_MATS, SpecialPalette, addMat } from '../../models/boss/sov_kit';
 import { buildCoat } from '../../models/boss/sov_coat';
 import { SOV_LAYOUT, sovereignAnimator } from '../../models/boss/sov_anim';
-import { hasKit, instSeg } from '../glb';
+import { setSovArmDresser } from '../../models/boss/sov_arm';
+import { setSovLegsDresser } from '../../models/boss/sov_legs';
+import { ART } from '../../../config/art';
+import { hasKit, instSeg, kitSegNames } from '../glb';
 import { registerHybrid } from '../index';
 
 /**
- * Phase 10A hybrid final boss "Sovereign" (Agent S, stage 1): Blender-made torso + head exterior
+ * Phase 10A hybrid final boss "Sovereign" (Agent S, stages 1-2): Blender-made torso + head, arm and leg exteriors
  * (blender/models/sovereign.py -> src/assets/models/sovereign.glb) on the Phase 9 wiring.
  *
  * Everything except the torso / head geometry is the procedural sovereign's: SpecialPalette(SOV_MATS)
  * finish, SOV_LAYOUT sockets, sovereignAnimator (clips, coat, orb, conduit glow), the ceremonial coat
  * (fx.coat / fx.clasp) and the charge orb (fx.orb). Arms (sov_arm skinned hands) and legs (sov_legs)
- * stay procedural in stage 1 (they come from the part system, not from the body).
+ * come from the part system (sovereign_arm / legs_sovereign): stage 2 dresses them through the small hooks
+ * setSovArmDresser / setSovLegsDresser (sov_arm.ts / sov_legs.ts keep the skeleton, skinned hands, gait,
+ * hover flares and nodes; only the exterior geometry comes from the GLB segments armU_<s> / armF_<s>,
+ * pelvis, thigh_<s> / shin_<s> / foot_<s>, with the procedural plate ids / zones / regions).
  *
  * Plate ids / zones are the procedural ones: chest.L / chest.R (chest), collar, flank.L / flank.R
  * (chestOuter), back (back), shoulder.L / shoulder.R (shoulder), abdomen / waist (pelvis), face (head),
@@ -67,3 +73,41 @@ function body(look: RobotLook): BodyBuild | null {
 }
 
 registerHybrid('sovereign', { body });
+
+// ------------------------------------------------------------------ stage 2: arm / leg exteriors
+const ARM_SEGS = ['armU_L', 'armU_R', 'armF_L', 'armF_R'];
+const LEG_SEGS = ['pelvis', 'thigh_L', 'thigh_R', 'shin_L', 'shin_R', 'foot_L', 'foot_R'];
+const kitHas = (segs: string[]) => {
+  if (!ART.hybrid.sovereign || !hasKit('sovereign')) return false;
+  const names = new Set(kitSegNames('sovereign'));
+  return segs.every((n) => names.has(n));
+};
+const emissive = (pal: SpecialPalette) => ({ glow: pal.get('glow'), energy: pal.get('energy'), eye: pal.get('eye') });
+
+setSovArmDresser((ctx, pal, upper, fore) => {
+  if (!kitHas(ARM_SEGS)) return null;
+  const sd = ctx.side > 0 ? 'L' : 'R';
+  const mats = emissive(pal);
+  instSeg(upper, pal, 'sovereign', 'armU_' + sd, { mats, region: 'arm' });
+  const f = instSeg(fore, pal, 'sovereign', 'armF_' + sd, { mats, region: 'arm' });
+  const vanes: THREE.Object3D[] = [];
+  for (const k of [1, -1]) {
+    const v = f?.nodes.get('vane.' + k);
+    if (v) { v.userData.sx = k; vanes.push(v); }
+  }
+  return vanes;
+});
+
+setSovLegsDresser((_look, pal) => {
+  if (!kitHas(LEG_SEGS)) return null;
+  const mats = emissive(pal);
+  return ({ pelvis, legs }) => {
+    instSeg(pelvis, pal, 'sovereign', 'pelvis', { mats, region: 'legs' });
+    for (const l of legs) {
+      const sd = l.side > 0 ? 'L' : 'R';
+      instSeg(l.hip, pal, 'sovereign', 'thigh_' + sd, { mats });
+      instSeg(l.knee, pal, 'sovereign', 'shin_' + sd, { mats });
+      instSeg(l.ankle, pal, 'sovereign', 'foot_' + sd, { mats });
+    }
+  };
+});

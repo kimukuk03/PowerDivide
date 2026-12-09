@@ -36,6 +36,10 @@ def ctab(tab, x):
 
 def V3(p): return Vector(p)
 
+# panel / blob resolution multiplier (stage 2 triangle budget); direct grid() calls are not scaled
+RES = 1.0
+def rs(n): return max(1, int(round(n * RES))) if n > 1 else n
+
 # ------------------------------------------------------------------ grid surfaces
 def grid(name, fn, nu, nv, material, parent=None, center=None, wrap_u=False, out=None):
     """Open (or u-wrapped) grid surface: fn(s, t) -> game (x, y, z). Faces are oriented away from
@@ -94,7 +98,7 @@ def panel(name, S, pa, pb, ya, yb, nu, nv, dr, th, material, parent=None, bev=0.
         y = lerp(ya(phi), yb(phi), t)
         d = dr + (warp(phi, y, s, t) if warp else 0.0)
         return S(phi, y, d)
-    o = grid(name, fn, nu, nv, material, parent, center)
+    o = grid(name, fn, rs(nu), rs(nv), material, parent, center)
     return finish_panel(o, th, bev, rim_only=rim_only)
 
 def const(v): return lambda *_: v
@@ -205,7 +209,7 @@ def blob(name, S2, c, outline, n, dr, th, material, parent=None, warp=None, bev=
         bp, bq = loop_interp(rel, u)
         d = dr + (warp(rho, u) if warp else 0.0)
         return S2(cp + bp * rho, cq + bq * rho, d)
-    o = grid(name, fn, n, n, material, parent, center, out=out)
+    o = grid(name, fn, rs(n), rs(n), material, parent, center, out=out)
     return finish_panel(o, th, bev, rim_only=rim_only)
 
 def ring_outline(rp, rq, n=12, shape=None):
@@ -251,7 +255,7 @@ def blob_rim(name, S2, c, outline, u0, u1, rho0, rho1, n, dr, th, material, pare
         bp, bq = loop_interp(rel, lerp(u0, u1, s))
         rho = lerp(rho0, rho1, t)
         return S2(cp + bp * rho, cq + bq * rho, dr)
-    o = grid(name, fn, n, 1, material, parent, center, out=out)
+    o = grid(name, fn, rs(n), 1, material, parent, center, out=out)
     return finish_panel(o, th, 0.0)
 
 def smooth_all(angle=42):
@@ -266,3 +270,67 @@ def smooth_all(angle=42):
             me.set_sharp_from_angle(angle=math.radians(angle))
         except Exception as ex:
             print('sharp_from_angle failed', o.name, ex)
+
+# ------------------------------------------------------------------ stage 2: limbs, soft organic shells
+def limb(tab, bump=None, back=1.0):
+    """Limb surface along the game Y axis through the segment origin: tab = [(y, rx, rz)] sorted by y;
+    phi 0 = +Z (front), +pi/2 = +X. bump(phi, y) -> extra radius (muscle masses); back scales the
+    depth behind (cos(phi) < 0: calves, glutes)."""
+    TX = [(y, a) for y, a, b in tab]
+    TZ = [(y, b) for y, a, b in tab]
+    def S(phi, y, dr=0.0):
+        bx = bump(phi, y) if bump else 0.0
+        rx = ctab(TX, y) + dr + bx
+        rz = ctab(TZ, y) + dr + bx
+        c = math.cos(phi)
+        if c < 0:
+            rz *= back
+        return (math.sin(phi) * rx, y, c * rz)
+    return S
+
+def ring(name, S, y0, y1, nu, dr, th, material, parent=None, bev=0.0):
+    """Full band around a limb surface between y0(phi) and y1(phi) (gold cuffs / light rings)."""
+    f0 = y0 if callable(y0) else const(y0)
+    f1 = y1 if callable(y1) else const(y1)
+    return panel(name, S, const(-PI), const(PI), f0, f1, nu, 1, dr, th, material, parent, bev=bev)
+
+def lens_hub(name, at, r, w, axis='x', seg=20, material='frame', parent=None):
+    """Lenticular joint hub (domed both sides, waisted rim): a sculpted joint instead of a cylinder."""
+    prof = [(0.001, -w), (r * 0.55, -w * 0.97), (r * 0.84, -w * 0.82), (r * 0.98, -w * 0.5), (r, -w * 0.18),
+            (r * 0.93, 0.0), (r, w * 0.18), (r * 0.98, w * 0.5), (r * 0.84, w * 0.82), (r * 0.55, w * 0.97), (0.001, w)]
+    return revolve(name, prof, at, axis=axis, seg=seg, material=material, parent=parent)
+
+def mark_soft(o):
+    """Organic shell: smooth_all keeps it fully smooth (no sharp splits on its interior)."""
+    o['pd_soft'] = True
+    return o
+
+def smooth_all2(angle=42, soft_angle=75):
+    """smooth_all with per-object softness: pd_soft objects only split at near-right-angle rims."""
+    for o in list(bpy.context.scene.objects):
+        if o.type != 'MESH' or o.get('pd_cutter'): continue
+        K.apply_mods(o)
+        me = o.data
+        for p in me.polygons: p.use_smooth = True
+        try:
+            me.set_sharp_from_angle(angle=math.radians(soft_angle if o.get('pd_soft') else angle))
+        except Exception as ex:
+            print('sharp_from_angle failed', o.name, ex)
+
+def smooth_ao(objs, iters=3, lift=0.0):
+    """Laplacian blur of the baked AO colour on organic meshes (no vertex blotches), optional lift."""
+    for o in objs:
+        me = o.data
+        ca = me.color_attributes.get('ao')
+        if not ca: continue
+        n = len(me.vertices)
+        nb = [[] for _ in range(n)]
+        for e in me.edges:
+            a, b = e.vertices
+            nb[a].append(b); nb[b].append(a)
+        v = [ca.data[i].color[0] for i in range(n)]
+        for _ in range(iters):
+            v = [(v[i] * 2 + sum(v[j] for j in nb[i])) / (2 + len(nb[i])) if nb[i] else v[i] for i in range(n)]
+        for i in range(n):
+            x = v[i] + (1 - v[i]) * lift
+            ca.data[i].color = (x, x, x, 1.0)
