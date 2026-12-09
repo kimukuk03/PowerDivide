@@ -801,18 +801,19 @@ function tenementBlock(b: Parameters<PropBuildFn>[0], p: PropDef, outskirts = fa
       // upper storeys sit back-aligned, pushed toward the front by the cantilever
       const vc = s === 0 ? 0 : -D / 2 + sd / 2 + Math.max(0, cant + (D - sd) * 0.4);
       box(sw, sh, sd, su, y + sh / 2, vc, c);
-      box(sw + 0.12, 0.14, sd + 0.12, su, y + sh, vc, 0x2a2622); // floor slab edge
+      if (!outskirts || s % 2) box(sw + 0.12, 0.14, sd + 0.12, su, y + sh, vc, 0x2a2622); // floor slab edge
       // front windows: lit (warm) or dark, a patch plate
       const fv = vc + sd / 2 + 0.03;
-      const nw = Math.max(1, Math.floor(sw / 1.6));
+      // (outskirts: fewer, larger windows - they only fill the screen edge; keep their triangle cost low)
+      const nw = outskirts ? Math.min(2, Math.max(1, Math.floor(sw / 2.2))) : Math.max(1, Math.floor(sw / 1.6));
       for (let k = 0; k < nw; k++) {
         const wu = su - sw / 2 + (sw * (k + 0.5)) / nw;
         const lit = b.rnd() < 0.45;
         box(0.7, 0.55, 0.05, wu, y + sh * 0.58, fv, lit ? (b.rnd() < 0.8 ? 0xffb860 : 0x9fd8c0) : 0x1a1816, lit);
       }
-      if (b.rnd() < 0.5) box(0.8 + b.rnd(), 0.7 + b.rnd() * 0.6, 0.05, su + (b.rnd() - 0.5) * sw * 0.5, y + sh * 0.35, fv + 0.01, PATCH[Math.floor(b.rnd() * PATCH.length)]);
+      if (!outskirts && b.rnd() < 0.5) box(0.8 + b.rnd(), 0.7 + b.rnd() * 0.6, 0.05, su + (b.rnd() - 0.5) * sw * 0.5, y + sh * 0.35, fv + 0.01, PATCH[Math.floor(b.rnd() * PATCH.length)]);
       // balcony on struts (upper storeys, front)
-      if (s > 0 && b.rnd() < 0.45) {
+      if (s > 0 && b.rnd() < (outskirts ? 0.15 : 0.45)) {
         const bu = su + (b.rnd() - 0.5) * sw * 0.4, bw = 1.4 + b.rnd() * 0.8;
         box(bw, 0.1, 0.9, bu, y + 0.05, fv + 0.45, 0x6a5a44);
         box(bw, 0.05, 0.05, bu, y + 0.9, fv + 0.88, 0x8a7a5a);
