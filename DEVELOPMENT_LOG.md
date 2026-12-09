@@ -515,7 +515,8 @@
 - 최적화(RTX 3060, 1600×900): 빈민가 밀집 53.7 → 59.2 fps(95% 프레임 33.4 → 16.8 ms), 성역 첫 진입 끊김 283 → 91 ms. 셰이더 사전 컴파일(MaterialWarmer), 잔해 컬링, 화면 밖 리그 행렬 생략. 병목은 로봇 드로우콜 — 혼합형 모델의 메시 감소(약 절반)가 추가로 기여(최종 수치는 `review-out/phase10a/perf`).
 
 ### 5. 테스트
-- 타입 검사, `build`, `build:submit`, `smoke`, `smoke:armor`, `smoke:p7`, `smoke:p8`, `smoke:p9`, `check:campaign`, `check:audio`, `check:hybrid`, `perf:10a` — 결과는 아래 "최종 검증"에 기록.
+- 최종 검증(통합 후, GPU, 순차): 타입 검사 OK, `build`/`build:submit` OK, `smoke` 오류 0, `smoke:armor` 13/13, `smoke:p7` 17/17, `smoke:p8` 20/20, `smoke:p9` 10/10, `check:campaign` 배치 실패 0, `check:audio` 15/15, `check:hybrid` 키트 4종 로딩(군주 35.7k·상층 53.5k·하층 41.9k·숙청대장 52.5k 삼각형, 전 변형 합계).
+- 최종 성능(`perf:10a`, 0aab84b, RTX 3060, 1600×900): 빈민가 밀집 드로우콜 1740 → **959**(로봇 1654 → 873), CPU 프레임 중앙값 16.3 → **12.5 ms**, 95% 19.0 → 21.3 ms(구간 최대 31 ms). 성역 첫 진입 최대 프레임 283 → 99 ms. 단, 이번 측정은 **모든 지점의 프레임 간격이 18.0 ms(약 56 fps)로 일정**했다 — CPU가 8.6 ms인 성역도 같으므로 부하가 아니라 측정 당시 화면 갱신 주기(rAF 페이싱) 영향으로 보이며, 60 fps 달성 여부는 사용자 실제 환경에서 확인이 필요하다. 원본 `review-out/phase10a/perf/phase10a-0aab84b.json`.
 - 각 모델 그룹은 자기 worktree에서 `smoke:armor`/`smoke:p8`/`smoke:p9` 통과 후 병합.
 
 ### 6. 병렬 통합 내역
