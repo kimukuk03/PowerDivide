@@ -2236,7 +2236,8 @@ export class Enemy implements Combatant, BackOwner {
         tip.y = 0.2;
         g.effects.debris(tip, 6, 0x55504a, 5);
         this.shake(0.2);
-        this.sfx('heavyHit', 0.05, 0.6);
+        // Phase 10A: a hammer lands as a massive metal impact
+        this.sfx(PARTS[this.loadout[a.slot] ?? 'stub']?.weapon?.style === 'slam' ? 'hammerHit' : 'heavyHit', 0.05, 0.7);
       }
       // Phase 6 (Agent C): hammer slams kick up dust + chips where the head lands
       if (this.pdist < 30 && PARTS[this.loadout[a.slot] ?? 'stub']?.weapon?.style === 'slam') {
@@ -2510,8 +2511,8 @@ export class Enemy implements Combatant, BackOwner {
   }
 
   private sfx(name: SfxName, minGap: number, volume: number) {
-    const k = falloff(this.pdist, NPC.audio.fullDist, NPC.audio.noneDist);
-    if (k > 0.02) this.game.audio.play(name, minGap, volume * k);
+    // Phase 10A: positional (falloff from the listener + pan; own repeat throttle, voice-limited)
+    this.game.audio.playAt(name, this.pos, minGap, volume, 1, NPC.audio.fullDist, NPC.audio.noneDist);
   }
 
   dispose() {

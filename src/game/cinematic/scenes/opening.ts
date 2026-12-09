@@ -332,6 +332,7 @@ export class OpeningScene implements Cinematic {
     g.effects.fragments(at, 12, 0x2f8a8a, 8); // the friend's teal paint chips
     g.effects.impactDust(at, true);
     g.effects.ringPulse(at.clone().setY(0.1), 0xffa040, 4, 0.4);
+    g.audio.music.cue('none', 0); // Phase 10A: the calm music is CUT by the hammer (no warning before it)
     h.sfx('hammerImpact', 1.2, 1);
     h.sfx('metalCrush', 1, 1);
     h.shake(1.1);

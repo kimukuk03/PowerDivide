@@ -276,6 +276,7 @@ export class BackSystem {
           (r as unknown as Pullable).stun?.(h.stun * (r.mass() < this.owner.mass() ? 1 : 0.3));
           g.effects.sparks(this.hPos, 10, 0xffc060, 6);
           g.audio.play('heavyHit', 0.05, this.vol());
+          g.audio.play('cableLink', 0.05, this.vol()); // Phase 10A: hook bites, cable snaps taut
           break;
         }
         if (this.hState === 'fly' && this.hTravel > h.range) this.hState = 'back';

@@ -64,6 +64,7 @@ export class MidbossScene implements Cinematic {
       g.effects.ringPulse(tip, 0xffa040, 4.5, 0.45);
       g.effects.debris(tip, 10, 0x55504a, 6);
       h.sfx('hammerImpact', 1, 0.9);
+      g.audio.music.cue('captain', 0.2); // Phase 10A: the fight music lands with the hammer
       h.shake(0.5);
     }
     if (crossed(t, dt, T.recover)) { r.flash = 0.6; h.sfx('alert', 0.8, 0.8); }

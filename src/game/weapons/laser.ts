@@ -45,6 +45,7 @@ export const laser: WeaponBehavior = {
     const s = st(arm);
     const L = w.laser ?? { rampTime: 2, maxMul: 3, resetDelay: 0.35 };
     arm.sinceStrike += dt;
+    const wasFiring = arm.active;
     arm.active = ctx.trigger;
     s.tick++;
 
@@ -62,13 +63,15 @@ export const laser: WeaponBehavior = {
         const { from } = muzzleAndDir(ctx);
         ctx.game.effects.glint(from, 0xffb0d0, 0.1 + 0.25 * k, 0.07);
       }
-      if (s.tick % 10 === 0) ctx.game.audio.play('laser', 0.08, 0.3 + 0.4 * k, 0.6 + 0.8 * k);
+      if (s.tick % 10 === 0) ctx.game.audio.play('beamCharge', 0.12, 0.5 + 0.5 * k, 0.7 + 0.9 * k); // Phase 10A
       if (s.chg >= chargeT) {
         hitEnemy = fire(ctx, s, L, L.burst ?? 0); // opening pulse
       }
       return armAngle(w.style, null, arm.sinceStrike);
     }
     if (ctx.trigger) {
+      // Phase 10A: an instant beam (no charge) still gets its energy-release crack on the first step
+      if (!wasFiring && chargeT <= 0) ctx.game.audio.play('beamRelease', 0.15, 0.55);
       ctx.owner.spend((w.energyPerSec ?? 0) * dt);
       hitEnemy = fire(ctx, s, L);
     } else {
@@ -153,6 +156,7 @@ function fire(ctx: WeaponCtx, s: LaserState, L: { rampTime: number; maxMul: numb
     g.effects.flash(end, 0xffd0e0, 0.7, 0.08);
     g.effects.sparks(end, 14, 0xffa0c0, 8);
     g.audio.play('heavyHit', 0.05, 0.8, 1.4);
+    g.audio.play('beamRelease', 0.05); // Phase 10A
     g.camera.addShake(0.05);
   }
   if (enemy) {

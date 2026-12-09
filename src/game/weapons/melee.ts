@@ -47,6 +47,7 @@ function swing(ctx: WeaponCtx) {
   arm.sinceStrike = 0;
   if (w.lunge) owner.lunge?.(w.lunge);
   arm.state.contact = CONTACT[w.style] ?? 0.04;
+  if (w.style === 'slam') ctx.game.audio.play('hammerSwing', 0.1); // Phase 10A
 }
 
 function strike(ctx: WeaponCtx) {
@@ -90,6 +91,8 @@ function strike(ctx: WeaponCtx) {
     g.effects.impactDust(reachPt.clone().setY(0.25), true);
     g.camera.addShake(hits ? (w.shake ?? 0.2) : 0.1);
   } else if (hits && w.shake) g.camera.addShake(w.shake);
-  if (hits) g.audio.play(w.style === 'slam' ? 'heavyHit' : 'hit');
+  // Phase 10A: hammer = massive metal impact (or a ground thud when it hits nothing)
+  if (w.style === 'slam') g.audio.play(hits ? 'hammerHit' : 'slamGround', 0.05);
+  else if (hits) g.audio.play('hit');
   if (hits && w.hitstop) g.hitstop(w.hitstop);
 }
