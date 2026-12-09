@@ -72,7 +72,7 @@ interface RobotCfg {
   /** Row (0 = front); capture presets with groups. */
   row?: number;
   /** Phase 10A: 'p9' = build this robot with the Phase 9 procedural models (side-by-side comparisons). */
-  art?: 'p9';
+  art?: 'p9' | 'all';
 }
 
 const PLAYER_COLORS = { bodyColor: 0xc8cdd3, eyeColor: 0x60ffb0 };
@@ -331,7 +331,7 @@ function buildBot(cfg: RobotCfg): Omit<Bot, 'label'> {
   const scale = scaleOf(cfg.role);
   // Phase 10A: a 'p9' robot is built with every hybrid switch off (parts too), then the switches return
   const prevArt = { ...ART.hybrid };
-  if (cfg.art === 'p9') for (const m of HYBRID_MODELS) ART.hybrid[m] = false;
+  if (cfg.art) for (const m of HYBRID_MODELS) ART.hybrid[m] = cfg.art === 'all';
   try {
     return buildBotInner(cfg, colors, look, scale);
   } finally { Object.assign(ART.hybrid, prevArt); }
@@ -1006,9 +1006,10 @@ const PRESETS: Preset[] = [
     const MODELS: [string, string][] = [['player', '하층 대표 · 플레이어'], ['scrapper', '하층 고철꾼'], ['warden', '상층 경비 (워든)'], ['sentinel', '상층 감시 (센티널)'], ['purge_captain', '숙청대장'], ['sovereign', '군주']];
     const boss = (id: string) => id === 'purge_captain' || id === 'sovereign';
     const shed = (id: string) => (id === 'sovereign' ? (rig: RobotRig) => { rig.bodyState.coat = 0; } : undefined);
+    // the 10A side always shows the hybrid (even a model whose game default is still Phase 9)
     const cfgOf = (id: string, deg: number, over: Partial<RobotCfg> = {}): RobotCfg => (id === 'player'
-      ? P({ title: '', live: posed(deg), ...over })
-      : enemyCfg(id, { ...(boss(id) ? {} : { legs: 'legs_biped', extra: null }), stage: 0, title: '', live: posed(deg, shed(id)), ...over }));
+      ? P({ title: '', live: posed(deg), art: 'all', ...over })
+      : enemyCfg(id, { ...(boss(id) ? {} : { legs: 'legs_biped', extra: null }), stage: 0, title: '', live: posed(deg, shed(id)), art: 'all', ...over }));
     const gap = (id: string) => (boss(id) ? 0.45 : 0.25);
     const STG = ['0 완전 장갑', '1 외판 손실', '2 팔다리 손실', '3 가슴 손실 · 코어 노출', '4 골격'];
     const out: Preset[] = [];
