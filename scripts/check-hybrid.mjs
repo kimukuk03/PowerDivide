@@ -11,7 +11,7 @@ const PAGE = String.raw`(async () => {
     const pal = new kit.Palette({ head: 'sentinel', torso: 'std', tier: 'upper', bodyColor: 0xc8cdd3, eyeColor: 0x60ffb0 });
     const segs = [];
     const parentCtor = window.__game.scene.constructor; // any Object3D ctor: use Group via scene.children? fallback
-    for (const seg of ['torso','head','armU','armF','hand','pelvis','thigh','shin','foot']) {
+    for (const seg of glb.kitSegNames(name)) {
       const g = new (Object.getPrototypeOf(window.__game.scene).constructor)();
       const r = glb.instSeg(g, pal, name, seg);
       if (r && r.count) {

@@ -191,14 +191,14 @@ def grid_surface(name, fn, nu, nv, thickness=0.012, material='armor', parent=Non
     return o
 
 # ------------------------------------------------------------------ modifiers
-def bevel(o, width=0.008, segments=2, angle=35, profile=0.6):
+def bevel(o, width=0.008, segments=2, angle=35, profile=0.6, harden=True):
     m = o.modifiers.new('bevel', 'BEVEL')
     m.width = width
     m.segments = segments
     m.limit_method = 'ANGLE'
     m.angle_limit = math.radians(angle)
     m.profile = profile
-    m.harden_normals = True
+    m.harden_normals = harden
     return o
 
 def subsurf(o, levels=1):
@@ -295,7 +295,7 @@ def parent_keep(o, parent):
 def _meshes():
     return [o for o in bpy.context.scene.objects if o.type == 'MESH' and not o.get('pd_cutter')]
 
-def bake_ao(distance=0.12, samples=128):
+def bake_ao(distance=0.06, samples=128, floor=0.5):
     """Ambient occlusion baked into a point colour attribute on every mesh (exported as COLOR_0)."""
     sc = bpy.context.scene
     sc.render.engine = 'CYCLES'
@@ -320,7 +320,7 @@ def bake_ao(distance=0.12, samples=128):
         ca = o.data.color_attributes['ao']
         for d in ca.data:
             v = d.color[0]
-            v = 0.42 + 0.58 * v
+            v = floor + (1 - floor) * v
             d.color = (v, v, v, 1.0)
 
 def finish(kit, ao=True, preview=True, views=None):

@@ -73,6 +73,8 @@ export async function preloadKits(): Promise<void> {
 
 export const hasKit = (name: string) => KITS.has(name);
 export const kitStats = (): KitStats[] => [...KITS.values()].map((k) => k.stats);
+/** Segment names of a kit (debug / check-hybrid). */
+export const kitSegNames = (kit: string) => [...(KITS.get(kit)?.segs.keys() ?? [])];
 /** Raw segment node (read-only: positions of joints / sockets). */
 export const kitSeg = (kit: string, seg: string) => KITS.get(kit)?.segs.get(seg) ?? null;
 

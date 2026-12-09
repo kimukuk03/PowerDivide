@@ -10,3 +10,5 @@ Thumbs.db
 .claude/worktrees/
 review-out/
 blender/preview/
+__pycache__/
+*.blend1
