@@ -39,6 +39,15 @@ npm.cmd run dev    # → http://localhost:5173   (package.json이 바뀐 경우�
 
 Phase 백업은 Git 태그(`phase1-backup` ~ `phase6.1-backup`)로 보관합니다. 예전 상태 확인: `git checkout phase5-backup` (돌아오기: `git checkout main`).
 
+**Phase 10A (혼합형 제작 방식·환경·사운드·최적화)**: 대표 로봇(하층·상층 경비·숙청대장·군주)의 외장을 **Blender 스크립트 → GLB**로 만들어 기존 골격·장갑·파츠 시스템에 붙였습니다(`MODEL_PIPELINE.md`). 이전 Phase 9 모델로 보려면 주소 뒤에 `?art=p9`(특정 모델만: `?art=upper,sovereign`). 빈민가·산업·상층·성역 환경 보강, 무기·신체·지역 환경음과 보스·오프닝·엔딩 음악(전부 WebAudio 절차적 합성, `SOUND_LIST.md`), **P = 일시 정지·음량 설정**. 첫 클릭/키 입력 후 소리가 납니다(브라우저 자동 재생 정책). 검수 자료: `npm.cmd run review:10a` → `review-out/phase10a/`, `review-out/PowerDivide_Phase10A_Review.zip`. 성능 측정: `npm.cmd run perf:10a`.
+
+### 모델 생성 (Blender, 선택 사항)
+게임 실행에는 Blender가 필요 없습니다(GLB가 저장소에 포함). 모델을 고치거나 다시 만들 때만 필요합니다.
+- 공식 무료 Blender(blender.org) 설치. 기본 경로 `C:\Program Files\Blender Foundation\Blender 5.3\blender.exe`, 다른 경로면 환경변수 `BLENDER`로 지정.
+- 생성: `npm.cmd run art:build` (전체) 또는 `node blender/build.mjs upper_guard` (하나). 스크립트 `blender/models/<키트>.py` → `src/assets/models/<키트>.glb`(게임), `blender/source/<키트>.blend`(직접 수정 가능한 원본), `blender/preview/<키트>_*.png`(미리보기).
+- 확인: `npm.cmd run check:hybrid`(키트별 크기·삼각형·메시 수), 검수 페이지 `art-preview.html?preset=p10-cmp-warden`(Phase 9와 나란히 비교).
+- 적용·복귀: `src/config/art.ts`의 `ART.hybrid` 스위치 또는 `?art=` 주소 옵션. GLB가 없거나 로딩에 실패하면 자동으로 Phase 9 절차적 모델을 씁니다.
+
 ## 실행 방법
 
 ```powershell
@@ -72,6 +81,7 @@ PowerShell 실행 정책 때문에 `npm`이 막히면 `npm.cmd run dev`처럼 `n
 | ESC | 이식/제거 취소, 메뉴 닫기 |
 | 마우스 휠 | 카메라 확대/축소 |
 | Space / Enter / Esc 길게 | (Phase 9) 컷씬 건너뛰기 (0.7초 유지, 오른쪽 아래 막대) |
+| P | (Phase 10A) 일시 정지 + 사운드 설정(전체·효과음·음악 음량, 브라우저에 저장). P·ESC·버튼으로 재개. 타이틀 화면의 "사운드 설정" 버튼으로도 열 수 있음 |
 | Enter | 시작 / 게임오버 후 재시작 (Phase 8: 보스 체크포인트가 있으면 Enter/Space = **보스 체크포인트에서 다시**, 버튼으로 처음부터 다시 시작도 가능) |
 
 ## 개발자 디버그 모드 (F2)
