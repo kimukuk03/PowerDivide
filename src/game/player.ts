@@ -745,6 +745,7 @@ export class Player implements WeaponOwner, Combatant, BackOwner {
   private startGrab(pickup: PartPickup, slot: ArmSlot) {
     if (!this.game.pickups.reservePart(pickup, this)) { this.game.hud.toast(t('toast.partGone'), 'warn'); return; }
     this.action = { kind: 'grab', slot, pickup, partId: pickup.partId, t: 0, total: PARTS[pickup.partId].installTime * this.back.installMul };
+    this.game.audio.play('servo', 0.1); // Phase 10A: joints unlock for the graft
     this.loco.vel.set(0, 0, 0);
   }
 
@@ -986,7 +987,8 @@ export class Player implements WeaponOwner, Combatant, BackOwner {
     if (!r) { g.plates.drop(info, this.pos); return; }
     g.effects.sparks(r.at, 10, 0xfff0b0, 4);
     g.effects.flash(r.at, 0xfff0c0, 0.35, 0.06);
-    g.audio.play('weld', 0.05);
+    g.audio.play('plateFit', 0.05); // Phase 10A: clamped on + a short weld
+    g.audio.play('weld', 0.05, 0.6);
     const hp = this.rig.armor.plateHpFor(info.zone, info.look, info.hp01);
     g.hud.toast(t(r.replaced ? 'toast.plateSwapped' : 'toast.plateAttached', { zone: t(`armorZone.${info.zone}`), hp: Math.round(hp) }), 'good');
     g.tutorial?.note('plate');
@@ -1086,6 +1088,7 @@ export class Player implements WeaponOwner, Combatant, BackOwner {
   private startInstall(source: PartSource, partId: string, slot: SlotId) {
     if (!this.claimSource(source)) return;
     this.action = { kind: 'install', slot, source, partId, t: 0, total: PARTS[partId].installTime * this.back.installMul };
+    this.game.audio.play('servo', 0.1); // Phase 10A: joints unlock for the graft
     if (this.repairing) this.stopRepair();
     this.loco.vel.set(0, 0, 0);
     this.game.hud.toast(t('toast.installing', { part: partName(partId), slot: slotLabel(slot) }));
@@ -1094,6 +1097,7 @@ export class Player implements WeaponOwner, Combatant, BackOwner {
   private startDetach(source: WreckSource, partId: string) {
     if (!this.claimSource(source)) return;
     this.action = { kind: 'detach', slot: source.slot, source, partId, t: 0, total: Math.max(0.6, PARTS[partId].removeTime) };
+    this.game.audio.play('servo', 0.1); // Phase 10A: joints unlock for the graft
     this.loco.vel.set(0, 0, 0);
     this.game.hud.toast(t('toast.detaching', { part: partName(partId) }));
   }

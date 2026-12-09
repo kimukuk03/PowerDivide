@@ -68,6 +68,7 @@
         <span data-i18n="key.q"></span><span data-i18n="ctl.harpoon"></span>
         <span data-i18n="key.x"></span><span data-i18n="ctl.remove"></span>
         <span data-i18n="key.esc"></span><span data-i18n="ctl.cancel"></span>
+        <span data-i18n="key.p"></span><span data-i18n="ctl.pause"></span>
         <span data-i18n="key.wheel"></span><span data-i18n="ctl.zoom"></span>
         <span data-i18n="key.l"></span><span data-i18n="ctl.labels"></span>
         <span class="dim" data-i18n="key.v"></span><span class="dim" data-i18n="ctl.camera"></span>
@@ -94,6 +95,7 @@
         <span data-i18n="key.x"></span><span data-i18n="ctl.remove"></span>
         <span data-i18n="key.r"></span><span data-i18n="ctl.repair"></span>
         <span data-i18n="key.esc"></span><span data-i18n="ctl.cancel"></span>
+        <span data-i18n="key.p"></span><span data-i18n="ctl.pause"></span>
         <span data-i18n="key.wheel"></span><span data-i18n="ctl.zoom"></span>
         <span data-i18n="key.v"></span><span data-i18n="ctl.camera"></span>
         <span data-i18n="key.l"></span><span data-i18n="ctl.labels"></span>
@@ -101,6 +103,8 @@
       <div class="title-buttons">
         <button id="start-btn" data-i18n="title.start"></button>
         <button id="test-btn" class="secondary" data-i18n="title.test"></button>
+        <!-- Phase 10A: sound settings -->
+        <button id="sound-btn" class="secondary" data-i18n="title.sound"></button>
       </div>
     </div>
   </div>
@@ -124,6 +128,22 @@
       <div class="title-buttons">
         <button id="checkpoint-btn" class="hidden" data-i18n="go.checkpoint"></button>
         <button id="restart-btn" data-i18n="go.restart"></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Phase 10A: sound settings (from the title) / pause panel ([P] in play). ui/settings.ts -->
+  <div id="settings" class="overlay hidden">
+    <div class="card settings-card">
+      <h1 id="settings-head"></h1>
+      <div class="settings-grid">
+        <label for="vol-master" data-i18n="settings.master"></label><input id="vol-master" type="range" min="0" max="100" step="1" /><span id="vol-master-val" class="vol-val"></span>
+        <label for="vol-sfx" data-i18n="settings.sfx"></label><input id="vol-sfx" type="range" min="0" max="100" step="1" /><span id="vol-sfx-val" class="vol-val"></span>
+        <label for="vol-music" data-i18n="settings.music"></label><input id="vol-music" type="range" min="0" max="100" step="1" /><span id="vol-music-val" class="vol-val"></span>
+      </div>
+      <p class="settings-note" data-i18n="settings.note"></p>
+      <div class="title-buttons">
+        <button id="settings-close"></button>
       </div>
     </div>
   </div>

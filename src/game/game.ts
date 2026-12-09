@@ -36,6 +36,9 @@ import { Atmosphere } from './atmosphere';
 import { BossDirector } from './boss/director';
 import { CineDirector } from './cinematic/director';
 import { MaterialWarmer } from './perf';
+// Phase 10A (sound): per-frame music / ambience / loops + the sound settings / pause panel
+import { updateGameAudio } from '../core/soundDirector';
+import { installSettings } from '../ui/settings';
 const _camFocus = new THREE.Vector3();
 
 type State = 'title' | 'playing' | 'gameover' | 'cleared';
@@ -79,6 +82,9 @@ export class Game {
   private robotCache: Combatant[] = [];
 
   private state: State = 'title';
+  /** Phase 10A (sound): settings / pause panel open = nothing simulates (ui/settings.ts). */
+  paused = false;
+  get runState(): State { return this.state; }
   /** Phase 5 */
   mode: GameMode = new URLSearchParams(location.search).get('mode') === 'test' ? 'test' : 'campaign';
   level: LevelDef = TEST_LEVEL;
@@ -173,6 +179,7 @@ export class Game {
 
     this.setupRun();
     this.showOverlay('title');
+    installSettings(this); // Phase 10A: sound settings (title) / pause panel [P]
     this.renderer.setAnimationLoop((t) => this.frame(t));
     // Phase 6: developer debug panel (F2). Dynamic import: compiled out of the submission build.
     if (DEBUG_AVAILABLE) void import('../debug/panel').then((m) => m.installDebugPanel(this));
@@ -344,6 +351,10 @@ export class Game {
     // ~4 fps (was 0.1 s / 8 steps: below 10 fps the whole game ran in slow motion). One step is ~1 ms.
     const dt = Math.min(0.25, this.lastTime ? Math.max(0, now - this.lastTime) : 0);
     this.lastTime = now;
+    // Phase 10A (sound): music / ambience / loops follow the state; while paused nothing else runs
+    // (the last rendered frame stays on screen under the pause panel)
+    updateGameAudio(this, this.state, dt);
+    if (this.paused) { this.input.endStep(); return; }
 
     this.updateAim();
     const wheel = this.input.consumeWheel();

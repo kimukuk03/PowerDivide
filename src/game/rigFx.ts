@@ -5,8 +5,9 @@ import type { Game } from './game';
 
 /** Rig sound -> existing sfx preset (name, pitch). */
 const SFX: Record<RigSfx, [SfxName, number]> = {
-  armorBreak: ['hit', 0.7],
-  weld: ['grab', 1.6],
+  // Phase 10A: a plate knocked off clanks and clatters; welding sounds like welding
+  armorBreak: ['plateFall', 1],
+  weld: ['weld', 1.1],
   spark: ['eject', 1.8],
 };
 
