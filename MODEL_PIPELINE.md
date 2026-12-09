@@ -25,10 +25,10 @@ Blender(Python 스크립트)로 로봇의 **외장과 기계 부품**을 만들�
   |---|---|---|
   | `torso` | `spine` | 허리 관절 |
   | `head` | `head` | 목 관절(`SOCKET_LAYOUT.head`) |
-  | `armU` / `armF` / `hand` | 팔 모델 루트 / `elbow` / `wrist` | 어깨 / 팔꿈치 / 손목 관절 |
+  | `armU_L` / `armF_L` / `hand` | 팔 모델 루트 / `elbow` / `wrist` | 어깨 / 팔꿈치 / 손목 관절 |
   | `pelvis` / `thigh` / `shin` / `foot` | 다리 `pelvis` / `hip` / `knee` / `ankle` | 각 관절 중심 |
 
-  좌우가 다른 부품은 `thigh.L` / `thigh.R` 같은 별도 세그먼트를 쓰거나 좌측만 만들고 모듈에서 `scale.x = -1` 대신 **별도 세그먼트**를 쓴다(음수 스케일은 법선·그림자 문제).
+  좌우가 다른 부품은 `thigh_L` / `thigh_R` 같은 별도 세그먼트(**세그먼트 이름에 `.` 금지**: GLTFLoader가 노드 이름의 점을 제거한다. 태그 id·`pd_node`는 extras라 점 허용)를 쓰거나 좌측만 만들고 모듈에서 `scale.x = -1` 대신 **별도 세그먼트**를 쓴다(음수 스케일은 법선·그림자 문제).
 - **장갑판**: 세그먼트의 자식 메시에 커스텀 속성 `pd_tag`(id), `pd_zone`, `pd_region`, `pd_order`. 오브젝트 원점 = 떨어질 때 회전 중심 / 용접 복귀 중심. 한 판 = 한 오브젝트(재질 여러 개 가능).
   - 기존 id를 유지한다: 코어 보호판 `guard.L` / `guard.R`(zone `chest`), 가슴 `chest.*`, 어깨 `shoulder.*`, 상완 `upperArm*`, 전완 `forearm*`, 골반 `pelvis.*`, 허벅지 / 정강이 / 발 등. 존 단계(`config/damage.ts`)와 모듈 그룹(`armorDamage.ts`)이 id·zone으로 동작한다.
 - **골격(내부 프레임)**: 태그 없는 메시. 장갑이 모두 떨어져도 남는다(코어·배관·실린더·관절).

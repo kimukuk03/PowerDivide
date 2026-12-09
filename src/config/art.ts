@@ -12,7 +12,9 @@ export type HybridModel = 'lower' | 'upper' | 'purge' | 'sovereign';
 export const HYBRID_MODELS: HybridModel[] = ['lower', 'upper', 'purge', 'sovereign'];
 
 export const ART: { hybrid: Record<HybridModel, boolean> } = {
-  hybrid: { lower: true, upper: true, purge: true, sovereign: true },
+  // sovereign: hybrid built (stage 2) but NOT clearly more beautiful than Phase 9 (face = organic sculpting
+  // limit of code-driven modelling) -> Phase 9 stays the default until the user reviews it (`?art=all`).
+  hybrid: { lower: true, upper: true, purge: true, sovereign: false },
 };
 
 /** Applies the `?art=` URL override (called once at boot, before any robot is built). */
