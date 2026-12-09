@@ -258,11 +258,13 @@ def set_origin(o, at):
     return o
 
 def join(objs, name=None):
-    """Join meshes into the first one (same object = one draw call per material)."""
+    """Join meshes into the first one (same object = one draw call per material).
+    Modifiers are applied on every object FIRST (apply_mods changes the selection), then all are joined."""
     objs = [o for o in objs if o]
-    bpy.ops.object.select_all(action='DESELECT')
     for o in objs:
         apply_mods(o)
+    bpy.ops.object.select_all(action='DESELECT')
+    for o in objs:
         o.select_set(True)
     bpy.context.view_layer.objects.active = objs[0]
     bpy.ops.object.join()
@@ -293,7 +295,7 @@ def parent_keep(o, parent):
 def _meshes():
     return [o for o in bpy.context.scene.objects if o.type == 'MESH' and not o.get('pd_cutter')]
 
-def bake_ao(distance=0.12, samples=24):
+def bake_ao(distance=0.12, samples=128):
     """Ambient occlusion baked into a point colour attribute on every mesh (exported as COLOR_0)."""
     sc = bpy.context.scene
     sc.render.engine = 'CYCLES'
