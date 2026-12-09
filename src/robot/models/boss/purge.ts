@@ -64,11 +64,34 @@ export const PURGE_LAYOUT = {
 } as const;
 
 const vec = (a: readonly number[]) => new THREE.Vector3(a[0], a[1], a[2]);
+
+/**
+ * Phase 10A hybrid (Blender GLB) geometry hooks, filled by src/robot/hybrid/models/purge.ts (agent P).
+ * Each filler builds ONLY the meshes / plates under the nodes this file created (same nodes, names,
+ * plate ids, tool tips, live pistons, gait and animation) and returns true; false / unset = the
+ * procedural Phase 9 geometry below (switch off, kit not loaded, spec not covered).
+ */
+export interface PurgeHybridGeo {
+  arm?(g: THREE.Group, elbow: THREE.Group, spec: ArmFrameSpec, ctx: ToolCtx): boolean;
+  /** Haft sleeve under the wrist group `g`, head under the telescoping `ext` group. */
+  hammer?(g: THREE.Group, ext: THREE.Group, ctx: ToolCtx, pal: Palette): boolean;
+  /** Receiver + gunShroud plate under `g`, barrels under the spinning `spinner`. */
+  gun?(g: THREE.Group, spinner: THREE.Group, ctx: ToolCtx, pal: Palette): boolean;
+  back?(g: THREE.Group, turret: THREE.Group, barrel: THREE.Group, ctx: ToolCtx, pal: Palette): boolean;
+  legs?(look: RobotLook): PurgeLegGeo | null;
+}
+export interface PurgeLegGeo {
+  pelvis(pelvis: THREE.Group): void;
+  thigh(hip: THREE.Group, side: 1 | -1): void;
+  shin(knee: THREE.Group, side: 1 | -1): void;
+  foot(ankle: THREE.Group, side: 1 | -1): void;
+}
+export const PURGE_HYBRID: PurgeHybridGeo = {};
 /** Phase 9: worn military marking paint (burnt orange faded toward the steel) instead of toy orange. */
 const MIL_STEEL = new THREE.Color(0x4e4b42);
 const milPaint = (c: THREE.ColorRepresentation) => new THREE.Color(c).lerp(MIL_STEEL, 0.8).getHex();
-const palOf = (look: RobotLook, part = OLIVE) => new Palette({ ...look, paint: milPaint(look.paint ?? ORANGE) }, { part, accent: milPaint(look.paint ?? ORANGE) });
-const toolPal = (ctx: ToolCtx) => new Palette({ ...ctx.look, paint: milPaint(ctx.look.paint ?? ORANGE) }, { part: ctx.def.visual.color, accent: milPaint(ctx.def.visual.accent ?? ORANGE) });
+export const palOf = (look: RobotLook, part = OLIVE) => new Palette({ ...look, paint: milPaint(look.paint ?? ORANGE) }, { part, accent: milPaint(look.paint ?? ORANGE) });
+export const toolPal = (ctx: ToolCtx) => new Palette({ ...ctx.look, paint: milPaint(ctx.look.paint ?? ORANGE) }, { part: ctx.def.visual.color, accent: milPaint(ctx.def.visual.accent ?? ORANGE) });
 
 function node(parent: THREE.Object3D, x = 0, y = 0, z = 0) {
   const o = new THREE.Object3D();
@@ -132,8 +155,8 @@ export function BODY(look: RobotLook): BodyBuild {
 
 // ------------------------------------------------------------------ live flank rams (Phase 9)
 /** Ram ends (torso space) and travel: the chrome rods visibly extend in the slam wind-up. */
-const RAM_A = [0.62, 0.22, 0.16] as const, RAM_B = [0.84, 0.84, 0.16] as const;
-const RAM_TRAVEL = 0.11;
+export const RAM_A = [0.62, 0.22, 0.16] as const, RAM_B = [0.84, 0.84, 0.16] as const;
+export const RAM_TRAVEL = 0.11;
 function buildRams(torso: THREE.Group, pal: Palette, key: string) {
   const g = new THREE.Group();
   g.name = 'purgeRams';
@@ -412,8 +435,9 @@ function purgeArm(spec: ArmFrameSpec, ctx: ToolCtx): ArmFrame {
   wrist.position.y = -F;
   elbow.add(wrist);
   const joints: ArmJoints = { elbow, wrist, upperLen: U, foreLen: F };
+  const hy = PURGE_HYBRID.arm?.(g, elbow, spec, ctx) ?? false;
 
-  frameSeg(g, pal, key + ':upper', (b) => {
+  if (!hy) frameSeg(g, pal, key + ':upper', (b) => {
     b.add('frame', sph(0.2, 14, 10), 0, 0, 0);
     b.add('trim', torus(0.19, 0.03, 6, 16), 0, 0, 0, 0, Math.PI / 2, 0, false);
     b.add('inner', torus(0.14, 0.024, 5, 14), 0, -0.09, 0, Math.PI / 2, 0, 0, false);
@@ -423,7 +447,7 @@ function purgeArm(spec: ArmFrameSpec, ctx: ToolCtx): ArmFrame {
     b.piston(V(s * 0.1, -0.1, -0.1), V(s * 0.1, -U + 0.1, -0.11), 0.034, 'frame');   // outer-rear damper
     b.hose('rubber', [V(-s * 0.08, -0.04, -0.08), V(-s * 0.12, -U * 0.5, -0.1), V(-s * 0.08, -U + 0.04, -0.06)], 0.024, 8);
   });
-  frameSeg(elbow, pal, key + ':fore', (b) => {
+  if (!hy) frameSeg(elbow, pal, key + ':fore', (b) => {
     b.hinge(0.11, 0.22, 0, 0, 0, 'frame', 'rod');
     b.add('inner', torus(0.105, 0.02, 5, 14), 0, 0, 0, 0, Math.PI / 2, 0, false);
     for (const sx of [1, -1]) b.add('frame', box(0.05, F - 0.08, 0.08), sx * 0.075, -F / 2, 0);
@@ -434,6 +458,7 @@ function purgeArm(spec: ArmFrameSpec, ctx: ToolCtx): ArmFrame {
   // live bicep actuator across the elbow (telescopes as the forearm folds)
   const len = (U + 0.04) / 2 + 0.04;
   livePiston(g, pal, `purgeArm:${t}`, V(0, -0.13, 0.13), elbow, V(0, -0.15, 0.13), 0.045, len, len, 'trim');
+  if (hy) return { object: g, joints, glow: [] };
 
   const aw = 0.42;
   plate(g, pal, key + ':ua', V(s * 0.04, -U * 0.45, 0), { id: 'upperArm', region: 'arm', zone: 'upperArm', order: 0 }, (b) => {
@@ -478,7 +503,7 @@ const _kick = (obj: THREE.Object3D, u: ToolUpdate) => {
 const recoilCurve = (since: number, dur: number) => (since >= dur ? 0 : (1 - since / dur) ** 2);
 
 /** Head centre of the sledge in `ext` space (haft retracted). */
-const HAMMER_HEAD_Y = -0.75;
+export const HAMMER_HEAD_Y = -0.75;
 
 /**
  * Purge sledge (wrist tool). Haft sleeve + telescoping chrome inner haft (fx.ext moves along -Y by
@@ -491,7 +516,14 @@ function purgeHammer(ctx: ToolCtx): ToolModel {
   const pal = toolPal(ctx);
   const s = ctx.side;
   const k = `purge:hammer:${pal.tk}:${s}`;
-  part(g, pal, k, ZERO, (b) => {
+  const ext = new THREE.Group();
+  ext.name = 'haftExt';
+  const HC = HAMMER_HEAD_Y;
+  const HS = 1.22; // Phase 9: bigger, more imposing head
+  const tip = node(ext, 0, HC, -0.47 * HS);
+  tip.name = 'tip';
+  const hy = PURGE_HYBRID.hammer?.(g, ext, ctx, pal) ?? false;
+  if (!hy) part(g, pal, k, ZERO, (b) => {
     b.add('frame', cyl(0.14, 0.15, 0.07, 12), 0, -0.02, 0);
     b.add('part', bbox(0.28, 0.2, 0.28, 0.03), 0, -0.14, 0);
     b.add('accent', box(0.29, 0.045, 0.29), 0, -0.08, 0);
@@ -501,12 +533,8 @@ function purgeHammer(ctx: ToolCtx): ToolModel {
     b.hose('rubber', [V(s * 0.13, 0.2, -0.1), V(s * 0.18, -0.05, -0.12), V(s * 0.1, -0.3, -0.08)], 0.026, 8);
     b.piston(V(-s * 0.13, -0.16, 0.09), V(-s * 0.1, -0.47, 0.07), 0.032, 'frame');
   });
-  const ext = new THREE.Group();
-  ext.name = 'haftExt';
   g.add(ext);
-  const HC = HAMMER_HEAD_Y;
-  const HS = 1.22; // Phase 9: bigger, more imposing head
-  part(ext, pal, k + ':head', ZERO, (b) => {
+  if (!hy) part(ext, pal, k + ':head', ZERO, (b) => {
     b.add('rod', cyl(0.062, 0.062, 0.6, 12), 0, HC + 0.2 * HS + 0.3, 0);                 // telescoping inner haft
     for (const y of [0.1, 0.16, 0.22]) b.add('rubber', cyl(0.07, 0.07, 0.04, 10), 0, HC + 0.2 * HS + y, 0);
     b.add('frame', cyl(0.14, 0.18, 0.12, 12), 0, HC + 0.24 * HS, 0);                    // head socket
@@ -529,8 +557,6 @@ function purgeHammer(ctx: ToolCtx): ToolModel {
     b.add('rust', bbox(0.03, 0.16, 0.22, 0.006), -0.23 * HS, HC - 0.06, -0.14, 0, 0.1, 0);  // dent
     b.add('rust', bbox(0.2, 0.03, 0.12, 0.006), 0.05, HC - 0.21 * HS, 0.2, 0, 0.3, 0);      // chipped underside
   });
-  const tip = node(ext, 0, HC, -0.47 * HS);
-  tip.name = 'tip';
   return { object: g, tip, glow: [pal.get('accent'), pal.get('energy')], fx: { ext, head: ext } };
 }
 
@@ -545,7 +571,14 @@ function purgeGun(ctx: ToolCtx): ToolModel {
   const pal = toolPal(ctx);
   const s = ctx.side;
   const k = `purge:gun:${pal.tk}:${s}`;
-  part(g, pal, k, ZERO, (b) => {
+  const rec = new THREE.Group();
+  rec.name = 'barrelRecoil';
+  rec.position.y = -0.3;
+  const spinner = new THREE.Group();
+  spinner.name = 'barrelSpin';
+  rec.add(spinner);
+  const hy = PURGE_HYBRID.gun?.(g, spinner, ctx, pal) ?? false;
+  if (!hy) part(g, pal, k, ZERO, (b) => {
     b.add('part', bbox(0.34, 0.56, 0.38, 0.04), 0, 0.06, 0);
     b.add('frame', bbox(0.3, 0.1, 0.34, 0.02), 0, -0.26, 0);
     b.add('accent', box(0.35, 0.05, 0.39), 0, 0.29, 0);
@@ -560,7 +593,7 @@ function purgeGun(ctx: ToolCtx): ToolModel {
     b.hose('rubber', [V(0, 0.26, -0.24), V(-s * 0.1, 0.34, -0.16), V(-s * 0.08, 0.4, -0.04)], 0.022, 8);
     scorch(b, s * 0.41, 0.1, -0.06, 'x', 0.08);
   });
-  plate(g, pal, k + ':shroud', V(0, 0.05, 0.08), { id: 'gunShroud', region: 'arm', zone: 'forearm', order: 0 }, (b) => {
+  if (!hy) plate(g, pal, k + ':shroud', V(0, 0.05, 0.08), { id: 'gunShroud', region: 'arm', zone: 'forearm', order: 0 }, (b) => {
     b.add('armor', bbox(0.42, 0.5, 0.08, 0.02), 0, 0.06, 0.23);
     b.add('armor2', bbox(0.08, 0.46, 0.34, 0.015), -s * 0.21, 0.06, 0.06);
     b.add('paint', box(0.43, 0.05, 0.085), 0, -0.14, 0.23, 0, 0, 0, false);
@@ -568,14 +601,8 @@ function purgeGun(ctx: ToolCtx): ToolModel {
     b.bolts('trim', [[-0.16, 0.27, 0.275], [0.16, 0.27, 0.275], [-0.16, -0.08, 0.275], [0.16, -0.08, 0.275]], 'z', 0.017);
     holes(b, [[0.08, 0.15, 0.272], [-0.05, 0.0, 0.272]], 'z');
   });
-  const rec = new THREE.Group();
-  rec.name = 'barrelRecoil';
-  rec.position.y = -0.3;
   g.add(rec);
-  const spinner = new THREE.Group();
-  spinner.name = 'barrelSpin';
-  rec.add(spinner);
-  part(spinner, pal, k + ':barrels', ZERO, (b) => {
+  if (!hy) part(spinner, pal, k + ':barrels', ZERO, (b) => {
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2;
       b.add('heat', cyl(0.034, 0.034, 0.64, 8), Math.cos(a) * 0.088, -0.34, Math.sin(a) * 0.088);
@@ -618,7 +645,13 @@ function purgeBack(ctx: ToolCtx): ToolModel {
   const g = new THREE.Group();
   const pal = toolPal(ctx);
   const k = `purge:back:${pal.tk}`;
-  part(g, pal, k, ZERO, (b) => {
+  const turret = new THREE.Group();
+  turret.position.set(0.46, 0.95, -0.02);
+  const barrel = new THREE.Group();
+  barrel.position.set(0, 0.11, 0.22);
+  turret.add(barrel);
+  const hy = PURGE_HYBRID.back?.(g, turret, barrel, ctx, pal) ?? false;
+  if (!hy) part(g, pal, k, ZERO, (b) => {
     b.add('frame', bbox(0.5, 0.5, 0.08, 0.015), 0, 0.02, -0.04);
     b.bolts('trim', [[-0.2, 0.2, -0.085], [0.2, 0.2, -0.085], [-0.2, -0.16, -0.085], [0.2, -0.16, -0.085]], 'z', 0.02);
     b.rod('part2', V(0.06, 0.08, -0.12), V(0.46, 0.86, -0.04), 0.085, 4);
@@ -629,10 +662,8 @@ function purgeBack(ctx: ToolCtx): ToolModel {
     b.add('hazard', box(0.3, 0.05, 0.02), -0.14, -0.16, -0.315, 0, 0, 0, false);
     b.hose('rubber', [V(-0.14, 0.14, -0.18), V(-0.02, 0.55, -0.26), V(0.3, 0.9, -0.16), V(0.44, 0.96, -0.06)], 0.036, 12);
   });
-  const turret = new THREE.Group();
-  turret.position.set(0.46, 0.95, -0.02);
   g.add(turret);
-  part(turret, pal, k + ':turret', ZERO, (b) => {
+  if (!hy) part(turret, pal, k + ':turret', ZERO, (b) => {
     b.add('frame', cyl(0.16, 0.18, 0.08, 12), 0, -0.02, 0);
     b.add('part', bbox(0.36, 0.24, 0.42, 0.04), 0, 0.12, 0.02);
     b.add('accent', box(0.37, 0.04, 0.43), 0, 0.2, 0.02);
@@ -641,10 +672,7 @@ function purgeBack(ctx: ToolCtx): ToolModel {
     b.add('glow', box(0.012, 0.03, 0.02), -0.12, 0.28, 0.125, 0, 0, 0, false);
     scorch(b, 0.08, 0.245, -0.08, 'y', 0.07);
   });
-  const barrel = new THREE.Group();
-  barrel.position.set(0, 0.11, 0.22);
-  turret.add(barrel);
-  part(barrel, pal, k + ':barrel', ZERO, (b) => {
+  if (!hy) part(barrel, pal, k + ':barrel', ZERO, (b) => {
     b.add('frame', bbox(0.26, 0.14, 0.12, 0.02), 0, 0, 0.04);
     for (const sx of [1, -1]) {
       b.add('heat', cylZ(0.042, 0.46, 10), sx * 0.065, 0, 0.3);
@@ -720,22 +748,24 @@ function purgeLegs(def: PartDef, look: RobotLook): PartModel {
   pelvis.name = 'pelvis';
   pelvis.position.y = h;
   g.add(pelvis);
-  frameSeg(pelvis, pal, k + ':pelvis', (b) => {
+  const hyGeo = PURGE_HYBRID.legs?.(look) ?? null;
+  if (hyGeo) hyGeo.pelvis(pelvis);
+  else frameSeg(pelvis, pal, k + ':pelvis', (b) => {
     b.add('frame', bbox(0.66, 0.22, 0.42, 0.04), 0, -0.07, 0);
     b.add('frame', cylX(0.09, 0.84, 12), 0, B.hipY, 0);
     b.add('trim', cyl(0.3, 0.3, 0.04, 16), 0, 0.03, 0);
     for (const sx of [1, -1]) b.piston(V(sx * 0.16, 0.02, -0.16), V(sx * 0.32, -0.14, -0.1), 0.03, 'trim');
   });
-  plate(pelvis, pal, k + ':pF', V(0, -0.1, 0.24), lt('pelvis.F', 'legs', 'pelvis'), (b) => {
+  if (!hyGeo) plate(pelvis, pal, k + ':pF', V(0, -0.1, 0.24), lt('pelvis.F', 'legs', 'pelvis'), (b) => {
     b.add('armor2', bbox(0.5, 0.26, 0.1, 0.03), 0, -0.1, 0.24, -0.1, 0, 0);
     b.add('paint', box(0.44, 0.05, 0.02), 0, -0.18, 0.3, -0.1, 0, 0, false);
     for (let i = 0; i < 3; i++) b.add('inner', box(0.04, 0.06, 0.02), -0.14 + i * 0.14, -0.18, 0.305, 0, 0, 0.6, false);
     b.bolts('trim', [[-0.2, -0.0, 0.29], [0.2, -0.0, 0.29]], 'z', 0.018);
   });
-  plate(pelvis, pal, k + ':pB', V(0, -0.06, -0.24), lt('pelvis.B', 'legs', 'pelvis', 1), (b) => {
+  if (!hyGeo) plate(pelvis, pal, k + ':pB', V(0, -0.06, -0.24), lt('pelvis.B', 'legs', 'pelvis', 1), (b) => {
     b.add('armor', bbox(0.6, 0.22, 0.1, 0.03), 0, -0.06, -0.25);
   });
-  for (const sx of [1, -1] as const) {
+  if (!hyGeo) for (const sx of [1, -1] as const) {
     const sfx = sx > 0 ? 'L' : 'R';
     plate(pelvis, pal, `${k}:tasset:${sfx}`, V(sx * 0.42, -0.14, 0), lt(`tasset.${sfx}`, sx > 0 ? 'legL' : 'legR', 'pelvis', 2), (b) => {
       b.add('armor', bbox(0.07, 0.3, 0.42, 0.02), sx * 0.44, -0.16, 0.0, 0, 0, sx * 0.22);
@@ -753,7 +783,8 @@ function purgeLegs(def: PartDef, look: RobotLook): PartModel {
     hip.rotation.order = 'ZXY';
     hip.position.set(side * B.hipX, B.hipY, 0);
     pelvis.add(hip);
-    frameSeg(hip, pal, `${k}:thighF:${sfx}`, (b) => {
+    if (hyGeo) hyGeo.thigh(hip, side);
+    if (!hyGeo) frameSeg(hip, pal, `${k}:thighF:${sfx}`, (b) => {
       b.add('frame', cylX(0.13, 0.22, 14), 0, 0, 0);
       b.add('trim', cylX(0.09, 0.25, 12), 0, 0, 0);
       b.add('frame', box(0.12, T - 0.1, 0.12), 0, -T / 2, 0);
@@ -761,7 +792,7 @@ function purgeLegs(def: PartDef, look: RobotLook): PartModel {
       b.add('frame', bbox(0.07, 0.08, 0.08, 0.012), 0, -0.1, 0.12);
       b.hose('rubber', [V(side * 0.08, -0.02, -0.06), V(side * 0.12, -T * 0.5, -0.08), V(side * 0.08, -T + 0.04, -0.05)], 0.022, 8);
     });
-    plate(hip, pal, `${k}:thigh:${sfx}`, V(side * 0.04, -T * 0.48, 0), lt('thigh' + sfx, region, 'thigh'), (b) => {
+    if (!hyGeo) plate(hip, pal, `${k}:thigh:${sfx}`, V(side * 0.04, -T * 0.48, 0), lt('thigh' + sfx, region, 'thigh'), (b) => {
       const yc = -T * 0.48;
       b.add('armor', bbox(0.2, T * 0.8, 0.4, 0.045), side * 0.13, yc, 0.0);
       b.add('part', bbox(0.34, T * 0.72, 0.08, 0.02), side * 0.03, yc, -0.2);
@@ -770,7 +801,7 @@ function purgeLegs(def: PartDef, look: RobotLook): PartModel {
       b.bolts('trim', [[side * 0.235, yc + 0.1, 0.12], [side * 0.235, yc + 0.1, -0.12]], 'x', 0.017);
       holes(b, [[side * 0.233, yc - 0.03, 0.04]], 'x');
     });
-    plate(hip, pal, `${k}:thighF2:${sfx}`, V(-side * 0.02, -T * 0.45, 0.2), lt('thigh' + sfx + '.F', region, 'thigh', 1), (b) => {
+    if (!hyGeo) plate(hip, pal, `${k}:thighF2:${sfx}`, V(-side * 0.02, -T * 0.45, 0.2), lt('thigh' + sfx + '.F', region, 'thigh', 1), (b) => {
       const yc = -T * 0.45;
       b.add('part', bbox(0.24, T * 0.62, 0.07, 0.015), -side * 0.02, yc, 0.22);
       b.bolts('trim', [[-side * 0.1, yc + 0.11, 0.235], [side * 0.02, yc + 0.11, 0.235], [-side * 0.1, yc - 0.11, 0.235], [side * 0.02, yc - 0.11, 0.235]], 'z', 0.015);
@@ -780,17 +811,18 @@ function purgeLegs(def: PartDef, look: RobotLook): PartModel {
     knee.name = 'knee' + sfx;
     knee.position.y = -T;
     hip.add(knee);
-    frameSeg(knee, pal, `${k}:shinF:${sfx}`, (b) => {
+    if (hyGeo) hyGeo.shin(knee, side);
+    if (!hyGeo) frameSeg(knee, pal, `${k}:shinF:${sfx}`, (b) => {
       b.hinge(0.12, 0.24, 0, 0, 0, 'frame', 'rod');
       b.add('frame', box(0.11, S - 0.06, 0.11), 0, -S / 2, 0);
       b.add('frame', bbox(0.07, 0.07, 0.08, 0.012), 0, -0.08, 0.12);
       b.add('frame', bbox(0.07, 0.07, 0.08, 0.012), 0, -0.1, -0.12);
     });
-    plate(knee, pal, `${k}:kneecap:${sfx}`, V(0, 0, 0.14), lt('knee' + sfx, region, 'shin', 1), (b) => {
+    if (!hyGeo) plate(knee, pal, `${k}:kneecap:${sfx}`, V(0, 0, 0.14), lt('knee' + sfx, region, 'shin', 1), (b) => {
       b.add('armor2', bbox(0.26, 0.22, 0.1, 0.035), 0, 0.0, 0.16, 0.25, 0, 0);
       b.add('paint', box(0.265, 0.04, 0.02), 0, 0.05, 0.215, 0.25, 0, 0, false);
     });
-    plate(knee, pal, `${k}:shin:${sfx}`, V(0, -S * 0.5, 0.06), lt('shin' + sfx, region, 'shin'), (b) => {
+    if (!hyGeo) plate(knee, pal, `${k}:shin:${sfx}`, V(0, -S * 0.5, 0.06), lt('shin' + sfx, region, 'shin'), (b) => {
       const yc = -S * 0.52;
       b.add('armor', prism([[-0.08, 0.22], [0.19, 0.22], [0.25, -0.05], [0.18, -0.22], [-0.08, -0.22]], 0.36, 0.025), 0, yc, 0);
       b.add('part', bbox(0.08, S * 0.62, 0.32, 0.02), side * 0.19, yc, 0.0, 0, 0, side * 0.06);
@@ -805,7 +837,8 @@ function purgeLegs(def: PartDef, look: RobotLook): PartModel {
     ankle.rotation.order = 'XZY';
     ankle.position.y = -S;
     knee.add(ankle);
-    frameSeg(ankle, pal, `${k}:footF:${sfx}`, (b) => {
+    if (hyGeo) hyGeo.foot(ankle, side);
+    if (!hyGeo) frameSeg(ankle, pal, `${k}:footF:${sfx}`, (b) => {
       b.add('frame', cylX(0.08, 0.2, 10), 0, 0, 0);
       b.add('frame', box(0.34, 0.05, 0.6), 0, -B.ankleH + 0.025, 0.08);
       for (const x of [-0.1, 0, 0.1]) b.add('inner', box(0.06, 0.05, 0.16), x, -B.ankleH + 0.025, 0.42);   // toe struts
@@ -813,7 +846,7 @@ function purgeLegs(def: PartDef, look: RobotLook): PartModel {
     });
     // live calf damper (knee rear -> ankle)
     livePiston(knee, pal, `purgeCalf:${t}`, V(0, -0.1, -0.13), ankle, V(0, 0.06, -0.14), 0.04, 0.24, 0.24, 'frame');
-    plate(ankle, pal, `${k}:foot:${sfx}`, V(0, -0.05, 0.1), lt('foot' + sfx, region, 'foot'), (b) => {
+    if (!hyGeo) plate(ankle, pal, `${k}:foot:${sfx}`, V(0, -0.05, 0.1), lt('foot' + sfx, region, 'foot'), (b) => {
       b.add('armor', bbox(0.42, 0.14, 0.38, 0.035), 0, -0.05, 0.16);
       b.add('accent', bbox(0.43, 0.07, 0.09, 0.015), 0, -0.08, 0.36);
       b.add('part', bbox(0.34, 0.11, 0.16, 0.025), 0, -0.05, -0.17);
@@ -1147,7 +1180,7 @@ function blendPose(out: ArmPose, tgt: ArmPose, w: number) {
 }
 const _tgt: ArmPose = { shoulderPitch: 0, shoulderYaw: 0, shoulderRoll: 0, elbow: 0, wrist: 0, wristTwist: 0 };
 
-const ANIMATOR: BodyAnimator = {
+export const ANIMATOR: BodyAnimator = {
   body(rig, dt) {
     let st = STATES.get(rig);
     if (!st) {
