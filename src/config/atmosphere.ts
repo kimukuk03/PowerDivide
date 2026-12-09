@@ -49,11 +49,15 @@ export const ATMOSPHERE: Record<string, AtmospherePreset> = {
     sunColor: 0xffd8ac, sunIntensity: 2.15,
     fillColor: 0xffb878, fillIntensity: 0.9,
   },
-  /** Region 3 upper city: clear blue sky, bright natural light, white / silver, cold and luxurious. */
+  /**
+   * Region 3 upper city: clear blue sky, bright natural light, white / silver, cold and luxurious.
+   * Phase 10A: clearer (deeper blue sky, the haze pushed out so the towers beyond the wall read,
+   * slightly stronger sun + cooler ground bounce for crisper white architecture).
+   */
   upper: {
-    skyColor: 0x7fb2e2, fogColor: 0xa8c8e6, fogNear: 42, fogFar: 125,
-    hemiSkyColor: 0xd8e8ff, hemiGroundColor: 0x707884, hemiIntensity: 1.3,
-    sunColor: 0xf2f7ff, sunIntensity: 2.25,
+    skyColor: 0x6eaee8, fogColor: 0xb2d2ee, fogNear: 50, fogFar: 150,
+    hemiSkyColor: 0xdceaff, hemiGroundColor: 0x6c7684, hemiIntensity: 1.3,
+    sunColor: 0xf6f9ff, sunIntensity: 2.4,
     fillColor: 0xc4d8f4, fillIntensity: 0.75,
   },
   /** Region 4 sanctum: pure white space, cold white light, warm furnace light; solemn but uneasy. */

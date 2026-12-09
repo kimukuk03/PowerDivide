@@ -157,10 +157,12 @@ const outerObstacles: BoxDef[] = [
 // rows r1 189.5..198 | alley | r2 177.5..186 | street s2 173.5..177.5 | r3 165..173.5 | alley | r4 152.5..161.5
 // commons square = L1 + C + a2 over r2..r3 (x -30..-13, z 165..186)
 const livingProps: PropDef[] = [
-  huts(-49.5, -41.5, 189.5, 198, 3.6), huts(-49.5, -41.5, 177.5, 186, 3.3), huts(-49, -41.5, 165, 173.5, 3.8),
+  // Phase 10A: the NW block is a stacked tenement against the outer wall (same footprint)
+  { kind: 'tenements', x: -45.5, z: 193.75, w: 8, d: 8.5, h: 8.5, collide: true }, huts(-49.5, -41.5, 177.5, 186, 3.3), huts(-49, -41.5, 165, 173.5, 3.8),
   huts(-38, -30, 190, 198, 3.4), huts(-38, -30.5, 177.5, 186, 4.0), huts(-37.5, -30, 165, 173.5, 3.2), huts(-38, -30, 152.5, 161.5, 3.6),
-  huts(-26, -17, 189.5, 197.5, 3.7), huts(-26, -17.5, 152.5, 161, 3.4),
-  huts(-13, -5, 189.5, 198, 3.3), huts(-13, -5.5, 177.5, 186, 3.9), huts(-12.5, -5, 165, 173.5, 3.5), huts(-13, -5, 152.5, 161.5, 3.2),
+  { kind: 'tenements', x: -21.5, z: 193.5, w: 9, d: 8, h: 7.5, collide: true }, huts(-26, -17.5, 152.5, 161, 3.4),
+  // Phase 10A: the shared repair workshop opens onto the commons (front -X; same footprint as the old huts)
+  huts(-13, -5, 189.5, 198, 3.3), { kind: 'workshop', x: -9.25, z: 181.75, w: 8.5, d: 7.5, h: 4.2, rot: -PI / 2, collide: true }, huts(-12.5, -5, 165, 173.5, 3.5), huts(-13, -5, 152.5, 161.5, 3.2),
   huts(-1.5, 7, 177.5, 185.5, 3.4), huts(-1, 7, 165.5, 173.5, 3.7), huts(-1.5, 6.5, 152.5, 161.5, 3.3),
   // connected roofs: overhead walkways across the alleys (no collision, fade when they hide you)
   { kind: 'walkway', x: -39.75, z: 181.5, w: 5.5, h: 3.4 },
@@ -210,6 +212,10 @@ const livingProps: PropDef[] = [
   { kind: 'cables', x: -15, z: 192, w: 12, h: 4.5, rot: PI / 2 },
   { kind: 'sortBench', x: -41.5, z: 152.2, w: 4, d: 1.2, collide: true },
   { kind: 'fireBarrel', x: -38.4, z: 151.2, w: 0.8, d: 0.8, h: 1, collide: true },
+  // Phase 10A: salvaged pipe runs between the roofs, over the alleys (no collision)
+  { kind: 'slumPipes', x: -39.75, z: 196.5, w: 5.5, h: 4.4 },
+  { kind: 'slumPipes', x: -3.25, z: 181, w: 5, h: 4.3, color: 0x5a6a72 },
+  { kind: 'slumPipes', x: -15, z: 165.5, w: 6, h: 4.5, rot: PI / 2 },
 ];
 
 // ---------------------------------------------------------------- scrap market & workshops (x 12..39, z 150..200)
@@ -225,9 +231,10 @@ const marketProps: PropDef[] = [
   // stock behind the stalls: piles of different parts, sheds
   { kind: 'partsPile', x: 16, z: 194, w: 3, d: 2.4, h: 1.2, collide: true },
   { kind: 'partsPile', x: 16.5, z: 186.5, w: 2.4, d: 2.2, h: 1.0, collide: true },
-  huts(12.5, 18.5, 177, 182, 3.2),
+  // Phase 10A: parts stores (open sheds with sorted salvage racks) instead of two plain hut blocks
+  { kind: 'partsStore', x: 15.5, z: 179.5, w: 5, d: 6, h: 3.8, rot: PI / 2, collide: true },
   { kind: 'partsPile', x: 35, z: 196, w: 2.6, d: 2, h: 1.1, collide: true },
-  huts(33, 39, 183, 191, 3.4),
+  { kind: 'partsStore', x: 36, z: 187, w: 8, d: 6, h: 4.2, rot: -PI / 2, collide: true },
   // workshops (north part): metal cutter, welding benches, an old machine arm, sorting piles
   { kind: 'cutter', x: 17, z: 166, w: 3, d: 1.6, h: 3.3, collide: true },
   { kind: 'partsPile', x: 20, z: 172, w: 2.4, d: 2, h: 1.0, collide: true },
@@ -235,7 +242,8 @@ const marketProps: PropDef[] = [
   { kind: 'bench', x: 32, z: 162, w: 2.4, d: 1.1, rot: -PI / 2, collide: true },
   { kind: 'machineArm', x: 17, z: 157.5, w: 2.4, d: 2.4, h: 5.5, collide: true },
   { kind: 'partsPile', x: 35.5, z: 155.5, w: 3, d: 2.4, h: 1.2, collide: true },
-  huts(33, 39, 170.5, 178, 3.6),
+  // Phase 10A: a repair garage next to the welding bay, open toward the market lane (front -X)
+  { kind: 'workshop', x: 36, z: 174.25, w: 7.5, d: 6, h: 4.4, rot: -PI / 2, collide: true },
   huts(12.5, 17, 150.5, 154.5, 3.0),
   { kind: 'barrels', x: 21, z: 152, w: 2, d: 1.4, collide: true },
   { kind: 'cables', x: 26, z: 188, w: 22, h: 4.4, rot: PI / 2, color: 0xffd080 },
@@ -254,8 +262,9 @@ const marketProps: PropDef[] = [
 // and the collection truck's tracks. A few survivors are already picking through it.
 const purgeProps: PropDef[] = [
   { kind: 'collapsed', x: 22, z: 221, w: 5, d: 4, h: 1.6, collide: true },
-  { kind: 'collapsed', x: 34, z: 232, w: 6, d: 4.5, h: 1.8, collide: true },
-  { kind: 'collapsed', x: 37, z: 214, w: 5, d: 5, h: 1.6, collide: true },
+  // Phase 10A: two burnt-out two-storey shells (same footprints as the collapsed huts they replace)
+  { kind: 'purgeRuin', x: 34, z: 232, w: 6, d: 4.5, h: 4.5, collide: true },
+  { kind: 'purgeRuin', x: 37, z: 214, w: 5, d: 5, h: 3.8, rot: PI / 2, collide: true },
   { kind: 'collapsed', x: 28, z: 245, w: 4, d: 4, h: 1.5, collide: true },
   { kind: 'collapsed', x: 20, z: 209, w: 4.5, d: 3.5, h: 1.6, collide: true },
   { kind: 'shards', x: 29, z: 225, w: 16, d: 16 },
@@ -299,8 +308,8 @@ const stageProps: PropDef[] = [
 const ALLEY = 0x4a4038;
 const alleyProps: PropDef[] = [
   huts(-50, -46, 141, 146, 5.2, ALLEY), huts(-50, -46, 129, 137, 5.8), huts(-50, -46, 117, 125, 5.4, ALLEY), huts(-50, -46, 108.5, 113, 5.0),
-  huts(-42, -33, 141, 146, 5.6), huts(-42, -33, 129, 137, 6.2, ALLEY), huts(-42, -33, 117, 125, 5.8), huts(-42, -33, 108.5, 113, 5.2, ALLEY),
-  huts(-29, -20.5, 141, 146, 5.4), huts(-29, -20.5, 117, 125, 6.0, ALLEY),
+  huts(-42, -33, 141, 146, 5.6), { kind: 'tenements', x: -37.5, z: 133, w: 9, d: 8, h: 10, collide: true, color: ALLEY }, huts(-42, -33, 117, 125, 5.8), huts(-42, -33, 108.5, 113, 5.2, ALLEY),
+  huts(-29, -20.5, 141, 146, 5.4), { kind: 'tenements', x: -24.75, z: 121, w: 8.5, d: 8, h: 9, collide: true, color: ALLEY },
   huts(-16.5, -8, 141, 146, 5.2, ALLEY), huts(-16.5, -8, 129, 137, 5.6), huts(-16.5, -8, 108.5, 113, 5.0),
   // overhead walkway + wires: the alleys feel closed in
   { kind: 'walkway', x: -31, z: 133, w: 5, h: 4.6, color: 0x4a4440 },
@@ -321,7 +330,16 @@ const alleyProps: PropDef[] = [
   { kind: 'laundry', x: -44, z: 139, w: 3.6, h: 3.6, rot: PI / 2 },
   { kind: 'laundry', x: -37.5, z: 127, w: 8, h: 3.8 },
   { kind: 'cables', x: -31, z: 139, w: 14, h: 5.0, color: 0xff9050 },
+  { kind: 'slumPipes', x: -31, z: 121, w: 6, h: 5.4 },
+  { kind: 'slumPipes', x: -18.5, z: 143.5, w: 6, h: 5.2, color: 0x6a5a48 },
 ];
+
+// Phase 10A: the slum keeps going beyond the outer walls (stacked tenements packed against the fence,
+// no collision, outside the play area: they only fill the screen edges)
+const slumOutskirts: PropDef[] = [98, 122, 146, 170, 194, 218, 242].flatMap((z, i) => [
+  { kind: 'outskirts', x: -55.5, z, w: 24, d: 8, h: 9 + (i % 3) * 2, rot: PI / 2 },
+  { kind: 'outskirts', x: 55.5, z: z + 6, w: 24, d: 8, h: 8 + ((i + 1) % 3) * 2.5, rot: -PI / 2 },
+]);
 const alleyObstacles: BoxDef[] = [
   // the 3 m lanes stay clear (robots must pass); discarded junk sits in the gang yards
   { x: -6, z: 131, w: 0.7, d: 4, h: 0.8, kind: 'low' },
@@ -354,7 +372,9 @@ const checkObstacles: BoxDef[] = [
   { x: 32, z: 100, w: 2, d: 2, h: 2.2, color: CHECK },
 ];
 const checkProps: PropDef[] = [
-  ...gateProps(0, 85, 10),
+  // Phase 10A: the slum -> industry gate is a military checkpoint gate (lamps from gateProps kept)
+  ...gateProps(0, 85, 10).filter((p) => p.kind !== 'gate'),
+  { kind: 'milGate', x: 0, z: 85, w: 10, h: 6 },
   { kind: 'watchtower', x: -31.6, z: 103.6, w: 2.6, h: 6.5, collide: true },
   { kind: 'watchtower', x: 14.4, z: 103.6, w: 2.6, h: 6.5, collide: true },
   { kind: 'watchtower', x: 38.2, z: 103.6, w: 2.6, h: 6.5, collide: true },
@@ -534,8 +554,13 @@ const MID_COVER: PropDef[] = [
 const indProps: PropDef[] = [
   // Phase 8: the upper-city gate is a shut military checkpoint (shutter = main agent's terrain box)
   { kind: 'checkGate', x: 0, z: 5, w: 10, h: 5.5, collide: true },
-  { kind: 'factory', x: -18, z: 45, w: 12, d: 42, h: 7, collide: true },
-  { kind: 'warehouse', x: 19, z: 45, w: 10, d: 42, h: 6, collide: true },
+  // Phase 10A: working production halls (portal frames, sawtooth roofs, stacks; same footprints)
+  { kind: 'millHall', x: -18, z: 45, w: 12, d: 42, h: 7, collide: true },
+  { kind: 'millHall', x: 19, z: 45, w: 10, d: 42, h: 6, collide: true, color: 0x5a5448 },
+  { kind: 'pipeBridge', x: 1, z: 33, w: 26, h: 8.3 },
+  // robot welding stations over the entry-yard belt and the road belt (posts on the far side only)
+  { kind: 'weldGantry', x: -32, z: 78, w: 12, h: 4.2, collide: true },
+  { kind: 'weldGantry', x: 29.5, z: 40, w: 10, h: 4.2, rot: PI / 2, collide: true },
   // energy pipes: on the walkway wall and along the upper district wall
   { kind: 'pipe', x: -37, z: 45, w: 38, d: 0.8, h: 3.1, rot: PI / 2 },
   { kind: 'pipe', x: -27.5, z: 5, w: 44, d: 0.9, h: 3.7 },
@@ -591,6 +616,11 @@ const indProps: PropDef[] = [
   { kind: 'tank', x: -42, z: 13, w: 5, h: 6, collide: true },
   { kind: 'tank', x: 44, z: 12, w: 4, h: 5, collide: true },
   { kind: 'vista', x: 30, z: 12, w: 7, d: 1.4, h: 3, collide: true },
+  // Phase 10A: heavy industry beyond the outer walls (cooling towers, stacks, blast furnace, gas holders)
+  { kind: 'industry', x: -57, z: 25, w: 38, d: 12, rot: PI / 2 },
+  { kind: 'industry', x: -57, z: 63, w: 38, d: 12, rot: PI / 2 },
+  { kind: 'industry', x: 57, z: 22, w: 38, d: 12, rot: -PI / 2 },
+  { kind: 'industry', x: 57, z: 62, w: 38, d: 12, rot: -PI / 2 },
 ];
 
 // ====================================================================== region 3: UPPER CITY
@@ -680,6 +710,21 @@ const upProps: PropDef[] = [
   { kind: 'pipe', x: 27.5, z: -85, w: 44, d: 1.0, h: 6.6, color: 0xc8ccd2 },
   // the sanctum gate: a white arch instead of the industrial frame
   { kind: 'arch', x: 0, z: -85, w: 10, h: 10, collide: true },
+  // Phase 10A: energy masts at the plaza corners and the entry arch, glowing guide lines on the clean
+  // boulevard, planters (geometric trees) over the low plaza walls, refined towers beyond the walls
+  ...[[-19.5, -39.5], [19.5, -39.5], [-19.5, -57], [19.5, -57], [-12.5, -6], [12.5, -6]].map(([x, z], i) => ({ kind: 'spire', x, z, h: i < 4 ? 14 : 11, collide: true })),
+  { kind: 'guideLines', x: 0, z: -16, w: 12, d: 36 },
+  { kind: 'guideLines', x: 0, z: -73, w: 12, d: 22 },
+  { kind: 'planter', x: -5, z: -40.5, w: 4, d: 0.7 },
+  { kind: 'planter', x: 4, z: -56.5, w: 4, d: 0.7 },
+  { kind: 'planter', x: -24, z: -54, w: 0.7, d: 5 },
+  { kind: 'planter', x: 24, z: -42, w: 0.7, d: 5 },
+  { kind: 'planter', x: -40, z: -58, w: 6, d: 0.7 },
+  { kind: 'planter', x: 40, z: -36, w: 6, d: 0.7 },
+  { kind: 'cityscape', x: -57, z: -22, w: 40, d: 10, rot: PI / 2 },
+  { kind: 'cityscape', x: -57, z: -63, w: 40, d: 10, rot: PI / 2 },
+  { kind: 'cityscape', x: 57, z: -24, w: 40, d: 10, rot: -PI / 2 },
+  { kind: 'cityscape', x: 57, z: -64, w: 40, d: 10, rot: -PI / 2 },
 ];
 
 // ====================================================================== region 4: REFINING SANCTUM
@@ -739,6 +784,8 @@ const plantProps: PropDef[] = [
   // (1) collected bodies arrive hanging from a hook rail through the south wall, dropped on the belt
   { kind: 'hatch', x: -40, z: -85, w: 2.6, d: 1.2, h: 5.2 },
   { kind: 'hookRail', x: -40, z: -91, w: 10, h: 5.2, rot: PI / 2 },
+  // Phase 10A: the intake bin heaped with collected lower-city bodies waiting for the hooks
+  { kind: 'bodyHeap', x: -45.5, z: -90, w: 3.6, d: 5, h: 1.2, collide: true },
   // Phase 9: the main belt (z -92..-156) is split by stage: whole bodies -> opened frames (core still
   // inside) after the disassembly rigs -> empty hulls after the core lift (same footprint as before)
   { kind: 'beltRemains', x: -40, z: -102, w: 20, d: 1.4, rot: PI / 2, collide: true },
@@ -767,6 +814,12 @@ const plantProps: PropDef[] = [
   { kind: 'plateStack', x: 28, z: -98, w: 2.6, d: 1.2, collide: true },
   { kind: 'plateStack', x: 28, z: -102, w: 2.6, d: 1.2, collide: true },
   { kind: 'plateStack', x: 36.5, z: -89.5, w: 2.6, d: 1.2, rot: PI / 2, collide: true },
+  // Phase 10A: metal recovery made visible: molten metal cast into plates right after the furnace,
+  // recovered billets by the crucibles and plate stacks, finished white armour sets on display
+  { kind: 'castingRig', x: 13, z: -158.75, w: 7, h: 6, collide: true },
+  { kind: 'ingotStack', x: 31, z: -133, w: 2.2, d: 1.4, h: 1.1, collide: true },
+  { kind: 'ingotStack', x: 24, z: -100, w: 2, d: 1.4, h: 0.9, collide: true },
+  { kind: 'armorRack', x: 22, z: -96, w: 9.6, d: 1.2, rot: -PI / 2, collide: true },
   // ---- royal-guard hall: arch, pedestals (clear of the guard spots), pillars framing the gate
   { kind: 'arch', x: 0, z: -106, w: 12, h: 11, collide: true },
   ...[-14, -7, 7, 14].map((x) => ({ kind: 'pedestal', x, z: -113, w: 2.2, h: 1.3, collide: true })),
@@ -904,7 +957,7 @@ export const CAMPAIGN_LEVEL: LevelDef = {
   decals: [...gateDecals(0, 85, 10), ...gateDecals(0, 5, 10), { kind: 'hazard', x: 45, z: 106, w: 9, d: 1.2 }, { kind: 'hazard', x: 8, z: 106, w: 8, d: 1.2 }],
   junkCount: 300,
   props: [
-    ...livingProps, ...marketProps, ...purgeProps, ...stageProps, ...alleyProps, ...checkProps,
+    ...livingProps, ...marketProps, ...purgeProps, ...stageProps, ...alleyProps, ...checkProps, ...slumOutskirts,
     ...indProps, ...upProps, ...plantProps,
     ...caps([...startObstacles, ...outerObstacles, ...yardObstacles, ...checkObstacles, ...indObstacles]),
   ],

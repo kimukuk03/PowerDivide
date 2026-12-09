@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { PropDef } from '../../config/level';
 import { shade, type BeltCargo, type LocalBox, type PropAnim, type PropBuildFn } from './builder';
 import { SLUM_ANIMS } from './slumProps';
-import { column } from './cityProps';
+import { CITY_ANIMS, column } from './cityProps';
 
 /**
  * Phase 7: central refining sanctum. Pure white architecture, precise silver machinery, limited
@@ -42,6 +42,12 @@ import { column } from './cityProps';
  *  apse         shrine wall + sun window + spires behind the furnace (collides: wall, spire bases)
  *  controlStation  furnace control station (ending console); screen / lamps are beacons
  *  supplyLine   dormant floor supply channel along local X; lights up when setRefinery(false)
+ * Phase 10A (the refining chain reads end to end; grander furnace):
+ *  furnace      + flying buttresses, a fluted flue stack with a glowing crown, molten pour spouts
+ *  bodyHeap     intake bin heaped with collected lower-city bodies (start of the chain)
+ *  castingRig   ladle pouring molten metal into moulds on the plate belt + quench hood (tower collides)
+ *  ingotStack   recovered metal billets on a pallet (top layer still hot)
+ *  armorRack    finished white armour sets on display frames (end of the chain)
  */
 
 const WHITE = 0xeef1f5;
@@ -201,6 +207,39 @@ export const SANCTUM_BUILDERS: Record<string, PropBuildFn> = {
     b.cyl(r * 1.04, 0.12, 0, cy0, 0, GOLD, false, 36);
     b.cyl(r * 1.04, 0.12, 0, cy1, 0, GOLD, false, 36);
     b.cyl(r * 1.45, 0.06, 0, 0.03, 0, STONE, false, 40);
+    // Phase 10A: monumental scale above the collider. Four flying buttresses (flanking the mouth and at
+    // the back) from piers on the base ring up to the shoulder; a fluted flue stack rising out of the
+    // crown to ~2.3x the body with gold collars and a glowing vent crown; molten spouts with pour
+    // streams into hot basins either side of the mouth (red furnace light against white stone)
+    const top = 1 + h * 1.02;
+    for (const a of [Math.PI / 4, 3 * Math.PI / 4, 5 * Math.PI / 4, 7 * Math.PI / 4]) {
+      const c = Math.cos(a), sn = Math.sin(a), pr = r * 1.12;
+      b.box(1.1, h * 0.42, 1.1, c * pr, h * 0.21, sn * pr, WHITE, -a);
+      b.box(1.25, 0.25, 1.25, c * pr, h * 0.42 + 0.1, sn * pr, GOLD, -a);
+      b.beam(c * pr, h * 0.4, sn * pr, c * r * 0.82, h * 0.78, sn * r * 0.82, 0.7, shade(WHITE, 0.95));
+      b.beam(c * pr, h * 0.4 + 0.45, sn * pr, c * r * 0.82, h * 0.78 + 0.45, sn * r * 0.82, 0.12, GOLD);
+      b.cyl(0.35, 2.2, c * pr, h * 0.42 + 1.3, sn * pr, WHITE, false, 6, 0.05);
+    }
+    const fr = r * 0.26, fh = h * 1.3;
+    b.cyl(fr, fh, 0, top + fh / 2, 0, WHITE, false, 16, fr * 0.82);
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2;
+      b.box(0.22, fh * 0.92, 0.22, Math.cos(a) * fr * 0.98, top + fh * 0.48, Math.sin(a) * fr * 0.98, SILVER, -a);
+    }
+    for (const t of [0.12, 0.45, 0.78]) b.cyl(fr * 1.12 - t * fr * 0.18, 0.35, 0, top + fh * t, 0, GOLD, false, 16);
+    b.cyl(fr * 1.1, 1.2, 0, top + fh + 0.6, 0, shade(WHITE, 0.95), false, 16, fr * 0.9);
+    b.cyl(fr * 0.85, 0.3, 0, top + fh + 1.3, 0, HOT, true, 16);
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2;
+      b.box(0.5, 0.9, 0.08, Math.cos(a) * fr * 1.12, top + fh + 0.55, Math.sin(a) * fr * 1.12, 0xffb040, Math.PI / 2 - a, true);
+    }
+    for (const sx of [-1, 1]) {
+      const x = sx * (mw / 2 + 1.6), z = r * 0.75;
+      b.rbox(1.6, 0.4, 0.8, x, 4.2, z + 0.3, 0, 0, sx * -0.3, SILVER);
+      b.glowBox(0.3, 3.2, 0.3, x + sx * 0.6, 2.5, z + 0.55, 0xff8a30);
+      b.box(2.0, 0.6, 1.2, x + sx * 0.6, 0.3, z + 0.6, 0x5a5f66);
+      b.glowBox(1.7, 0.05, 0.95, x + sx * 0.6, 0.62, z + 0.6, HOT);
+    }
   },
 
   disassembly(b, p) {
@@ -518,6 +557,98 @@ export const SANCTUM_BUILDERS: Record<string, PropBuildFn> = {
     for (const s of [-1, 1]) b.flat(len, 0.08, 0, s * 0.3, GOLD, 0, 0.052);
     for (let x = -len / 2 + 2; x < len / 2; x += 4) b.flat(0.12, 0.62, x, 0, SILVER, 0, 0.053);
   },
+
+  // ------------------------------------------------------------------ Phase 10A (readable refining chain)
+  bodyHeap(b, p) {
+    // the intake: a white-rimmed bin heaped with collected lower-city robots (rusty bodies, heads,
+    // limbs) waiting for the hook rail - dark, disordered matter against the clean white hall
+    const w = p.w ?? 3.6, d = p.d ?? 5, h = p.h ?? 1.2;
+    b.box(w, h, d, 0, h / 2, 0, 0x5a5f66);
+    b.box(w + 0.2, 0.18, d + 0.2, 0, h + 0.05, 0, WHITE);
+    for (const s of [-1, 1]) b.box(w + 0.24, 0.08, 0.08, 0, h + 0.18, s * (d / 2 + 0.1), GOLD);
+    b.glowBox(w * 0.5, 0.12, 0.05, 0, h * 0.6, d / 2 + 0.03, HOT);
+    const cols = [0x6a5040, 0x5c5e5a, 0x4a5c58, 0x7a6a50, 0x5a4a38];
+    const n = Math.round(w * d * 1.1);
+    for (let i = 0; i < n; i++) {
+      const x = (b.rnd() - 0.5) * w * 0.85, z = (b.rnd() - 0.5) * d * 0.85;
+      const y = h + 0.15 + (1 - Math.hypot(x / w, z / d) * 1.6) * 0.9 * b.rnd();
+      const c = cols[i % cols.length], k = b.rnd();
+      if (k < 0.35) { // torso with a dead eye slit on its head
+        b.rbox(0.7, 0.5, 0.45, x, y, z, b.rnd() - 0.5, b.rnd() * 3, b.rnd() - 0.5, c);
+        b.rbox(0.36, 0.32, 0.32, x + 0.4, y + 0.2, z, b.rnd(), b.rnd() * 3, 0, shade(c, 0.85));
+      } else if (k < 0.75) b.rbox(0.9, 0.18, 0.18, x, y, z, b.rnd(), b.rnd() * 3, b.rnd(), shade(c, 0.9)); // limb
+      else b.rbox(0.55, 0.06, 0.45, x, y, z, b.rnd() - 0.5, b.rnd() * 3, b.rnd() - 0.5, c); // torn plate
+    }
+  },
+
+  castingRig(b, p) {
+    // metal recovery -> new armour: a white tower beside the plate belt (local -Z) with a gold-trimmed
+    // cantilever over the belt (local X) holding a tilted ladle that pours molten metal into a mould
+    // tray on the belt; a blue quench hood further down the line (collides: the tower only)
+    const len = p.w ?? 7, h = p.h ?? 6;
+    b.box(1.6, h, 1.6, 0, h / 2, -2.2, WHITE);
+    b.box(1.9, 0.5, 1.9, 0, 0.25, -2.2, SILVER);
+    for (const y of [h * 0.35, h - 0.3]) b.box(1.7, 0.18, 1.7, 0, y, -2.2, GOLD);
+    b.box(0.08, h * 0.6, 0.05, 0, h * 0.5, -1.38, 0xfff4e0, 0, true);
+    b.box(1.0, 0.7, 3.2, 0, h - 0.6, -0.8, WHITE);
+    b.box(1.05, 0.1, 3.25, 0, h - 0.2, -0.8, GOLD);
+    // ladle on a yoke, tilted toward the belt, glowing metal inside + the pour stream
+    b.box(0.15, 1.6, 0.15, -0.6, h - 1.7, 0.2, SILVER);
+    b.box(0.15, 1.6, 0.15, 0.6, h - 1.7, 0.2, SILVER);
+    b.shape(new THREE.CylinderGeometry(0.75, 0.55, 1.1, 14), 0, h - 2.6, 0.2, 0.5, 0, 0, 0x6a6e74);
+    b.shape(new THREE.CylinderGeometry(0.66, 0.66, 0.06, 14), 0, h - 2.05, 0.45, 0.5, 0, 0, HOT, true);
+    b.glowBox(0.18, h - 3.5, 0.18, 0, (h - 3.5) / 2 + 0.95, 0.55, 0xffa040);
+    // mould tray on the belt + glowing cast
+    b.box(1.4, 0.2, 1.1, 0, 1.06, 0.1, 0x3a3e44);
+    b.glowBox(1.1, 0.04, 0.8, 0, 1.17, 0.1, 0xff7a30);
+    // quench hood over the belt further along +X: white housing, cold blue light underneath
+    const qx = len / 2 - 1.2;
+    for (const s of [-1, 1]) b.box(0.3, 2.6, 0.3, qx + s * 0.9, 1.3, -1.0, SILVER);
+    b.box(2.4, 0.8, 2.2, qx, 2.9, 0, WHITE);
+    b.box(2.45, 0.1, 2.25, qx, 3.35, 0, GOLD);
+    b.glowBox(2.0, 0.05, 1.6, qx, 2.48, 0, 0x9fe8ff);
+  },
+
+  armorRack(b, p) {
+    // the product: finished white armour sets on display frames along local X (chest shell, pauldrons,
+    // helmet with gold crest and blue visor) on a white dais with a gold edge (collides whole)
+    const w = p.w ?? 3.2, d = p.d ?? 1.2, n = Math.max(1, Math.round(w / 1.6));
+    b.box(w, 0.35, d, 0, 0.17, 0, WHITE);
+    b.box(w + 0.1, 0.06, d + 0.1, 0, 0.37, 0, GOLD);
+    for (let i = 0; i < n; i++) {
+      const x = -w / 2 + (w * (i + 0.5)) / n;
+      b.box(0.12, 1.6, 0.12, x, 1.15, -0.1, SILVER);
+      b.box(0.7, 0.08, 0.3, x, 0.42, -0.1, SILVER);
+      // chest shell (two angled halves) + collar
+      for (const s of [-1, 1]) b.rbox(0.42, 0.72, 0.16, x + s * 0.19, 1.55, 0.05, 0.12, s * -0.35, 0, s > 0 ? 0xf4f6fa : 0xe6eaf0);
+      b.box(0.62, 0.1, 0.36, x, 1.95, -0.02, GOLD);
+      b.rbox(0.5, 0.35, 0.14, x, 1.05, 0.04, -0.1, 0, 0, 0xe6eaf0);
+      // pauldrons
+      for (const s of [-1, 1]) {
+        b.rbox(0.38, 0.16, 0.42, x + s * 0.48, 1.92, -0.05, 0, 0, s * -0.35, WHITE);
+        b.rbox(0.4, 0.04, 0.44, x + s * 0.48, 1.98, -0.05, 0, 0, s * -0.35, GOLD);
+      }
+      // helmet + crest + visor
+      b.box(0.34, 0.36, 0.38, x, 2.28, -0.05, WHITE);
+      b.box(0.06, 0.2, 0.4, x, 2.52, -0.05, GOLD);
+      b.box(0.26, 0.05, 0.02, x, 2.3, 0.15, 0x60d8ff, 0, true);
+    }
+  },
+
+  ingotStack(b, p) {
+    // recovered metal: cast silver billets stacked crosswise on a pallet, the top layer still glowing
+    const w = p.w ?? 2, d = p.d ?? 1.4, layers = Math.max(2, Math.round((p.h ?? 1) / 0.22));
+    b.box(w, 0.15, d, 0, 0.08, 0, 0x5a5f66);
+    for (let l = 0; l < layers; l++) {
+      const along = l % 2 === 0, n = 4, y = 0.25 + l * 0.2, hot = l === layers - 1;
+      for (let i = 0; i < n; i++) {
+        const o = -0.5 + (i + 0.5) / n;
+        if (along) b.box(w * 0.94, 0.17, d / n * 0.8, 0, y, o * d, hot ? 0xff9a50 : SILVER, 0, hot);
+        else b.box(w / n * 0.8, 0.17, d * 0.94, o * w, y, 0, hot ? 0xff9a50 : shade(SILVER, 1.06), 0, hot);
+      }
+    }
+  },
+
 };
 
 
@@ -555,6 +686,7 @@ export const SANCTUM_COLLIDERS: Record<string, (p: PropDef) => LocalBox[]> = {
     const w = p.w ?? 4.4, d = p.d ?? 3;
     return [-1, 1].map((sx) => ({ x: sx * (w / 2 - 0.3), z: 0, w: 0.6, d, h: p.h ?? 5 }));
   },
+  castingRig(p) { return [{ x: 0, z: -2.2, w: 1.6, d: 1.6, h: p.h ?? 6 }]; },
   apse(p) {
     const w = p.w ?? 36, h = p.h ?? 26, d = p.d ?? 1.2;
     return [{ x: 0, z: 0, w, d: d + 0.6, h }, ...[-1, 1].map((sx) => ({ x: sx * (w / 2 - 7), z: d / 2 + 1.2, w: 2.2, d: 2.2, h }))];
@@ -579,6 +711,7 @@ const LAMP_RED = 0xff3020, LAMP_AMBER = 0xffa020, LAMP_OPEN = 0x6cf6ff;
 /** Phase 8: animated pieces requested by sanctum kinds (played by env/runtime.ts). Phase 9: + slum kinds. */
 export const SANCTUM_ANIMS: Record<string, (p: PropDef) => PropAnim[]> = {
   ...SLUM_ANIMS,
+  ...CITY_ANIMS,
   beltFrames: (p) => beltAnim(p, 'frame'),
   beltHulls: (p) => beltAnim(p, 'hull'),
   beltLimbs: (p) => beltAnim(p, 'limbs'),
