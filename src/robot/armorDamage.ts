@@ -773,7 +773,7 @@ export class ArmorDamage {
       if (!mesh.isMesh || !mk || !PAINT_KEYS.has(mk)) return;
       // (kept in a WeakMap: Object3D.clone JSON-copies userData, which would mangle a material)
       if (!ORIG_MAT.has(mesh)) ORIG_MAT.set(mesh, mesh.material);
-      mesh.material = pal ? pal.get(mk as MatKey) : ORIG_MAT.get(mesh)!;
+      mesh.material = pal ? (mesh.userData.vc ? pal.getVC(mk as MatKey) : pal.get(mk as MatKey)) : ORIG_MAT.get(mesh)!;
     });
   }
 

@@ -1,3 +1,4 @@
+import { hybridArm } from '../hybrid';
 import * as THREE from 'three';
 import type { ArmFrameSpec, ArmJoints, Outfit, ToolCtx } from '../contract';
 import { Palette, V, bbox, box, cyl, facet, facetX, frameSeg, fsph, livePiston, plate, sph, torus, type Bucket } from './bodyKit';
@@ -41,6 +42,9 @@ export const ARM_FRAME_VARIANTS: Record<string, (spec: ArmFrameSpec, ctx: ToolCt
 export function buildArmFrame(spec: ArmFrameSpec, ctx: ToolCtx): ArmFrame {
   const variant = ARM_FRAME_VARIANTS[ctx.def.visual.model];
   if (variant) return variant(spec, ctx);
+  // Phase 10A: hybrid (GLB) arm exterior for the part's donor tier, else the Phase 9 frame
+  const hy = hybridArm(spec, ctx);
+  if (hy) return hy;
   const pal = new Palette(ctx.look);
   const t = pal.tk;
   const s = ctx.side;
