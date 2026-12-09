@@ -30,7 +30,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
 const M = ['player', 'warden', 'purge_captain', 'sovereign'];
 const PRESETS = [
   ...M.flatMap((m) => [`p10-cmp-${m}`, `p10-cmpg-${m}`, `p10-close-${m}`, `p10-sheet-${m}`, `p10-damage-${m}`]),
-  'p10-cmp-scrapper', 'p10-cmp-sentinel', 'p10-core-l', 'p10-core-u', 'p10-parts', 'p9a-growth', 'p9b-sov-face', 'p9b-sov-face@p9', 'p9b-purge-attacks', 'p9b-sov-attacks',
+  'p10-cmp-scrapper', 'p10-cmp-sentinel', 'p10-core-l', 'p10-core-u', 'p10-parts', 'p9a-growth', 'p9b-sov-face@all', 'p9b-sov-face@p9', 'p9b-purge-attacks', 'p9b-sov-attacks@all',
 ];
 
 let renderer = 'unknown';
@@ -78,7 +78,7 @@ add(sheet('Art_Pipeline_Comparison_Front.png', M.map((m) => [shot(`p10-cmp-${m}`
 add(sheet('LowerTier_Hybrid_Model.png', [[shot('p10-sheet-player')], [shot('p10-close-player')], [shot('p10-cmp-scrapper')]]));
 add(sheet('UpperGuard_Hybrid_Model.png', [[shot('p10-sheet-warden')], [shot('p10-close-warden')], [shot('p10-cmp-sentinel')]]));
 add(sheet('MidBoss_Hybrid_Model.png', [[shot('p10-sheet-purge_captain')], [shot('p10-close-purge_captain')], [shot('p9b-purge-attacks')]]));
-add(sheet('FinalBoss_Hybrid_Model.png', [[shot('p10-sheet-sovereign')], [shot('p10-close-sovereign')], [shot('p9b-sov-face@p9'), shot('p9b-sov-face')], [shot('p9b-sov-attacks')]]));
+add(sheet('FinalBoss_Hybrid_Model.png', [[shot('p10-sheet-sovereign')], [shot('p10-close-sovereign')], [shot('p9b-sov-face@p9'), shot('p9b-sov-face@all')], [shot('p9b-sov-attacks@all')]]));
 add(sheet('Hybrid_Core_Protection.png', [[shot('p10-core-l')], [shot('p10-core-u')], [shot('p9a-growth')]]));
 add(sheet('Hybrid_Damage_Stages.png', M.map((m) => [shot(`p10-damage-${m}`)])));
 add(sheet('Hybrid_Part_Compatibility.png', [[shot('p10-parts')]]));
