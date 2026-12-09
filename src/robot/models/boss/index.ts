@@ -1,3 +1,4 @@
+import { hybridBody } from '../../hybrid';
 import type * as THREE from 'three';
 import type { BodyBuild, RobotLook, ToolCtx, ToolModel } from '../../contract';
 import type { ToolSpec } from '../tools';
@@ -19,6 +20,9 @@ import * as royal from './royal';
  *   LEGS?: Record<visual.model, LegsBuilder>        legs models
  */
 export function buildSpecialBody(look: RobotLook): BodyBuild | null {
+  // Phase 10A: hybrid (GLB) boss exterior first, Phase 9 procedural boss as the fallback
+  const hb = hybridBody(look);
+  if (hb) return hb;
   switch (look.body) {
     case 'purge': return purge.BODY(look);
     case 'sovereign': return sovereign.BODY(look);

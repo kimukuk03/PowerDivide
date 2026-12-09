@@ -9,3 +9,6 @@ Thumbs.db
 .claude/settings.local.json
 .claude/worktrees/
 review-out/
+blender/preview/
+__pycache__/
+*.blend1

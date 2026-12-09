@@ -10,6 +10,7 @@ import { LIGHTING, type LightingPreset } from '../../config/lighting';
 import { CAMERA_PRESETS } from '../../core/cameraRig';
 import { enemyName, partName } from '../../i18n';
 import { CSS } from './style';
+import { ART, HYBRID_MODELS } from '../../config/art';
 import { ReviewFx } from './fx';
 
 /**
@@ -70,6 +71,8 @@ interface RobotCfg {
   gap?: number;
   /** Row (0 = front); capture presets with groups. */
   row?: number;
+  /** Phase 10A: 'p9' = build this robot with the Phase 9 procedural models (side-by-side comparisons). */
+  art?: 'p9' | 'all';
 }
 
 const PLAYER_COLORS = { bodyColor: 0xc8cdd3, eyeColor: 0x60ffb0 };
@@ -326,6 +329,15 @@ function buildBot(cfg: RobotCfg): Omit<Bot, 'label'> {
   const look = lookFor(cfg.role === 'player' ? null : cfg.role, colors.bodyColor, colors.eyeColor);
   if (cfg.head) look.head = cfg.head;
   const scale = scaleOf(cfg.role);
+  // Phase 10A: a 'p9' robot is built with every hybrid switch off (parts too), then the switches return
+  const prevArt = { ...ART.hybrid };
+  if (cfg.art) for (const m of HYBRID_MODELS) ART.hybrid[m] = cfg.art === 'all';
+  try {
+    return buildBotInner(cfg, colors, look, scale);
+  } finally { Object.assign(ART.hybrid, prevArt); }
+}
+
+function buildBotInner(cfg: RobotCfg, colors: { bodyColor: number; eyeColor: number }, look: RobotLook, scale: number): Omit<Bot, 'label'> {
   const rig = new RobotRig({ bodyColor: colors.bodyColor, eyeColor: colors.eyeColor, scale, look });
   rig.root.traverse((o) => { if ((o as THREE.Mesh).isMesh) { o.castShadow = true; o.receiveShadow = true; } });
   const holder = new THREE.Group();
@@ -988,6 +1000,61 @@ const PRESETS: Preset[] = [
     ]),
   },
   // ---- end Phase 9 B presets
+
+  // ---- Phase 10A presets: hybrid (Blender GLB) vs Phase 9 procedural, same page / light / camera
+  ...(() => {
+    const MODELS: [string, string][] = [['player', '하층 대표 · 플레이어'], ['scrapper', '하층 고철꾼'], ['warden', '상층 경비 (워든)'], ['sentinel', '상층 감시 (센티널)'], ['purge_captain', '숙청대장'], ['sovereign', '군주']];
+    const boss = (id: string) => id === 'purge_captain' || id === 'sovereign';
+    const shed = (id: string) => (id === 'sovereign' ? (rig: RobotRig) => { rig.bodyState.coat = 0; } : undefined);
+    // the 10A side always shows the hybrid (even a model whose game default is still Phase 9)
+    const cfgOf = (id: string, deg: number, over: Partial<RobotCfg> = {}): RobotCfg => (id === 'player'
+      ? P({ title: '', live: posed(deg), art: 'all', ...over })
+      : enemyCfg(id, { ...(boss(id) ? {} : { legs: 'legs_biped', extra: null }), stage: 0, title: '', live: posed(deg, shed(id)), art: 'all', ...over }));
+    const gap = (id: string) => (boss(id) ? 0.45 : 0.25);
+    const STG = ['0 완전 장갑', '1 외판 손실', '2 팔다리 손실', '3 가슴 손실 · 코어 노출', '4 골격'];
+    const out: Preset[] = [];
+    for (const [id, name] of MODELS) {
+      const g = gap(id);
+      out.push(
+        { id: `preset-p10-cmp-${id}`, label: `[캡처] 10A 비교 · ${name} (정면·측면)`, capture: true, settle: 2.5,
+          apply: () => custom(`${name} — Phase 9 절차적 모델 vs Phase 10A 혼합형(Blender GLB) · 같은 조명·카메라`, 'front', [
+            cfgOf(id, 0, { art: 'p9', title: 'Phase 9 · 정면' }), cfgOf(id, 0, { title: '10A · 정면', gap: g }),
+            cfgOf(id, -90, { art: 'p9', title: 'Phase 9 · 측면', gap: g * 1.6 }), cfgOf(id, -90, { title: '10A · 측면', gap: g })]) },
+        { id: `preset-p10-cmpg-${id}`, label: `[캡처] 10A 비교 · ${name} (게임 45°)`, capture: true, settle: 2.5,
+          apply: () => custom(`${name} — 게임 45° 시점: Phase 9 vs 10A`, 'game', [
+            cfgOf(id, 0, { art: 'p9', title: 'Phase 9' }), cfgOf(id, 0, { title: '10A', gap: g }),
+            cfgOf(id, 40, { art: 'p9', title: 'Phase 9 · 40°', gap: g * 1.6 }), cfgOf(id, 40, { title: '10A · 40°', gap: g })]) },
+        { id: `preset-p10-close-${id}`, label: `[캡처] 10A 근접 · ${name}`, capture: true, settle: 2.5,
+          apply: () => custom(`${name} — 컷씬 근접 시점(상반신): Phase 9 vs 10A`, 'front', [
+            cfgOf(id, 20, { art: 'p9', title: 'Phase 9' }), cfgOf(id, 20, { title: '10A', gap: g })], [0.5, 1]) },
+        { id: `preset-p10-sheet-${id}`, label: `[캡처] 10A 모델 시트 · ${name}`, capture: true, settle: 2.5,
+          apply: () => custom(`${name} — Phase 10A 혼합형: 정면 / 측면 / 후면 / 45°`, 'front',
+            VIEWS4.map(([deg, vn], i) => cfgOf(id, deg, { title: vn, gap: i ? g : 0 }))) },
+        { id: `preset-p10-damage-${id}`, label: `[캡처] 10A 손상 단계 · ${name}`, capture: true, settle: 3,
+          apply: () => custom(`${name} — Phase 10A 손상 단계 0~4 (실제 장갑판 분리)`, 'front',
+            [0, 1, 2, 3, 4].map((s) => cfgOf(id, 20, { stage: s, title: STG[s], gap: s ? g : 0 }))) },
+      );
+    }
+    // core protection: lower / upper at the stages that change the core cover, player growth with real salvage
+    const coreRow = (id: string, name: string): RobotCfg[] => [0, 1, 3, 4].map((s, i) => cfgOf(id, 0, { stage: s, title: `${name} · ${STG[s]}`, gap: i ? 0.25 : 0 }));
+    out.push(
+      { id: 'preset-p10-core-l', label: '[캡처] 10A 코어 보호 · 하층', capture: true, settle: 2.5,
+        apply: () => custom('코어 보호 (10A 혼합형) — 하층: 노출된 코어 + 비뚤게 덧댄 고철판', 'front', coreRow('scrapper', '하층'), [0.3, 1]) },
+      { id: 'preset-p10-core-u', label: '[캡처] 10A 코어 보호 · 상층', capture: true, settle: 2.5,
+        apply: () => custom('코어 보호 (10A 혼합형) — 상층: 다층 흉갑 이음새로만 새는 빛 → 가슴 장갑 손실 시 실제 노출', 'front', coreRow('warden', '상층'), [0.3, 1]) },
+      // parts compatibility: donor-tier arms / legs / chest plates on other bodies (colour + shape inherited)
+      { id: 'preset-p10-parts', label: '[캡처] 10A 파츠 호환', capture: true, settle: 2.5,
+        apply: () => custom('파츠 호환 (10A) — 기증자 계층의 팔·하체·가슴판이 다른 몸에서도 그대로 (색·형태 계승)', 'front', [
+          P({ title: '플레이어 기본', live: posed(20) }),
+          P({ title: '+ 경비 왼팔 (상층 GLB)', gap: 0.25, skins: { armL: 'warden' }, live: posed(20) }),
+          P({ title: '+ 경비 가슴판 도색', gap: 0.25, paint: [[['chest', 'chestOuter'], 'warden']], live: posed(20) }),
+          P({ title: '+ 감시 하체', gap: 0.25, skins: { legs: 'sentinel' }, live: posed(20) }),
+          enemyCfg('warden', { legs: 'legs_biped', extra: null, stage: 0, title: '경비 + 고철꾼 팔', gap: 0.3, skins: { armR: 'scrapper' }, live: posed(20) }),
+          P({ title: '해머 + 기관포 · 궤도', gap: 0.3, armL: 'hammer_arm', armR: 'blaster_arm', legs: 'legs_tracked', live: posed(20) }),
+        ]) },
+    );
+    return out;
+  })(),
 ];
 
 /** Phase 8 view set for the 4-view sheets (degrees added to the page view yaw). */

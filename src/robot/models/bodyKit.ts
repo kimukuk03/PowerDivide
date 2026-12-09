@@ -79,6 +79,23 @@ export class Palette {
     this.tk = tierCode(this.tier);
   }
 
+  private vcMats = new Map<MatKey, THREE.MeshStandardMaterial>();
+
+  /**
+   * Phase 10A hybrid (GLB) meshes: the same palette material with vertexColors on (the GLB's COLOR_0
+   * carries baked ambient occlusion / cavity, multiplied with the colour). One per key per palette, so
+   * every robot / part instance still owns its materials (donor repaint never leaks to other robots).
+   */
+  getVC(k: MatKey): THREE.MeshStandardMaterial {
+    let m = this.vcMats.get(k);
+    if (!m) {
+      m = this.get(k).clone();
+      m.vertexColors = true;
+      this.vcMats.set(k, m);
+    }
+    return m;
+  }
+
   get(k: MatKey): THREE.MeshStandardMaterial {
     let m = this.mats.get(k);
     if (!m) {

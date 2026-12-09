@@ -96,8 +96,10 @@ const HAND_MATS: MatKey[] = ['armor', 'frame', 'glow'];
 const HAND_GEO = new Map<number, THREE.BufferGeometry>();
 const noop = () => {};
 
-function handGeometry(s: number): THREE.BufferGeometry {
-  const hit = HAND_GEO.get(s);
+/** lite = Phase 10A hybrid sovereign: same bones / weights / shapes with fewer segments (triangle budget). */
+function handGeometry(s: number, lite = false): THREE.BufferGeometry {
+  const key = lite ? s * 2 : s;
+  const hit = HAND_GEO.get(key);
   if (hit) return hit;
   const rig = makeBones(s);
   rig.root.updateMatrixWorld(true);
@@ -116,24 +118,25 @@ function handGeometry(s: number): THREE.BufferGeometry {
   };
   const at = (x: number, y: number, z: number, sx = 1, sy = 1, sz = 1, rx = 0) =>
     new THREE.Matrix4().compose(V(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, 0, 0)), V(sx, sy, sz));
+  const q = (n: number, l: number) => (lite ? l : n);
   // palm (bone 0): back-of-hand ceramic shell, silver palm, palm lens
-  put('frame', sph(0.024, 10, 8), 0, at(0, -0.006, 0));
-  put('armor', sph(1, 16, 10), 0, at(0, -0.056, 0.006, 0.043, 0.053, 0.015));
-  put('armor', sph(1, 12, 8), 0, at(0, -0.088, 0.004, 0.042, 0.018, 0.016));
-  put('frame', sph(1, 14, 8), 0, at(0, -0.056, -0.005, 0.04, 0.05, 0.012));
-  put('glow', new THREE.CylinderGeometry(0.016, 0.016, 0.004, 16), 0, at(0, -0.058, -0.0165, 1, 1, 1, Math.PI / 2));
-  put('frame', torus(0.0185, 0.0028, 5, 18), 0, at(0, -0.058, -0.017));
+  put('frame', sph(0.024, q(10, 8), q(8, 6)), 0, at(0, -0.006, 0));
+  put('armor', sph(1, q(16, 12), q(10, 8)), 0, at(0, -0.056, 0.006, 0.043, 0.053, 0.015));
+  put('armor', sph(1, q(12, 10), q(8, 6)), 0, at(0, -0.088, 0.004, 0.042, 0.018, 0.016));
+  put('frame', sph(1, q(14, 10), q(8, 6)), 0, at(0, -0.056, -0.005, 0.04, 0.05, 0.012));
+  put('glow', new THREE.CylinderGeometry(0.016, 0.016, 0.004, q(16, 12)), 0, at(0, -0.058, -0.0165, 1, 1, 1, Math.PI / 2));
+  put('frame', torus(0.0185, 0.0028, q(5, 4), q(18, 12)), 0, at(0, -0.058, -0.017));
   // wrist ring + tendon ridges on the back
-  put('frame', torus(0.026, 0.004, 5, 16), 0, at(0, -0.012, 0, 1, 1, 1, Math.PI / 2));
+  put('frame', torus(0.026, 0.004, q(5, 4), q(16, 12)), 0, at(0, -0.012, 0, 1, 1, 1, Math.PI / 2));
   for (const d of FINGERS(s)) put('frame', new THREE.CylinderGeometry(0.004, 0.005, 0.07, 5), 0, at(d.x * 0.85, -0.056, 0.019));
   // fingers
   const phal = (bone: THREE.Bone, idx: number, l: number, r0: number, r1: number, last: boolean) => {
     const m = bone.matrixWorld;
-    put('frame', sph(r0 * 1.02, 8, 6), idx, m);
-    const c = new THREE.CylinderGeometry(r1, r0, Math.max(0.004, l - 0.006), 8);
+    put('frame', sph(r0 * 1.02, q(8, 6), q(6, 4)), idx, m);
+    const c = new THREE.CylinderGeometry(r1, r0, Math.max(0.004, l - 0.006), q(8, 6));
     c.translate(0, -l / 2 - 0.0015, 0);
     put('armor', c, idx, m);
-    if (last) put('armor', sph(r1, 8, 6).translate(0, -l + 0.002, 0), idx, m);
+    if (last) put('armor', sph(r1, q(8, 6), q(6, 4)).translate(0, -l + 0.002, 0), idx, m);
   };
   FINGERS(s).forEach((d, i) => {
     const [b1, b2, b3] = rig.f[i];
@@ -153,12 +156,22 @@ function handGeometry(s: number): THREE.BufferGeometry {
   for (const g of merged) g.dispose();
   geo.computeBoundingSphere();
   geo.dispose = noop; // shared by every sovereign arm of this side
-  HAND_GEO.set(s, geo);
+  HAND_GEO.set(key, geo);
   return geo;
 }
 
 // ------------------------------------------------------------------ arm
 const _m = new THREE.Matrix4();
+
+/**
+ * Phase 10A hook (set by hybrid/models/sovereign.ts): dresses the upper-arm proxy (shoulder frame) and
+ * the forearm proxy (elbow frame) with the Blender GLB exterior (same plate ids / zones) and returns the
+ * emitter vanes (hinge objects, userData.sx = +-1, opened about Y). null = procedural arm (switch off,
+ * kit missing). The skeleton, skinned hand, proxies and nodes below are the same in both paths.
+ */
+export type SovArmDresser = (ctx: ToolCtx, pal: SpecialPalette, upper: THREE.Group, fore: THREE.Group) => THREE.Object3D[] | null;
+let armDresser: SovArmDresser | null = null;
+export const setSovArmDresser = (f: SovArmDresser | null) => { armDresser = f; };
 
 export function buildSovArm(ctx: ToolCtx): ToolModel {
   const s = ctx.side;
@@ -174,6 +187,14 @@ export function buildSovArm(ctx: ToolCtx): ToolModel {
   upper.matrixAutoUpdate = false;
   upper.matrix.makeTranslation(0, U + F, 0);
   g.add(upper);
+  const fore = new THREE.Group();
+  fore.name = 'foreProxy';
+  fore.matrixAutoUpdate = false;
+  fore.matrix.makeTranslation(0, F, 0);
+  g.add(fore);
+  const hyVanes = armDresser?.(ctx, pal, upper, fore) ?? null;
+  const vanes: THREE.Object3D[] = hyVanes ?? [];
+  if (!hyVanes) {
   const UR: [number, number][] = [[-U + 0.06, 0.041], [-U * 0.78, 0.048], [-U * 0.5, 0.056], [-0.17, 0.061], [-0.08, 0.057], [-0.05, 0.05]];
   const ur = (_p: number, y: number) => tab(UR, y);
   frameSeg(upper, pal, k + ':upperF', (b) => {
@@ -206,11 +227,6 @@ export function buildSovArm(ctx: ToolCtx): ToolModel {
 
   // ---- forearm (elbow frame): C-shaped gauntlet open on the back (+Z), where the integrated emitter
   // sits: a glowing coil channel under two vanes that open with the charge (pose.glow)
-  const fore = new THREE.Group();
-  fore.name = 'foreProxy';
-  fore.matrixAutoUpdate = false;
-  fore.matrix.makeTranslation(0, F, 0);
-  g.add(fore);
   const FR: [number, number][] = [[-F + 0.02, 0.03], [-F * 0.82, 0.034], [-F * 0.55, 0.045], [-F * 0.28, 0.05], [-0.08, 0.046], [-0.05, 0.04]];
   const fr = (_p: number, y: number) => tab(FR, y);
   frameSeg(fore, pal, k + ':foreF', (b) => {
@@ -237,7 +253,6 @@ export function buildSovArm(ctx: ToolCtx): ToolModel {
   });
   // emitter vanes: hinged along their outer long edge, lying over the coil channel; they swing open
   // with the charge (HandPose.glow) and reveal the glowing coils
-  const vanes: THREE.Group[] = [];
   const ry = -F * 0.45;
   for (const sx of [1, -1] as const) {
     const ha = sx * 0.45;
@@ -253,6 +268,7 @@ export function buildSovArm(ctx: ToolCtx): ToolModel {
     fore.add(hinge);
     vanes.push(hinge);
   }
+  } // procedural arm exterior
   const vaneOpen = (k: number) => {
     const e = Math.min(1, Math.max(0, (k - 0.1) / 0.8));
     for (const v of vanes) v.rotation.y = (v.userData.sx as number) * 0.95 * e * e * (3 - 2 * e);
@@ -260,7 +276,7 @@ export function buildSovArm(ctx: ToolCtx): ToolModel {
 
   // ---- hand (wrist frame)
   const hr = makeBones(s);
-  const hand = new THREE.SkinnedMesh(handGeometry(s), HAND_MATS.map((m) => pal.get(m)));
+  const hand = new THREE.SkinnedMesh(handGeometry(s, !!hyVanes), HAND_MATS.map((m) => pal.get(m)));
   hand.name = 'hand';
   hand.add(hr.root);
   hand.updateMatrixWorld(true);

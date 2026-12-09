@@ -51,12 +51,23 @@ const smooth = (t: number) => t * t * (3 - 2 * t);
 type Region = 'legs' | 'legL' | 'legR';
 const lt = (id: string, region: Region, zone: 'pelvis' | 'thigh' | 'shin' | 'foot', order = 0) => ({ id, region, zone, order });
 
+/**
+ * Phase 10A hook (set by hybrid/models/sovereign.ts): returns a dresser that puts the Blender GLB
+ * exterior (same plate ids / zones / regions) on the leg nodes once they exist, or null = procedural
+ * legs (switch off, kit missing). Gait, hover, flares and nodes are the same in both paths.
+ */
+export interface SovLegNodes { pelvis: THREE.Group; legs: { side: 1 | -1; hip: THREE.Group; knee: THREE.Group; ankle: THREE.Group }[] }
+export type SovLegsDresser = (look: RobotLook, pal: SpecialPalette) => ((n: SovLegNodes) => void) | null;
+let legsDresser: SovLegsDresser | null = null;
+export const setSovLegsDresser = (f: SovLegsDresser | null) => { legsDresser = f; };
+
 export function buildSovLegs(_def: PartDef, look: RobotLook): PartModel {
   const B = SOV_LEGS;
   const pal = new SpecialPalette(look, SOV_MATS);
   const g = new THREE.Group();
   const h = B.hip, T = B.thigh, S = B.shin;
   const k = 'sov:legs';
+  const hy = legsDresser?.(look, pal) ?? null;
 
   // ---------------------------------------------------------------- pelvis
   const pelvis = new THREE.Group();
@@ -67,6 +78,7 @@ export function buildSovLegs(_def: PartDef, look: RobotLook): PartModel {
   const HIP: [number, number][] = [[-0.27, 0.128], [-0.215, 0.162], [-0.15, 0.186], [-0.08, 0.178], [-0.01, 0.148], [0.05, 0.112]];
   const HZ = 0.74;
   const hr = (_p: number, y: number, dr = 0) => tab(HIP, y) + dr;
+  if (!hy) {
   frameSeg(pelvis, pal, k + ':pelvisF', (b) => {
     b.add('inner', band((p, y) => hr(p, y, -0.016), -Math.PI, Math.PI, -0.26, 0.05, { zs: HZ, th: 0.008, nu: 24, nv: 8, bevel: 0 }), 0, 0, 0);
     b.add('frame', cylX(0.032, 0.27, 12), 0, -0.1, 0);
@@ -98,6 +110,7 @@ export function buildSovLegs(_def: PartDef, look: RobotLook): PartModel {
   plate(pelvis, pal, k + ':pB', V(0, -0.11, -0.12), lt('pelvis.B', 'legs', 'pelvis', 2), (b) => {
     b.add('armor', band((p, y) => hr(p, y, 0.004), 2.25, Math.PI * 2 - 2.25, -0.25, yTop, { zs: HZ, th: 0.012, nu: 12, nv: 8 }), 0, 0, 0);
   });
+  } // procedural pelvis
 
   // ---------------------------------------------------------------- legs
   // radius profiles (local y along the bone, origin = joint)
@@ -115,6 +128,7 @@ export function buildSovLegs(_def: PartDef, look: RobotLook): PartModel {
     hip.rotation.order = 'ZXY';
     hip.position.set(side * B.hipX, -0.1, 0);
     pelvis.add(hip);
+    if (!hy) {
     frameSeg(hip, pal, k + ':thighF' + sfx, (b) => {
       b.add('frame', sph(0.05, 12, 8), 0, 0, 0);
       b.add('inner', band((p, y) => thr(p, y, -0.015), -Math.PI, Math.PI, -T + 0.05, -0.04, { th: 0.008, nu: 14, nv: 6, bevel: 0 }), 0, 0, 0);
@@ -140,11 +154,13 @@ export function buildSovLegs(_def: PartDef, look: RobotLook): PartModel {
       b.add('armor2', band((p, y) => thr(p, y, 0.012), p0, p1, -T * 0.7, -0.09, { th: 0.009, nu: 8, nv: 7 }), 0, 0, 0);
       b.add('gold', band((p, y) => thr(p, y, 0.0145), p0, p1, -T * 0.7, -T * 0.7 + 0.007, { th: 0.003, nu: 8, nv: 1, bevel: 0 }), 0, 0, 0);
     });
+    } // procedural thigh
 
     const knee = new THREE.Group();
     knee.name = 'knee' + sfx;
     knee.position.y = -T;
     hip.add(knee);
+    if (!hy) {
     frameSeg(knee, pal, k + ':shinF' + sfx, (b) => {
       b.add('inner', band((p, y) => shr(p, y, -0.013), -Math.PI, Math.PI, -S + 0.05, -0.05, { th: 0.008, nu: 14, nv: 6, bevel: 0 }), 0, 0, 0);
       b.add('frame', lathe([[0.017, -S + 0.03], [0.019, -S * 0.5], [0.024, -0.05]], 10), 0, 0, 0);
@@ -164,6 +180,7 @@ export function buildSovLegs(_def: PartDef, look: RobotLook): PartModel {
       b.add('armor', band((p, y) => shr(p, y, -0.002), Math.PI - 1.5, Math.PI + 1.5, -S + 0.1, -0.09, { th: 0.011, nu: 12, nv: 9 }), 0, 0, 0);
       b.add('gold', band((p, y) => shr(p, y, 0.004), -1.5, Math.PI * 2 - 1.5, -S + 0.07, -S + 0.077, { th: 0.003, nu: 20, nv: 1, bevel: 0 }), 0, 0, 0);
     });
+    } // procedural shin
 
     const ankle = new THREE.Group();
     ankle.name = 'ankle' + sfx;
@@ -171,6 +188,7 @@ export function buildSovLegs(_def: PartDef, look: RobotLook): PartModel {
     ankle.position.y = -S;
     knee.add(ankle);
     const aH = B.ankleH;
+    if (!hy) {
     frameSeg(ankle, pal, k + ':footF' + sfx, (b) => {
       b.add('frame', sph(0.028, 10, 8), 0, 0, 0);
       // slim silver stiletto heel + heel emitter
@@ -186,6 +204,7 @@ export function buildSovLegs(_def: PartDef, look: RobotLook): PartModel {
       b.add('armor2', patch(V(0, -0.01, -0.004), 0.042, 0.055, 0.05, 0.9, 2.3, -Math.PI, Math.PI, { th: 0.008, nu: 16, nv: 5 }), 0, 0, 0);
       b.add('gold', torus(1, 0.0035, 4, 22), 0, -0.035, 0.0, Math.PI / 2 - 0.3, 0, 0, false, 0.043, 0.052, 1);
     });
+    } // procedural foot
     // heel thrust flare (hover)
     const flare = new THREE.Group();
     flare.name = 'hover' + sfx;
@@ -198,6 +217,8 @@ export function buildSovLegs(_def: PartDef, look: RobotLook): PartModel {
     flares.push(flare);
     legs.push({ side, hip, knee, ankle, px: side * B.hipX, pz: 0.02, stance: true, sx0: 0, sz0: 0 });
   }
+
+  hy?.({ pelvis, legs: legs.map((l) => ({ side: l.side, hip: l.hip, knee: l.knee, ankle: l.ankle })) });
 
   // ---------------------------------------------------------------- gait state
   let phase = 0, gw = 0, kneel = 0, crouchS = 0, hov = 0, idleT = Math.random() * 10;

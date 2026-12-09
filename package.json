@@ -22,7 +22,12 @@
     "review:7": "node scripts/review-7.mjs",
     "review:8": "node scripts/review-8.mjs",
     "measure:move": "node scripts/measure-movement.mjs",
-    "check:gpu": "node scripts/gpu-check.mjs"
+    "check:gpu": "node scripts/gpu-check.mjs",
+    "check:audio": "node scripts/check-audio.mjs",
+    "check:hybrid": "node scripts/check-hybrid.mjs",
+    "art:build": "node blender/build.mjs",
+    "review:10a": "node scripts/review-10a.mjs",
+    "perf:10a": "node scripts/perf-10a.mjs"
   },
   "dependencies": {
     "three": "^0.187.0"

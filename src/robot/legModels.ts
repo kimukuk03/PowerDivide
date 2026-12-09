@@ -5,6 +5,7 @@ import { Palette, V, bbox as kbbox, box as kbox, cyl as kcyl, cylX as kcylX, fac
 import { clamp, damp, lerp } from '../core/utils';
 import type { LegsAnim, LegsOut, PartModel } from './partModels';
 import { royalLegGeo } from './models/boss/royal_legs';
+import { hybridLegs } from './hybrid';
 
 /**
  * Leg / chassis models (Agent A owns this file): geometry + procedural animation.
@@ -352,7 +353,7 @@ function biped(def: PartDef, look: RobotLook): PartModel {
   pelvis.name = 'pelvis';
   g.add(pelvis);
   // Phase 9: look-based mesh variant (royal guard); gait / IK / stats unchanged
-  const geoKit = look.body === 'royal' ? royalLegGeo(look) : null;
+  const geoKit = look.body === 'royal' ? royalLegGeo(look) : hybridLegs(look);
   if (geoKit) geoKit.pelvis(pelvis); else bipedPelvis(pelvis, pal, `biped:${t}`);
 
   const legs: LegRig[] = [];

@@ -3,6 +3,7 @@ import { SOCKET_LAYOUT } from '../layout';
 import type { Outfit, RobotLook, TorsoKind } from '../contract';
 import { Palette, V, bbox, box, cyl, cylX, cylZ, facet, facetX, frameSeg, fsph, gearX, part, plate, prism, sph, torus, type Bucket, type MatKey } from './bodyKit';
 import { buildHead } from './heads';
+import { hybridBody } from '../hybrid';
 
 /**
  * Torso + head models (body art; Phase 6.1 art pass, Phase 9 structural overhaul).
@@ -51,7 +52,7 @@ export interface BodyModel {
   manipulator: Manipulator | null;
 }
 
-interface TorsoDims {
+export interface TorsoDims {
   /** Bare rib cage width. */
   cw: number;
   chestW: number;
@@ -82,10 +83,10 @@ export const MANIPULATOR_FOLDED = [Math.PI + 0.25, -3.69, 2.7] as const;
 /** Manipulator segment lengths (joint i -> joint i+1 along local +Y; the last one ends at `tip`). */
 export const MANIPULATOR_LEN = [0.26, 0.22, 0.12] as const;
 
-type TK = 'l' | 'm' | 'u';
+export type TK = 'l' | 'm' | 'u';
 
 /** Tier-adjusted dims: mid is bulkier, upper keeps the base proportions. */
-function dims(kind: TorsoKind, t: TK): TorsoDims {
+export function dims(kind: TorsoKind, t: TK): TorsoDims {
   const D = { ...TORSO_DIMS[kind] };
   if (t === 'm') {
     D.chestW *= 1.06; D.chestD *= 1.05; D.padW *= 1.1; D.padH *= 1.08; D.padD *= 1.05; D.padX += 0.03; D.w *= 1.06; D.d *= 1.05;
@@ -97,6 +98,14 @@ function dims(kind: TorsoKind, t: TK): TorsoDims {
 export const CORE_RECESS = 0.06;
 
 export function buildBody(look: RobotLook): BodyModel {
+  // Phase 10A: Blender GLB exterior when the representative model covers this look (else Phase 9)
+  const hb = hybridBody(look);
+  if (hb) return hb;
+  return buildProceduralBody(look);
+}
+
+/** Phase 9 procedural torso + head (kept as the fallback / `?art=p9` look). */
+export function buildProceduralBody(look: RobotLook): BodyModel {
   const pal = new Palette(look);
   const t = pal.tk;
   const kind: TorsoKind = look.torso in TORSO_DIMS ? look.torso : 'std';
@@ -638,7 +647,7 @@ function upperArmor(torso: THREE.Group, pal: Palette, key: string, D: TorsoDims,
  * draw calls), attached to the inner frame (neck, waist, yoke) so it never floats when plates fall.
  * Plate-borne marks (spikes, war paint, stripes, lamp, gold edges) live in the plate recipes above.
  */
-function buildOutfit(torso: THREE.Group, pal: Palette, key: string, D: TorsoDims, o: Outfit) {
+export function buildOutfit(torso: THREE.Group, pal: Palette, key: string, D: TorsoDims, o: Outfit) {
   const zf = D.chestD / 2;
   const wr = 0.19 * D.k; // waist radius (belt)
   part(torso, pal, `${key}:outfit:${o}`, V(0, 0, 0), (b) => {
@@ -710,7 +719,7 @@ function buildOutfit(torso: THREE.Group, pal: Palette, key: string, D: TorsoDims
 }
 
 // ------------------------------------------------------------------ manipulator
-function buildManipulator(torso: THREE.Group, pal: Palette, D: TorsoDims, t: TK): Manipulator {
+export function buildManipulator(torso: THREE.Group, pal: Palette, D: TorsoDims, t: TK): Manipulator {
   const root = new THREE.Group();
   root.name = 'manipulator';
   root.position.set(-0.3, 0.84, -(D.chestD / 2 + 0.05));
