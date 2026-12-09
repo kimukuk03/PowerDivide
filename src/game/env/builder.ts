@@ -88,6 +88,13 @@ export class PropBuilder {
   tiltBox(w: number, h: number, d: number, x: number, y: number, z: number, color: number, tilt: number, glow = false) {
     this.shape(new THREE.BoxGeometry(w, h, d), x, y, z, -tilt, 0, 0, color, glow);
   }
+
+  /** Phase 10A: square beam (t x t) from local point a to b (struts, stair stringers, buttresses, rails). */
+  beam(ax: number, ay: number, az: number, bx: number, by: number, bz: number, t: number, color: number, glow = false) {
+    const dx = bx - ax, dy = by - ay, dz = bz - az, len = Math.hypot(dx, dy, dz);
+    if (len < 1e-4) return;
+    this.shape(new THREE.BoxGeometry(len, t, t), (ax + bx) / 2, (ay + by) / 2, (az + bz) / 2, 0, Math.atan2(-dz, dx), Math.asin(dy / len), color, glow);
+  }
 }
 
 export const shade = (c: number, k: number) => new THREE.Color(c).multiplyScalar(k).getHex();

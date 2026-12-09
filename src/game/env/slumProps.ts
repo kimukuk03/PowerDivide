@@ -29,6 +29,15 @@ import { shade, type LocalBox, type PropAnim, type PropBuildFn } from './builder
  *  sortBench   parts-sorting area: long bench with colour-coded bins (arms / legs / cores / plates)
  *  coverCap    pale top edge + corner highlights for a cover box (w x d x h) so its edges read in the
  *              dark (no collision: sits on a terrain box)
+ * Phase 10A (denser lived-in slum; all in-map kinds replace existing hut footprints):
+ *  shacks      + some low huts carry a whole second storey (different heights per block)
+ *  tenements   stacked 2-6 storey housing towers: cantilevered floors, outside stair flights,
+ *              balconies, bridges between towers, drain pipes, lit windows (collide whole; occluder)
+ *  outskirts   the same housing packed beyond the outer wall (no collision, merged chunk)
+ *  workshop    repair garage, open front (+Z): robot on a repair stand under a hoist, tool wall, sign
+ *  partsStore  open shed with racks of sorted salvage (arms / wheels / heads / plates) + counter
+ *  purgeRuin   burnt-out two-storey shell with the regime's red cross, fallen slab, embers (occluder)
+ *  slumPipes   salvaged pipe bundle between roofs along local X at height h (no collision)
  */
 
 const HUT = [0x6a5040, 0x5c5e5a, 0x4a5c58, 0x4a5464, 0x5a4a38, 0x6a6050, 0x5a3a30];
@@ -63,14 +72,25 @@ export const SLUM_BUILDERS: Record<string, PropBuildFn> = {
     const stairSide = b.rnd() < 0.5 ? -1 : 1;
     for (let i = 0; i < n; i++) {
       const c = -L / 2 + sl * (i + 0.5);
-      const hh = h * (0.72 + b.rnd() * 0.32);
-      heights.push(hh);
+      let hh = h * (0.72 + b.rnd() * 0.32);
       const col = p.color ?? HUT[Math.floor(b.rnd() * HUT.length)];
       const stairs = i === stairHut;
       const bodyD = stairs ? D * 0.97 - 0.9 : D * 0.97;
       const [x, z] = P(c, stairs ? -stairSide * 0.45 : 0);
       const bw = alongX ? sl * 0.97 : bodyD, bd = alongX ? bodyD : sl * 0.97;
       b.box(bw, hh, bd, x, hh / 2, z, col);
+      // Phase 10A: some low huts got a whole second storey built on top (other material, slab line,
+      // a dark window band): the blocks read as buildings of different heights, not one roof level
+      if (!stairs && hh < 4.4 && b.rnd() < 0.32) {
+        const up = 2.2 + b.rnd() * 0.5, ucol = HUT[Math.floor(b.rnd() * HUT.length)];
+        b.box(bw + 0.08, 0.16, bd + 0.08, x, hh + 0.08, z, 0x2a2622);
+        b.box(bw * 0.94, up, bd * 0.94, x, hh + 0.16 + up / 2, z, ucol);
+        const [wx, wz] = P(c, D / 2 * 0.94 + 0.03);
+        const lit = b.rnd() < 0.5;
+        b.box(alongX ? sl * 0.5 : 0.05, 0.45, alongX ? 0.05 : sl * 0.5, wx, hh + up * 0.6, wz, lit ? 0xffb860 : 0x1a1816, 0, lit);
+        hh += up + 0.16;
+      }
+      heights.push(hh);
       if (stairs) {
         // stair flight along the long face, rising toward +u, landing at the top + rail
         const steps = Math.max(5, Math.round(hh / 0.32));
@@ -593,7 +613,256 @@ export const SLUM_BUILDERS: Record<string, PropBuildFn> = {
     b.box(0.5, 0.16, 0.36, 0.8, h - 0.1, 0, 0x2a2826);
     b.rbox(0.04, 1.4, 0.04, 0.1, h - 0.9, 0.08, 0.5, 0, 0, 0x1c1c1c); // dangling cable
   },
+
+  // ------------------------------------------------------------------ Phase 10A (environment art)
+  tenements: (b, p) => tenementBlock(b, p),
+  outskirts: (b, p) => tenementBlock(b, p, true),
+
+  workshop(b, p) {
+    // repair garage, open front (local +Z) with a raised roll-up door: a robot on a repair stand under
+    // a hoist, tool wall, lit interior, a sign board on the roof edge (the whole block collides)
+    const w = p.w ?? 8, d = p.d ?? 7, h = p.h ?? 4.2, col = p.color ?? 0x5a5448;
+    const t = 0.25, fz = d / 2;
+    b.flat(w, 2.2, 0, fz + 1.1, 0x2a2622, 0, 0.037); // oily apron in front
+    for (let i = 0; i < 3; i++) b.disc(0.4 + b.rnd() * 0.6, (b.rnd() - 0.5) * w * 0.7, fz + 0.6 + b.rnd() * 1.2, 0x181614, 0.039, 10);
+    b.box(w, 0.12, d, 0, 0.06, 0, 0x3a3632); // concrete pad
+    b.box(w, h, t, 0, h / 2, -fz + t / 2, col); // back wall
+    for (const sx of [-1, 1]) b.box(t, h, d, sx * (w / 2 - t / 2), h / 2, 0, shade(col, 0.92));
+    // header over the opening + the rolled-up door drum
+    b.box(w, 1.0, t, 0, h - 0.5, fz - t / 2, shade(col, 0.85));
+    b.hcyl(0.32, w - 0.6, 0, h - 1.15, fz - 0.4, 0x6a6458);
+    for (let x = -w / 2 + 0.6; x < w / 2 - 0.4; x += 0.6) b.box(0.04, 0.2, 0.05, x, h - 1.45, fz - 0.1, 0x3a3632);
+    // roof: slanted sheet + two light skylights
+    b.rbox(w + 0.5, 0.12, d + 0.6, 0, h + 0.2, 0, -0.08, 0, 0, ROOF[Math.floor(b.rnd() * ROOF.length)]);
+    // interior: darker floor, lit back wall, work lamp strip
+    b.box(w - 2 * t, 0.02, d - t * 2, 0, 0.13, 0, 0x24201c);
+    b.box(w * 0.7, 0.1, 0.06, 0, h - 1.4, -fz + t + 0.04, 0xffe0a0, 0, true);
+    b.box(w - 2 * t - 0.1, h * 0.55, 0.04, 0, h * 0.32, -fz + t + 0.03, 0x4a4036);
+    // tool wall: board + hanging tools
+    b.box(w * 0.4, 1.3, 0.05, -w * 0.22, 1.7, -fz + t + 0.06, 0x3e3a34);
+    for (let k = 0; k < 6; k++) b.box(0.06, 0.35 + b.rnd() * 0.3, 0.05, -w * 0.38 + k * w * 0.065, 1.85, -fz + t + 0.1, 0x8a8e92);
+    // repair stand with a robot frame (no limbs on one side, open chest glowing) + hoist chain
+    const rx = w * 0.12, rz = d * 0.05;
+    b.box(1.4, 0.3, 1.0, rx, 0.27, rz, 0xd0a020);
+    for (const s of [-1, 1]) b.box(0.12, 1.9, 0.12, rx + s * 0.6, 1.25, rz - 0.4, 0x4a4d52);
+    b.box(1.35, 0.12, 0.12, rx, 2.2, rz - 0.4, 0x4a4d52);
+    b.box(0.75, 0.9, 0.5, rx, 1.6, rz, 0x6a5040); // torso
+    b.box(0.5, 0.4, 0.42, rx, 2.25, rz + 0.04, 0x5c5e5a); // head
+    b.box(0.3, 0.06, 0.03, rx, 2.27, rz + 0.26, 0x60e8ff, 0, true);
+    b.box(0.3, 0.3, 0.05, rx, 1.65, rz + 0.27, 0x40d0a0, 0, true); // exposed core
+    b.rbox(0.18, 0.9, 0.18, rx + 0.5, 1.4, rz, 0, 0, 0.35, 0x5a4a38); // the one remaining arm
+    for (const s of [-1, 1]) b.box(0.18, 0.9, 0.18, rx + s * 0.2, 0.75, rz, 0x4a4e52);
+    b.box(0.2, 0.12, 0.12, rx - 0.45, 1.75, rz + 0.1, 0xfff0b0, 0, true); // weld spark
+    b.box(0.25, 0.25, d * 0.9, rx, h - 0.4, 0, 0x3a3634); // hoist beam (runs out over the apron)
+    b.box(0.25, 0.25, 1.4, rx, h - 0.4, fz + 0.7, 0x3a3634);
+    b.box(0.35, 0.3, 0.35, rx, h - 0.7, fz + 1.1, 0xd0a020);
+    b.box(0.03, 1.4, 0.03, rx, h - 1.55, fz + 1.1, 0x1c1c1c);
+    b.box(0.25, 0.25, 0.1, rx, h - 2.3, fz + 1.1, 0x5a5f63);
+    // spare parts: a wheel stack and a crate inside by the opening
+    for (let k = 0; k < 3; k++) b.shape(cylGeo(0.36, 0.22, 12), -w * 0.32, 0.25 + k * 0.23, fz - 0.8, 0, 0, 0, 0x1c1c1e);
+    b.box(0.9, 0.7, 0.7, -w * 0.32 + 1.1, 0.47, fz - 0.9, 0x6a5a3a, 0.2);
+    // sign board on the roof edge: a wrench-and-bolt pictogram in warm lights
+    const sy = h + 0.95;
+    b.box(w * 0.55, 1.1, 0.1, 0, sy, fz - 0.1, 0x2a2622);
+    b.box(w * 0.55 + 0.1, 0.07, 0.12, 0, sy + 0.55, fz - 0.08, 0xffb040, 0, true);
+    b.box(w * 0.55 + 0.1, 0.07, 0.12, 0, sy - 0.55, fz - 0.08, 0xffb040, 0, true);
+    b.rbox(1.1, 0.16, 0.05, -0.3, sy, fz - 0.02, 0, 0, 0.6, 0xffd070, true);
+    b.shape(torusGeo(0.24, 0.07, 10), 0.35, sy + 0.05, fz - 0.02, 0, 0, 0, 0xffd070, true);
+    for (const sx of [-1, 1]) b.box(0.08, 0.9, 0.08, sx * w * 0.24, h + 0.4, fz - 0.15, 0x3a3634);
+  },
+
+  partsStore(b, p) {
+    // parts storage: an open shed (front +Z) with tall racks of sorted salvage (arms, legs, wheels,
+    // heads, plates), a lifting hook and the keeper's counter (the whole block collides)
+    const w = p.w ?? 8, d = p.d ?? 6, h = p.h ?? 4.2;
+    b.box(w, 0.12, d, 0, 0.06, 0, 0x3a3632);
+    b.box(w, h, 0.2, 0, h / 2, -d / 2 + 0.1, 0x4e4a42);
+    for (const sx of [-1, 1]) for (const z of [-d / 2 + 0.15, d / 2 - 0.15]) b.box(0.18, h, 0.18, sx * (w / 2 - 0.1), h / 2, z, 0x4a4640);
+    b.box(0.18, h, 0.18, 0, h / 2, d / 2 - 0.15, 0x4a4640);
+    b.rbox(w + 0.6, 0.1, d + 0.8, 0, h + 0.15, 0.1, 0.1, 0, 0, 0x6a5a40);
+    b.box(w + 0.6, 0.25, 0.12, 0, h, d / 2 + 0.3, 0x4e4434);
+    // racks: 3 rows across the depth, 3 shelves each
+    const nr = 3, tags = [0xd0a020, 0x4a8ad0, 0x40d0a0, 0xc05030];
+    for (let r = 0; r < nr; r++) {
+      const z = -d / 2 + 0.6 + r * (d - 1.6) / (nr - 1) * 0.8, rw = w - 1.0;
+      for (const sx of [-1, 0, 1]) b.box(0.08, h - 0.6, 0.6, sx * rw / 2, (h - 0.6) / 2, z, 0x3a3634);
+      for (let s = 0; s < 3; s++) {
+        const y = 0.5 + s * (h - 1.2) / 3;
+        b.box(rw, 0.06, 0.62, 0, y, z, 0x4a4438);
+        b.box(0.5, 0.12, 0.03, -rw / 2 + 0.4 + ((r * 3 + s) % 4) * 0.2, y - 0.08, z + 0.32, tags[(r + s) % 4]);
+        const kind = (r + s) % 4;
+        for (let x = -rw / 2 + 0.35; x < rw / 2 - 0.2; x += 0.55 + b.rnd() * 0.2) {
+          const c = PATCH[Math.floor(b.rnd() * PATCH.length)];
+          if (kind === 0) b.rbox(0.5, 0.16, 0.16, x, y + 0.12, z, 0, b.rnd() * 0.6, 0.1, c); // arms
+          else if (kind === 1) b.shape(cylGeo(0.22, 0.14, 10), x, y + 0.25, z, Math.PI / 2, 0, 0, 0x1c1c1e); // wheels on edge
+          else if (kind === 2) { b.box(0.32, 0.28, 0.3, x, y + 0.17, z, c); b.box(0.2, 0.04, 0.02, x, y + 0.2, z + 0.16, 0x2a0a06); } // heads, dark eyes
+          else b.rbox(0.45, 0.05, 0.4, x, y + 0.08, z, 0.15, b.rnd(), 0, c); // plates
+        }
+      }
+    }
+    // keeper's counter at the front with a scale lamp, lifting hook over the aisle
+    b.box(w * 0.5, 0.95, 0.6, -w * 0.2, 0.48, d / 2 - 0.4, 0x5a4a38);
+    b.box(0.3, 0.2, 0.3, -w * 0.32, 1.05, d / 2 - 0.4, 0x3a5a62);
+    b.glowBox(0.35, 0.06, 0.25, -w * 0.1, h - 0.5, d / 2 - 0.6, 0xffe0a0);
+    b.box(w * 0.9, 0.18, 0.18, 0, h - 0.25, 0.3, 0x3a3634);
+    b.box(0.03, 1.2, 0.03, w * 0.25, h - 0.95, 0.3, 0x1c1c1c);
+    b.rbox(0.6, 0.18, 0.18, w * 0.25, h - 1.65, 0.3, 0, 0.3, 0.4, 0x6a5040);
+  },
+
+  purgeRuin(b, p) {
+    // a two-storey block the purge squads burned out: charred walls with broken tops, the upper floor
+    // slab fallen in, the regime's red cross on the wall, embers, a destroyed resident at the door.
+    // Front = local +Z. Collides as one block (w x d x h).
+    const w = p.w ?? 6, d = p.d ?? 4.5, h = p.h ?? 4.5;
+    const char = [0x2e2824, 0x3a322c, 0x46392e, 0x2a2622];
+    b.disc(Math.max(w, d) * 0.75, 0, 0, 0x121010, 0.041, 20);
+    // walls as stepped segments of uneven height (broken silhouette)
+    const wallRun = (len: number, cx: number, cz: number, alongX: boolean, face: number) => {
+      const n = Math.max(2, Math.round(len / 1.1));
+      for (let i = 0; i < n; i++) {
+        const u = -len / 2 + (len * (i + 0.5)) / n;
+        const sh = h * (0.35 + b.rnd() * 0.65) * (i % 3 === 1 ? 0.6 : 1);
+        const c = char[Math.floor(b.rnd() * char.length)];
+        b.box(alongX ? len / n + 0.02 : 0.22, sh, alongX ? 0.22 : len / n + 0.02, alongX ? cx + u : cx, sh / 2, alongX ? cz : cz + u, c);
+        if (b.rnd() < 0.3) b.box(alongX ? len / n * 0.5 : 0.24, 0.5, alongX ? 0.24 : len / n * 0.5, alongX ? cx + u : cx, sh * 0.6, alongX ? cz + face * 0.01 : cz + u, 0x0e0c0b); // burnt hole
+      }
+    };
+    wallRun(w, 0, -d / 2 + 0.11, true, -1);
+    wallRun(d, -w / 2 + 0.11, 0, false, -1);
+    wallRun(d * 0.6, w / 2 - 0.11, -d * 0.2, false, 1);
+    // front wall: only the left part and a door frame survived
+    b.box(w * 0.35, h * 0.7, 0.22, -w * 0.32, h * 0.35, d / 2 - 0.11, char[1]);
+    b.box(0.2, 2.2, 0.22, -w * 0.1, 1.1, d / 2 - 0.11, char[0]);
+    b.box(1.2, 0.2, 0.22, -w * 0.1 + 0.5, 2.2, d / 2 - 0.11, char[0]);
+    // collapsed upper floor slab leaning into the room, sagging beams
+    b.rbox(w * 0.8, 0.22, d * 0.6, w * 0.08, h * 0.32, -d * 0.1, 0.45, 0.15, -0.12, 0x4a4038);
+    b.beam(-w / 2 + 0.3, h * 0.55, d * 0.2, w / 2 - 0.6, h * 0.2, d * 0.1, 0.2, 0x241e1a);
+    b.beam(-w / 2 + 0.3, h * 0.6, -d * 0.25, w * 0.2, 0.3, -d * 0.1, 0.2, 0x241e1a);
+    // the regime's mark: a red cross sprayed on the back wall's outer face (seen from the lane)
+    for (const s of [-1, 1]) b.rbox(1.6, 0.14, 0.03, -w * 0.25, h * 0.4, -d / 2 - 0.01, 0, 0, s * 0.75, 0x8a1c14);
+    for (const s of [-1, 1]) b.rbox(1.3, 0.12, 0.03, -w * 0.32, h * 0.38, d / 2 + 0.01, 0, 0, s * 0.75, 0x8a1c14);
+    // rubble + embers + a destroyed resident slumped by the door
+    for (let i = 0; i < 7; i++) b.rbox(0.5 + b.rnd() * 0.7, 0.2 + b.rnd() * 0.25, 0.4 + b.rnd() * 0.5, (b.rnd() - 0.5) * w * 0.8, 0.15, (b.rnd() - 0.5) * d * 0.7, b.rnd() * 0.4, b.rnd() * 3, b.rnd() * 0.4, char[i % 4]);
+    for (let i = 0; i < 4; i++) b.glowBox(0.14, 0.05, 0.14, (b.rnd() - 0.5) * w * 0.6, 0.12, (b.rnd() - 0.5) * d * 0.5, 0xff6020);
+    b.rbox(0.7, 0.4, 0.5, w * 0.18, 0.3, d / 2 - 0.4, 0.3, 0.5, 0, 0x6a5040);
+    b.rbox(0.36, 0.32, 0.32, w * 0.18 + 0.45, 0.2, d / 2 - 0.25, 0.2, 0.5, 0.6, 0x5c5e5a);
+    b.rbox(0.6, 0.12, 0.12, w * 0.18 - 0.5, 0.12, d / 2 - 0.3, 0, 1.2, 0, 0x4a4e52);
+    // smoke-blackened chimney still standing
+    b.box(0.5, h + 1.2, 0.5, w / 2 - 0.5, (h + 1.2) / 2, -d / 2 + 0.5, 0x3a2e28);
+  },
+
+  slumPipes(b, p) {
+    // a bundle of salvaged pipes run along local X at height h between roofs (no collision): mismatched
+    // colours, clamps, a patched leak, one hanging cable
+    const len = p.w ?? 8, h = p.h ?? 4.2;
+    const runs: [number, number, number][] = [[0.16, 0, 0x5a6a72], [0.11, 0.32, 0x7a4a30], [0.08, -0.26, 0x4a4e52]];
+    for (const [r, oz, c] of runs) b.hcyl(r, len, 0, h + r * 0.5, oz, p.color ?? c, 0, false, 8);
+    for (let x = -len / 2 + 0.8; x < len / 2; x += 2.6) {
+      b.box(0.1, 0.42, 0.85, x, h + 0.08, 0.03, 0x2a2826);
+      b.box(0.04, 0.9, 0.04, x, h + 0.65, 0.03, 0x2a2826);
+    }
+    const lx = (b.rnd() - 0.5) * len * 0.6;
+    b.hcyl(0.22, 0.6, lx, h, 0, 0x8a7a5a, 0, false, 8); // patch sleeve
+    b.box(0.03, 1.1, 0.03, -lx * 0.5, h - 0.55, 0.32, 0x1c1c1c);
+  },
 };
+
+/**
+ * Phase 10A: a block of stacked multi-storey tenements filling w x d (long axis = w or d), front =
+ * local +Z (alongX) / +X. Towers of 2-5 storeys with cantilevered upper floors, outside stair flights,
+ * balconies, bridges between towers, drain pipes, lit windows and roof clutter. `outskirts` = the same
+ * housing packed beyond the map wall (no collision, never between camera and player).
+ */
+function tenementBlock(b: Parameters<PropBuildFn>[0], p: PropDef, outskirts = false) {
+  const w = p.w ?? 12, d = p.d ?? 7, h = p.h ?? 8;
+  const { alongX, L, D, P } = axes(w, d);
+  // boxes in (u along, y, v across) space
+  const box = (lu: number, hy: number, dv: number, u: number, y: number, v: number, c: number, glow = false) => {
+    const [x, z] = P(u, v);
+    b.box(alongX ? lu : dv, hy, alongX ? dv : lu, x, y, z, c, 0, glow);
+  };
+  if (outskirts) { const [gx, gz] = P(0, 0); b.flat(alongX ? L + 2 : D + 2, alongX ? D + 2 : L + 2, gx, gz, 0x2c2822, 0, 0.03); }
+  else for (const s of [-1, 1]) { box(L + 0.1, 0.14, 0.1, 0, 0.07, s * D / 2, CURB); box(0.1, 0.14, D + 0.1, s * L / 2, 0.07, 0, CURB); }
+  const towers: { u: number; tw: number; top: number }[] = [];
+  let u0 = -L / 2;
+  while (u0 < L / 2 - 1.5) {
+    const tw = Math.min(L / 2 - u0, 3.4 + b.rnd() * 2.6);
+    const uc = u0 + tw / 2;
+    const storeys = Math.max(2, Math.min(6, Math.round((h * (0.55 + b.rnd() * 0.45)) / 2.7)));
+    let y = 0, cant = 0;
+    for (let s = 0; s < storeys; s++) {
+      const sh = 2.4 + b.rnd() * 0.6;
+      const sw = tw * (s === 0 ? 0.98 : 0.82 + b.rnd() * 0.22);
+      // upper storeys cantilever toward the front (outskirts) or stay inside the footprint (in-map)
+      const sd = D * (s === 0 ? 0.97 : 0.72 + b.rnd() * 0.25);
+      cant = s === 0 ? 0 : outskirts ? (b.rnd() - 0.3) * 0.9 : Math.min((D - sd) / 2, (b.rnd() - 0.4) * 0.8);
+      const su = uc + (s === 0 ? 0 : (b.rnd() - 0.5) * (tw - sw) * 0.8);
+      const c = p.color && s === 0 ? p.color : HUT[Math.floor(b.rnd() * HUT.length)];
+      // upper storeys sit back-aligned, pushed toward the front by the cantilever
+      const vc = s === 0 ? 0 : -D / 2 + sd / 2 + Math.max(0, cant + (D - sd) * 0.4);
+      box(sw, sh, sd, su, y + sh / 2, vc, c);
+      box(sw + 0.12, 0.14, sd + 0.12, su, y + sh, vc, 0x2a2622); // floor slab edge
+      // front windows: lit (warm) or dark, a patch plate
+      const fv = vc + sd / 2 + 0.03;
+      const nw = Math.max(1, Math.floor(sw / 1.6));
+      for (let k = 0; k < nw; k++) {
+        const wu = su - sw / 2 + (sw * (k + 0.5)) / nw;
+        const lit = b.rnd() < 0.45;
+        box(0.7, 0.55, 0.05, wu, y + sh * 0.58, fv, lit ? (b.rnd() < 0.8 ? 0xffb860 : 0x9fd8c0) : 0x1a1816, lit);
+      }
+      if (b.rnd() < 0.5) box(0.8 + b.rnd(), 0.7 + b.rnd() * 0.6, 0.05, su + (b.rnd() - 0.5) * sw * 0.5, y + sh * 0.35, fv + 0.01, PATCH[Math.floor(b.rnd() * PATCH.length)]);
+      // balcony on struts (upper storeys, front)
+      if (s > 0 && b.rnd() < 0.45) {
+        const bu = su + (b.rnd() - 0.5) * sw * 0.4, bw = 1.4 + b.rnd() * 0.8;
+        box(bw, 0.1, 0.9, bu, y + 0.05, fv + 0.45, 0x6a5a44);
+        box(bw, 0.05, 0.05, bu, y + 0.9, fv + 0.88, 0x8a7a5a);
+        for (const e of [-1, 1]) { const [x0, z0] = P(bu + e * bw / 2, fv); const [x1, z1] = P(bu + e * bw / 2, fv + 0.88); b.beam(x0, y - 0.7, z0, x1, y, z1, 0.06, 0x3a3634); }
+        if (b.rnd() < 0.5) box(0.5, 0.6, 0.03, bu, y + 0.5, fv + 0.9, CLOTH[Math.floor(b.rnd() * CLOTH.length)]);
+      }
+      y += sh + 0.14;
+    }
+    // roof: slanted sheet + clutter
+    const roll = b.rnd();
+    const [rx, rz] = P(uc, -D * 0.1);
+    b.rbox(alongX ? tw * 0.85 : D * 0.75, 0.1, alongX ? D * 0.75 : tw * 0.85, rx, y + 0.15, rz, alongX ? 0.12 : 0, 0, alongX ? 0 : 0.12, ROOF[Math.floor(b.rnd() * ROOF.length)]);
+    if (roll < 0.35) { b.cyl(0.6, 1.0, rx, y + 0.9, rz, 0x3a5a62, false, 10); b.box(0.06, 0.6, 0.06, rx + 0.4, y + 0.3, rz, 0x3a3634); }
+    else if (roll < 0.6) { b.box(0.05, 2.4, 0.05, rx, y + 1.3, rz, 0x4a4d52); b.box(0.9, 0.04, 0.04, rx, y + 2.2, rz, 0x4a4d52); b.glowBox(0.1, 0.1, 0.1, rx, y + 2.55, rz, 0xff4030); }
+    else if (roll < 0.8) { b.box(0.08, 0.8, 0.08, rx, y + 0.5, rz, 0x4a4d52); b.shape(new THREE.CylinderGeometry(0.7, 0.14, 0.25, 10, 1, true), rx, y + 0.95, rz, -0.7, b.rnd() * 6, 0, PATCH[Math.floor(b.rnd() * PATCH.length)]); }
+    // drain pipe down one corner
+    const [px, pz] = P(uc + tw / 2 - 0.25, D / 2 - 0.2);
+    b.box(0.12, y, 0.12, px, y / 2, pz, 0x3a3e40);
+    towers.push({ u: uc, tw, top: y });
+    u0 += tw;
+  }
+  // outside stair flights zig-zagging up the front of one tower
+  const st = towers[Math.floor(b.rnd() * towers.length)];
+  if (st && st.top > 5) {
+    // (in the map the ground flight is left out: the stairs start above head height, off the lane)
+    const fv = D / 2 + (outskirts ? 0.5 : 0.4);
+    const flights = Math.floor(st.top / 2.7) - 1;
+    for (let f = outskirts ? 0 : 1; f < flights; f++) {
+      const dir = f % 2 ? -1 : 1, ya = f * 2.7 + 0.1, yb = ya + 2.7;
+      const ua = st.u - dir * st.tw * 0.35, ub = st.u + dir * st.tw * 0.35;
+      const [ax, az] = P(ua, fv), [bx, bz] = P(ub, fv);
+      b.beam(ax, ya, az, bx, yb, bz, 0.12, 0x6a5a44);
+      const [cx, cz] = P(ua, fv + 0.32), [dx, dz] = P(ub, fv + 0.32);
+      b.beam(cx, ya + 0.9, cz, dx, yb + 0.9, dz, 0.05, 0x8a7a5a);
+      box(1.1, 0.1, 0.8, ub, yb, fv, 0x5a4a38); // landing
+    }
+  }
+  // bridges between neighbouring towers (planks + rail) and wires
+  for (let i = 1; i < towers.length; i++) {
+    const a = towers[i - 1], c = towers[i];
+    const y = Math.min(a.top, c.top) - 2.6;
+    if (y > 2 && b.rnd() < 0.5) {
+      const um = (a.u + a.tw / 2 + c.u - c.tw / 2) / 2;
+      box(1.6, 0.1, 0.9, um, y, D * 0.15, 0x6a5a44);
+      box(1.6, 0.05, 0.05, um, y + 0.85, D * 0.15 + 0.42, 0x8a7a5a);
+    }
+    const [x0, z0] = P(a.u, D / 2 + 0.2), [x1, z1] = P(c.u, D / 2 + 0.2);
+    b.beam(x0, a.top - 0.4, z0, x1, c.top - 0.9, z1, 0.03, 0x1c1a18);
+  }
+}
 
 /** Phase 9: animated pieces of slum kinds (beacons that react to setRefinery). */
 export const SLUM_ANIMS: Record<string, (p: PropDef) => PropAnim[]> = {

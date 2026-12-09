@@ -105,6 +105,9 @@ const OCCLUDER_KINDS = new Set(['scrapMountain',
   'disassembly', 'coreRig', 'crucible', 'cutter',
   // Phase 8
   'screenWall', 'sanctumGate', 'checkGate', 'watchPlatform', 'hookRail', 'platePress',
+  // Phase 10A (environment art; 'outskirts' / 'industry' / 'cityscape' stand beyond the map wall and
+  // stay in the merged chunks)
+  'tenements', 'workshop', 'partsStore', 'purgeRuin', 'millHall', 'milGate', 'pipeBridge',
 ]);
 
 function isOccluder(p: PropDef) {
